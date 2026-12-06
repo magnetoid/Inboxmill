@@ -1,6 +1,6 @@
 # Inboxmill step 1: sending core
 
-Date: 2026-12-06. Status: waiting for the owner's approval.
+Date: 2026-12-06. Status: approved by the owner on 2026-12-06, licence AGPL-3.0.
 
 ## Intent
 
@@ -83,7 +83,7 @@ The owner handed the technical choices over; A is the builder's pick for the rea
 - Database access with Drizzle; job queue with pg-boss; sign-in with Better Auth; email HTML rendered with React Email; tests with Vitest plus Playwright for one full "import, write, send, open, click, unsubscribe" run against Mailpit.
 - Block editor is built in-house and kept small rather than adopting a large third-party editor.
 - Open tracking counts an open once per recipient; no attempt to filter Apple Mail's automatic opens in step 1 (noted on the report).
-- Licence: AGPL-3.0, the usual choice for open-source apps that compete with hosted services. **The owner should confirm this; it is hard to change later.**
+- Licence: AGPL-3.0, confirmed by the owner.
 
 Added after a builder's read of this document:
 
