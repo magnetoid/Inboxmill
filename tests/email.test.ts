@@ -113,6 +113,12 @@ describe("blocks", () => {
     expect(htmlToText(html)).toContain("a link (https://shop.example.com/a)");
   });
 
+  it("shrinks on narrow screens instead of forcing 600px", async () => {
+    const html = await renderBlocks(blocks, {});
+    expect(html).toContain("max-width:600px");
+    expect(html).not.toMatch(/width="600"/);
+  });
+
   it("parseBlocks refuses javascript: URLs", () => {
     expect(() => parseBlocks([{ id: "x", type: "button", label: "Go", href: "javascript:alert(1)" }])).toThrow();
     expect(() => parseBlocks([{ id: "x", type: "image", src: "data:image/png;base64,AA", alt: "" }])).toThrow();

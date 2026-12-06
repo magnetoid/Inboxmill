@@ -1,0 +1,22 @@
+import { notFound, redirect } from "next/navigation";
+import { requireOwner } from "@/lib/session";
+import { getCampaign } from "@/lib/campaigns/service";
+import { listSavedFilters } from "@/lib/contacts/saved-filters";
+import { listFieldNames } from "@/lib/contacts/service";
+import { Editor } from "./editor";
+
+export default async function EditCampaign({ params }: { params: Promise<{ id: string }> }) {
+  await requireOwner();
+  const { id } = await params;
+  const c = await getCampaign(id).catch(() => null);
+  if (!c) notFound();
+  if (c.status !== "draft" && c.status !== "scheduled") redirect(`/campaigns/${c.id}`);
+  const [saved, fields] = await Promise.all([listSavedFilters(), listFieldNames()]);
+  return (
+    <Editor
+      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, filter: (c.filter as never) ?? null }}
+      savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
+      fields={fields}
+    />
+  );
+}

@@ -1,0 +1,101 @@
+"use client";
+
+import { useEffect, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Copy, Plus, Trash2, X } from "lucide-react";
+import { Button } from "@/components/ui";
+import { deleteAction, duplicateAction, newCampaignAction } from "./actions";
+
+export function NewCampaignButton() {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const router = useRouter();
+  useEffect(() => {
+    if (!open) return;
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", esc);
+    return () => window.removeEventListener("keydown", esc);
+  }, [open]);
+
+  return (
+    <>
+      <Button onClick={() => setOpen(true)}>
+        <Plus size={15} /> New campaign
+      </Button>
+      {open && (
+        <div className="fixed inset-0 z-20 grid place-items-center bg-ink/40 p-4" onClick={() => setOpen(false)}>
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-label="New campaign"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const name = String(new FormData(e.currentTarget).get("name") ?? "");
+              start(async () => {
+                const r = await newCampaignAction(name);
+                if ("error" in r) setError(r.error);
+                else router.push(`/campaigns/${r.id}/edit`);
+              });
+            }}
+            className="w-full max-w-md space-y-4 rounded-2xl bg-surface p-6 text-left shadow-xl"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-xl font-semibold">New campaign</h2>
+              <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
+                <X size={17} />
+              </button>
+            </div>
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium">Name</span>
+              <input name="name" required autoFocus placeholder="Winter tea letter" className="h-9 w-full rounded-lg border border-line px-3" />
+              <span className="mt-1 block text-xs text-muted">Only you see this name.</span>
+            </label>
+            {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
+            <button disabled={pending} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50">
+              {pending ? "Creating" : "Create and edit"}
+            </button>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function RowActions({ id, canDelete }: { id: string; canDelete: boolean }) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const btn = "grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist hover:text-ink disabled:opacity-40";
+  return (
+    <span className="inline-flex gap-1">
+      <button
+        aria-label="Duplicate"
+        title="Duplicate"
+        disabled={pending}
+        className={btn}
+        onClick={() =>
+          start(async () => {
+            const r = await duplicateAction(id);
+            if ("id" in r) router.push(`/campaigns/${r.id}/edit`);
+          })
+        }
+      >
+        <Copy size={15} />
+      </button>
+      {canDelete && (
+        <button
+          aria-label="Delete"
+          title="Delete"
+          disabled={pending}
+          className={btn}
+          onClick={() => {
+            if (confirm("Delete this draft? This cannot be undone.")) start(async () => void (await deleteAction(id)));
+          }}
+        >
+          <Trash2 size={15} />
+        </button>
+      )}
+    </span>
+  );
+}

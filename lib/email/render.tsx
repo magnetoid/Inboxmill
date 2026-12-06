@@ -66,7 +66,7 @@ export async function renderBlocks(blocks: Block[], opts: { previewText?: string
       <Head />
       {opts.previewText ? <Preview>{opts.previewText}</Preview> : null}
       <Body style={{ background: "#f3f5f8", margin: 0, padding: "24px 0", fontFamily: font }}>
-        <Container width={600} style={{ maxWidth: 600, background: "#ffffff", borderRadius: 12, padding: 24 }}>
+        <Container style={{ maxWidth: 600, background: "#ffffff", borderRadius: 12, padding: 24 }}>
           {blocks.map((b) => <BlockView key={b.id} b={b} />)}
         </Container>
       </Body>

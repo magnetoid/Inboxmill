@@ -1,165 +1,100 @@
-"use client";
+import Link from "next/link";
+import { Mail } from "lucide-react";
+import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
+import { requireOwner } from "@/lib/session";
+import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
+import { NewCampaignButton, RowActions } from "./list-client";
 
-import { useState } from "react";
-import { Bell, FlaskConical, Mail, MessageCircle, MessageSquareText, Plus, X } from "lucide-react";
-import { Badge, Button, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
-import { campaigns, eur, int, type Channel } from "@/lib/data";
+const tabs = [
+  { key: "all", label: "All", statuses: undefined },
+  { key: "sent", label: "Sent", statuses: ["sending", "paused", "sent", "cancelled"] },
+  { key: "scheduled", label: "Scheduled", statuses: ["scheduled"] },
+  { key: "draft", label: "Draft", statuses: ["draft"] },
+] as const satisfies readonly { key: string; label: string; statuses?: readonly CampaignStatus[] }[];
 
-const channelIcon: Record<Channel, typeof Mail> = { Email: Mail, SMS: MessageSquareText, Push: Bell, WhatsApp: MessageCircle };
-const statusTone: Record<string, Tone> = { Sent: "leaf", Sending: "blue", Scheduled: "wheat", Draft: "grey" };
-const tabs = ["All", "Sent", "Scheduled", "Draft"] as const;
+const statusLabel: Record<CampaignStatus, [string, Tone]> = {
+  draft: ["Draft", "grey"],
+  scheduled: ["Scheduled", "wheat"],
+  sending: ["Sending", "blue"],
+  paused: ["Paused", "wheat"],
+  sent: ["Sent", "leaf"],
+  cancelled: ["Cancelled", "grey"],
+};
 
-export default function Campaigns() {
-  const [tab, setTab] = useState<(typeof tabs)[number]>("All");
-  const [creating, setCreating] = useState(false);
-  const [channel, setChannel] = useState<Channel>("Email");
-  const rows = campaigns.filter((c) => tab === "All" || c.status === tab || (tab === "Sent" && c.status === "Sending"));
+const when = (d: Date | null) => (d ? d.toLocaleDateString("en-IE", { day: "numeric", month: "short" }) : null);
+
+export default async function Campaigns({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+  await requireOwner();
+  const { status } = await searchParams;
+  const tab = tabs.find((t) => t.key === status) ?? tabs[0];
+  const rows = await listCampaigns(tab.statuses ? [...tab.statuses] : undefined);
 
   return (
     <>
-      <PageHeader
-        title="Campaigns"
-        lead="One-off messages to a segment, by email, SMS, push or WhatsApp."
-        actions={
-          <Button onClick={() => setCreating(true)}>
-            <Plus size={15} /> New campaign
-          </Button>
-        }
-      />
+      <PageHeader title="Campaigns" lead="One-off emails to everyone subscribed or to a saved filter." actions={<NewCampaignButton />} />
 
       <div className="mb-4 flex gap-1" role="tablist">
         {tabs.map((t) => (
-          <button
-            key={t}
+          <Link
+            key={t.key}
+            href={t.key === "all" ? "/campaigns" : `/campaigns?status=${t.key}`}
             role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            className={`rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab === t ? "bg-ink text-white" : "text-muted hover:bg-surface"}`}
+            aria-selected={tab.key === t.key}
+            className={`rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab.key === t.key ? "bg-ink text-white" : "text-muted hover:bg-surface"}`}
           >
-            {t}
-          </button>
+            {t.label}
+          </Link>
         ))}
       </div>
 
       <Panel flush>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px]">
-            <thead>
-              <tr className="border-b border-line">
-                <th className={th}>Campaign</th>
-                <th className={th}>Status</th>
-                <th className={th}>Sent to</th>
-                <th className={`${th} text-right`}>Recipients</th>
-                <th className={`${th} text-right`}>Opened</th>
-                <th className={`${th} text-right`}>Clicked</th>
-                <th className={`${th} text-right`}>Sales</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {rows.map((c) => {
-                const Icon = channelIcon[c.channel];
-                return (
-                  <tr key={c.name} className="hover:bg-mist/50">
-                    <td className={td}>
-                      <div className="flex items-center gap-3">
-                        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-blue-soft text-blue">
-                          <Icon size={16} />
-                        </span>
-                        <div>
-                          <p className="font-medium">{c.name}</p>
-                          <p className="flex items-center gap-1.5 text-xs text-muted">
-                            {c.channel}, {c.when}
-                            {c.test && (
-                              <span className="inline-flex items-center gap-1 text-blue">
-                                <FlaskConical size={12} /> {c.test}
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className={td}>
-                      <Badge tone={statusTone[c.status]}>{c.status}</Badge>
-                    </td>
-                    <td className={`${td} text-[13px] text-muted`}>{c.segment}</td>
-                    <td className={`${td} num text-right`}>{c.sent ? int(c.sent) : "–"}</td>
-                    <td className={`${td} num text-right`}>{c.open !== null ? `${c.open}%` : "–"}</td>
-                    <td className={`${td} num text-right`}>{c.click !== null ? `${c.click}%` : "–"}</td>
-                    <td className={`${td} num text-right font-medium`}>{c.revenue ? eur(c.revenue) : "–"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
-
-      {creating && (
-        <div className="fixed inset-0 z-20 grid place-items-center bg-ink/40 p-4" onClick={() => setCreating(false)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="New campaign"
-            className="w-full max-w-lg rounded-2xl bg-surface p-6 shadow-xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-display text-xl font-semibold">New campaign</h2>
-              <button aria-label="Close" onClick={() => setCreating(false)} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
-                <X size={17} />
-              </button>
-            </div>
-
-            <p className="mb-2 text-[13px] font-medium">Channel</p>
-            <div className="mb-4 grid grid-cols-4 gap-2">
-              {(Object.keys(channelIcon) as Channel[]).map((ch) => {
-                const Icon = channelIcon[ch];
-                return (
-                  <button
-                    key={ch}
-                    onClick={() => setChannel(ch)}
-                    aria-pressed={channel === ch}
-                    className={`flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-[13px] font-medium ${
-                      channel === ch ? "border-blue bg-blue-soft text-blue" : "border-line hover:bg-mist"
-                    }`}
-                  >
-                    <Icon size={18} />
-                    {ch}
-                  </button>
-                );
-              })}
-            </div>
-
-            <label className="mb-3 block">
-              <span className="mb-1 block text-[13px] font-medium">Name</span>
-              <input defaultValue="Free shipping weekend" className="h-9 w-full rounded-lg border border-line px-3" />
-            </label>
-            <label className="mb-3 block">
-              <span className="mb-1 block text-[13px] font-medium">Send to</span>
-              <select className="h-9 w-full rounded-lg border border-line bg-surface px-2">
-                <option>Likely to buy this week (1,385)</option>
-                <option>Engaged 90 days (18,420)</option>
-                <option>VIP, 3+ orders (2,140)</option>
-              </select>
-            </label>
-            <label className="mb-5 flex items-start gap-2.5 rounded-xl bg-wheat-soft p-3">
-              <input type="checkbox" defaultChecked className="mt-0.5 accent-blue" />
-              <span className="text-[13px]">
-                <span className="font-semibold">Send at each person&apos;s best time.</span> Inboxmill picks the hour each contact usually
-                opens.
-              </span>
-            </label>
-
-            <div className="flex justify-end gap-2">
-              <Button kind="quiet" onClick={() => setCreating(false)}>
-                Cancel
-              </Button>
-              <Button onClick={() => setCreating(false)}>Create draft</Button>
-            </div>
-            <p className="mt-3 text-right text-xs text-muted">Dummy screen: nothing is saved yet.</p>
+        {rows.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
+            <Mail className="text-blue" />
+            <p className="font-semibold">{tab.key === "all" ? "No campaigns yet. Write your first one." : "Nothing here yet."}</p>
+            {tab.key === "all" && <NewCampaignButton />}
           </div>
-        </div>
-      )}
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-[13.5px]">
+              <thead>
+                <tr className="border-b border-line">
+                  <th className={th}>Campaign</th>
+                  <th className={th}>Status</th>
+                  <th className={`${th} text-right`}>Recipients</th>
+                  <th className={`${th} text-right`}>Opened</th>
+                  <th className={`${th} text-right`}>Clicked</th>
+                  <th className={th}><span className="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {rows.map((c) => {
+                  const [label, tone] = statusLabel[c.status];
+                  const editable = c.status === "draft" || c.status === "scheduled";
+                  return (
+                    <tr key={c.id} className="hover:bg-mist/50">
+                      <td className={td}>
+                        <Link href={editable ? `/campaigns/${c.id}/edit` : `/campaigns/${c.id}`} className="font-medium hover:text-blue">
+                          {c.name}
+                        </Link>
+                        <p className="text-xs text-muted">
+                          {c.subject || "No subject yet"}
+                          {when(c.startedAt ?? c.scheduledAt) ? `, ${when(c.startedAt ?? c.scheduledAt)}` : ""}
+                        </p>
+                      </td>
+                      <td className={td}><Badge tone={tone}>{label}</Badge></td>
+                      <td className={`${td} num text-right text-muted`}>–</td>
+                      <td className={`${td} num text-right text-muted`}>–</td>
+                      <td className={`${td} num text-right text-muted`}>–</td>
+                      <td className={`${td} text-right`}><RowActions id={c.id} canDelete={c.status === "draft"} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
     </>
   );
 }
