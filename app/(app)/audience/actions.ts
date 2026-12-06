@@ -89,9 +89,9 @@ export async function previewCount(filter: unknown): Promise<number> {
   return countRecipients(filter === null ? null : parseFilter(filter));
 }
 
-/** Products for the "bought a product" condition: the 500 most recently changed. */
+/** Products for the "bought a product" condition: the 2,000 most recently changed. */
 export async function productOptions(): Promise<{ id: string; name: string }[]> {
   await requireOwner();
-  const rows = await db.select({ id: products.externalId, name: products.name }).from(products).orderBy(desc(products.updatedAt)).limit(500);
+  const rows = await db.select({ id: products.externalId, name: products.name }).from(products).orderBy(desc(products.updatedAt)).limit(2000);
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }

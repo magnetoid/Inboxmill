@@ -18,7 +18,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   if (!c) notFound();
   const name = [c.firstName, c.lastName].filter(Boolean).join(" ");
   const [activity, bought] = await Promise.all([contactActivity(c.id, 30), contactOrders(c.id, 20)]);
-  const orderState: Record<string, string> = { processing: "Paid", completed: "Completed", refunded: "Refunded", cancelled: "Cancelled", failed: "Failed", pending: "Not paid yet", "on-hold": "On hold" };
+  const orderState: Record<string, string> = { processing: "Processing", completed: "Completed", refunded: "Refunded", cancelled: "Cancelled", failed: "Failed", pending: "Not paid yet", "on-hold": "On hold" };
   const what: Record<string, string> = { page_view: "Viewed a page", product_view: "Viewed a product", form_view: "Saw a form", form_submit: "Signed up through a form" };
   const when = (d: Date) => d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const path = (u: string) => {

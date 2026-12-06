@@ -135,6 +135,7 @@ function ConditionRow({ c, onChange, onRemove, fields, products }: { c: Conditio
                 {p.name}
               </option>
             ))}
+            {products.length >= 2000 && <option disabled>Only your 2,000 most recently changed products are listed</option>}
           </select>
           <Days optional days={c.days} onChange={(days) => onChange({ type: "bought", op: c.op, product: c.product, ...(c.name ? { name: c.name } : {}), ...(days ? { days } : {}) })} />
         </>

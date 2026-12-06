@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -160,6 +160,7 @@ export const sends = pgTable(
     uniqueIndex("sends_campaign_email").on(t.campaignId, t.email),
     index("sends_campaign_status").on(t.campaignId, t.status, t.nextAttemptAt),
     index("sends_provider_message").on(t.providerMessageId),
+    index("sends_contact").on(t.contactId),
   ],
 );
 
@@ -247,6 +248,9 @@ export const shops = pgTable("shops", {
   /** How far the copy got: the newest change time seen, as the shop wrote it. */
   productsCursor: text("products_cursor"),
   ordersCursor: text("orders_cursor"),
+  /** Which page comes next when many rows share one change time. */
+  productsPage: integer("products_page").notNull().default(1),
+  ordersPage: integer("orders_page").notNull().default(1),
   lastSyncAt: ts("last_sync_at"),
   lastError: text("last_error"),
   createdAt: createdAt(),
@@ -257,7 +261,7 @@ export const products = pgTable("products", {
   externalId: text("external_id").notNull().unique(),
   name: text("name").notNull(),
   sku: text("sku"),
-  priceCents: integer("price_cents"),
+  priceCents: bigint("price_cents", { mode: "number" }),
   url: text("url"),
   image: text("image"),
   status: text("status").notNull().default("publish"),
@@ -275,7 +279,7 @@ export const orders = pgTable(
     email: text("email"),
     contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "set null" }),
     status: text("status").notNull(),
-    totalCents: integer("total_cents").notNull(),
+    totalCents: bigint("total_cents", { mode: "number" }).notNull(),
     currency: text("currency").notNull(),
     placedAt: timestamp("placed_at", { withTimezone: true }).notNull(),
     items: jsonb("items").$type<OrderItem[]>().notNull().default([]),

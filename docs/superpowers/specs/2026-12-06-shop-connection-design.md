@@ -71,7 +71,7 @@ A worker job pages through products, then orders, oldest change first, 100 at a 
 Read tools `get_shop_overview`, `list_products`, `list_orders`. `get_contact` adds order count and total spent. The filter help text lists the new conditions.
 
 ## Data
-- `shops`: kind, url, consumer key, encrypted secret, encrypted webhook secret, currency, last update, last error, how far the copy got.
+- `shops`: kind, url, consumer key, encrypted secret (the webhook secret is made from the app secret and the address, not stored), currency, last update, last error, how far the copy got.
 - `products`: shop's id, name, sku, price, address, picture, state.
 - `orders`: shop's id, number, email, contact, state, total, currency, when placed, items (product id, name, quantity, total), campaign that earned it.
 

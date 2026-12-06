@@ -3,6 +3,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { contacts } from "@/db/schema";
 
+import { COUNTED } from "@/lib/shop/link";
 import type { Condition, Filter } from "./filter-types";
 export type { Condition, Filter } from "./filter-types";
 export { emptyFilter } from "./filter-types";
@@ -18,7 +19,7 @@ const conditionSchema = z.union([
   z.object({ type: z.literal("field"), field: z.string().trim().min(1).max(100), op: z.enum(["is_set", "is_not_set"]) }).strict(),
   z.object({ type: z.literal("tag"), op: z.enum(["has", "has_not"]), tag: z.string().trim().min(1).max(100) }).strict(),
   z.object({ type: z.literal("orders"), op: z.enum(["at_least", "at_most", "exactly"]), count: z.number().int().min(0).max(100_000), days: daysArg.optional() }).strict(),
-  z.object({ type: z.literal("spent"), op: z.enum(["at_least", "at_most"]), amount: z.number().min(0).max(10_000_000), days: daysArg.optional() }).strict(),
+  z.object({ type: z.literal("spent"), op: z.enum(["at_least", "at_most"]), amount: z.number().min(0).max(1_000_000_000_000), days: daysArg.optional() }).strict(),
   z.object({ type: z.literal("bought"), op: z.enum(["has", "has_not"]), product: z.string().regex(/^\d{1,20}$/), name: z.string().max(300).optional(), days: daysArg.optional() }).strict(),
   z.object({ type: z.literal("visited"), op: z.enum(["has", "has_not"]), days: daysArg }).strict(),
   z.object({ type: z.literal("viewed_product"), op: z.enum(["has", "has_not"]), text: z.string().trim().min(1).max(100), days: daysArg }).strict(),
@@ -57,7 +58,7 @@ const BUILT_IN: Record<string, SQL> = {
 const fieldExpr = (name: string): SQL => BUILT_IN[name.toLowerCase()] ?? sql`(${contacts.fields} ->> ${name})`;
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 
-const COUNTED_ORDER = sql`o.status in ('processing', 'completed')`;
+const COUNTED_ORDER = sql`o.status in (${sql.join(COUNTED.map((s) => sql`${s}`), sql`, `)})`;
 const since = (column: SQL, days?: number) => (days ? sql`and ${column} > now() - make_interval(days => ${days})` : sql``);
 const compare = (op: "at_least" | "at_most" | "exactly", n: number) => (op === "at_least" ? sql`>= ${n}` : op === "at_most" ? sql`<= ${n}` : sql`= ${n}`);
 

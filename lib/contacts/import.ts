@@ -1,5 +1,4 @@
 import Papa from "papaparse";
-import { linkOrders } from "@/lib/shop/link";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { imports } from "@/db/schema";
@@ -106,8 +105,6 @@ export async function runImport(importId: string): Promise<void> {
       await db.update(imports).set({ added, updated, skipped, skipReasons: reasons, heartbeatAt: new Date() }).where(eq(imports.id, importId));
     }
     // the file is no longer needed once imported
-    // Orders placed in the shop by people who were just imported are theirs now.
-    await linkOrders();
     await db.update(imports).set({ status: "done", csv: "" }).where(eq(imports.id, importId));
   } catch (e) {
     await db.update(imports).set({ status: "failed", error: e instanceof Error ? e.message : String(e) }).where(eq(imports.id, importId));

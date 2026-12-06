@@ -1,5 +1,5 @@
 import { shopWebhookSecret } from "@/lib/shop/connection";
-import { storeOrder, storeProduct } from "@/lib/shop/sync";
+import { removeOrder, removeProduct, storeOrder, storeProduct } from "@/lib/shop/sync";
 import { verifyWebhook } from "@/lib/shop/woo";
 
 const MAX = 1_000_000;
@@ -20,7 +20,9 @@ export async function POST(req: Request): Promise<Response> {
   }
   const topic = req.headers.get("x-wc-webhook-topic") ?? "";
   try {
-    if (topic.startsWith("order.")) await storeOrder(body);
+    if (topic === "order.deleted") await removeOrder(body);
+    else if (topic === "product.deleted") await removeProduct(body);
+    else if (topic.startsWith("order.")) await storeOrder(body);
     else if (topic.startsWith("product.")) await storeProduct(body);
   } catch (e) {
     console.error("[shop] webhook failed", e instanceof Error ? e.message : e);

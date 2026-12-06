@@ -34,7 +34,7 @@ describe("shop connection", () => {
     const shop = (await getShop())!;
     expect(shop).toMatchObject({ url: woo.url, currency: "EUR", webhooks: true, consumerKey: WOO_KEY });
     expect(JSON.stringify(await db.select().from(shops))).not.toContain(WOO_SECRET);
-    expect(woo.state.webhooks.map((h) => h.topic).sort()).toEqual(["order.created", "order.updated", "product.created", "product.updated"]);
+    expect(woo.state.webhooks.map((h) => h.topic).sort()).toEqual(["order.created", "order.deleted", "order.updated", "product.created", "product.deleted", "product.updated"]);
     expect(woo.state.webhooks[0]).toMatchObject({ delivery_url: "http://localhost:3999/api/webhooks/shop" });
     expect(woo.state.webhooks[0].secret).toBe(await shopWebhookSecret());
   });
@@ -149,5 +149,82 @@ describe("shop connection", () => {
     expect(await getShop()).toBeNull();
     expect(await db.select().from(orders)).toHaveLength(1); // what was copied stays
     expect(await linkOrders()).toBe(0);
+  });
+
+  it("adds up very large amounts without failing", async () => {
+    const p = await makeContact({ email: "big@example.com" });
+    woo = await startFakeWoo();
+    await connect(woo);
+    expect(await storeOrder(wooOrder(1, p.email, { date_created_gmt: days(1), total: "25000000.00" }))).toBe(true);
+    expect(await storeOrder(wooOrder(2, p.email, { date_created_gmt: days(2), total: "30000000.00" }))).toBe(true);
+    expect((await shopOverview(30)).revenueCents).toBe(5_500_000_000);
+    expect((await contactOrders(p.id)).spentCents).toBe(5_500_000_000);
+  });
+
+  it("gets through thousands of rows changed in the same second, a few pages at a time", async () => {
+    woo = await startFakeWoo({ orders: Array.from({ length: 450 }, (_, i) => wooOrder(i + 1, "bulk@example.com", { date_modified_gmt: "2026-11-05T10:00:00" })) });
+    await connect(woo);
+    let rounds = 0;
+    for (;;) {
+      const r = await syncShop({ maxPages: 2 });
+      expect(r.ok).toBe(true);
+      if (++rounds > 10) throw new Error("The copy does not finish.");
+      if (r.ok && !r.more) break;
+    }
+    expect(await db.select().from(orders)).toHaveLength(450);
+  });
+
+  it("says so when the shop is too old to report what changed, instead of copying everything for ever", async () => {
+    woo = await startFakeWoo({ orders: [wooOrder(1, "a@example.com", { date_modified_gmt: "2026-11-01T10:00:00" }), wooOrder(2, "a@example.com", { date_modified_gmt: "2026-11-09T10:00:00" })] });
+    await connect(woo);
+    expect(await syncShop()).toMatchObject({ ok: true, orders: 2 });
+    woo.state.ignoreModifiedAfter = true;
+    expect(await syncShop()).toEqual({ ok: false, error: "This shop ignores the question \"what changed since\". Update WooCommerce to version 5.8 or newer." });
+  });
+
+  it("tells a slow shop apart from a wrong address", async () => {
+    woo = await startFakeWoo({ orders: [wooOrder(1, "a@example.com")] });
+    await connect(woo);
+    woo.state.delayMs = 300;
+    expect(await syncShop({ timeoutMs: 50 })).toEqual({ ok: false, error: "The shop took too long to answer. Inboxmill tries again by itself." });
+    woo.state.delayMs = 0;
+    expect(await syncShop()).toMatchObject({ ok: true, orders: 1 });
+    expect(woo.state.requests.filter((r) => r.includes("/orders")).every((r) => r.includes("_fields="))).toBe(true);
+  });
+
+  it("keeps what was copied when the same shop is connected again, and starts clean for another shop", async () => {
+    woo = await startFakeWoo({ products: [wooProduct(1)], orders: [wooOrder(1, "a@example.com")] });
+    await connect(woo);
+    await syncShop();
+    await connect(woo);
+    expect(await db.select().from(orders)).toHaveLength(1);
+    expect((await getShop())!.ordersCursor).not.toBeNull();
+    const other = await startFakeWoo({ orders: [wooOrder(1, "someone-else@example.com", { total: "99.00" })] });
+    try {
+      await connect(other);
+      expect(await db.select().from(orders)).toHaveLength(0);
+      expect(await db.select().from(products)).toHaveLength(0);
+      await syncShop();
+      expect((await db.select().from(orders)).map((o) => [o.email, o.totalCents])).toEqual([["someone-else@example.com", 9900]]);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it("removes an order or product the shop deleted or put in the trash", async () => {
+    woo = await startFakeWoo();
+    await connect(woo);
+    expect(woo.state.webhooks.map((h) => h.topic)).toEqual(expect.arrayContaining(["order.deleted", "product.deleted"]));
+    const secret = (await shopWebhookSecret())!;
+    const call = (topic: string, body: string) =>
+      webhook(new Request("http://localhost:3999/api/webhooks/shop", { method: "POST", body, headers: { "x-wc-webhook-topic": topic, "x-wc-webhook-signature": createHmac("sha256", secret).update(body).digest("base64") } }));
+    await storeOrder(wooOrder(1, "a@example.com"));
+    await storeOrder(wooOrder(2, "a@example.com"));
+    await call("product.updated", JSON.stringify(wooProduct(5)));
+    expect((await call("order.deleted", JSON.stringify({ id: 1 }))).status).toBe(200);
+    expect((await call("order.updated", JSON.stringify(wooOrder(2, "a@example.com", { status: "trash" })))).status).toBe(200);
+    expect((await call("product.deleted", JSON.stringify({ id: 5 }))).status).toBe(200);
+    expect(await db.select().from(orders)).toHaveLength(0);
+    expect(await db.select().from(products)).toHaveLength(0);
   });
 });

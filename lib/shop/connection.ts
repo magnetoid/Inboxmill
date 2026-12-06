@@ -1,13 +1,13 @@
 import { createHmac } from "node:crypto";
 import { db } from "@/db";
-import { shops } from "@/db/schema";
+import { orders, products, shops } from "@/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { env, getEnv } from "@/lib/env";
 import { enqueue, JOBS } from "@/lib/queue";
 import { normalizeShopUrl, NOT_A_SHOP, ShopError, wooClient, type ShopKeys } from "./woo";
 
 export type Shop = typeof shops.$inferSelect;
-const TOPICS = ["order.created", "order.updated", "product.created", "product.updated"] as const;
+const TOPICS = ["order.created", "order.updated", "order.deleted", "product.created", "product.updated", "product.deleted"] as const;
 export const webhookUrl = () => `${env.APP_URL}/api/webhooks/shop`;
 
 export async function getShop(): Promise<Shop | null> {
@@ -58,8 +58,16 @@ export async function connectShop(input: { url: string; key: string; secret: str
   }
   const webhooks = await registerWebhooks(keys);
   await db.transaction(async (tx) => {
+    const [before] = await tx.select().from(shops).limit(1);
     await tx.delete(shops);
-    await tx.insert(shops).values({ url: n.url, consumerKey: key, secret: encryptSecret(secret), currency, webhooks });
+    const same = before?.url === n.url;
+    if (before && !same) {
+      // Another shop: its order and product numbers mean something else, so what the old shop gave us goes.
+      await tx.delete(orders);
+      await tx.delete(products);
+    }
+    // The same shop with new keys carries on where the copy was.
+    await tx.insert(shops).values({ url: n.url, consumerKey: key, secret: encryptSecret(secret), currency, webhooks, ...(same ? { productsCursor: before.productsCursor, ordersCursor: before.ordersCursor, productsPage: before.productsPage, ordersPage: before.ordersPage, lastSyncAt: before.lastSyncAt } : {}) });
   });
   await enqueue(JOBS.shopSync, {}).catch(() => {});
   return { ok: true };

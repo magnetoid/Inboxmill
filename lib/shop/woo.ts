@@ -25,7 +25,9 @@ export function normalizeShopUrl(input: string): { ok: true; url: string } | { o
 }
 
 /** Calls the shop's WooCommerce REST API. Throws ShopError with a plain message. */
-export function wooClient(k: ShopKeys) {
+export const TOO_SLOW = "The shop took too long to answer. Inboxmill tries again by itself.";
+
+export function wooClient(k: ShopKeys, opts: { timeoutMs?: number } = {}) {
   const auth = `Basic ${Buffer.from(`${k.key}:${k.secret}`).toString("base64")}`;
   async function call<T>(method: "GET" | "POST", path: string, params: Record<string, string | number> = {}, body?: unknown): Promise<T> {
     const u = new URL(`${k.url}/wp-json/wc/v3${path}`);
@@ -36,10 +38,11 @@ export function wooClient(k: ShopKeys) {
         method,
         headers: { authorization: auth, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(opts.timeoutMs ?? 45_000),
         cache: "no-store",
       });
-    } catch {
+    } catch (e) {
+      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
       throw new ShopError("Could not reach the shop. Check the address.");
     }
     if (res.status === 401 || res.status === 403) throw new ShopError("The shop refused these keys. Check the consumer key and secret.");
@@ -47,7 +50,8 @@ export function wooClient(k: ShopKeys) {
     if (!res.ok) throw new ShopError(`The shop answered with an error (${res.status}).`);
     try {
       return (await res.json()) as T;
-    } catch {
+    } catch (e) {
+      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
       throw new ShopError(NOT_A_SHOP);
     }
   }

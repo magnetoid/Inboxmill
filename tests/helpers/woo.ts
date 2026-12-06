@@ -32,8 +32,12 @@ export const wooOrder = (id: number, email: string, over: Record<string, unknown
 
 /** A small stand-in for a WooCommerce shop's REST API. */
 export async function startFakeWoo(opts: { products?: Row[]; orders?: Row[] } = {}) {
-  const state = { products: opts.products ?? [], orders: opts.orders ?? [], webhooks: [] as Record<string, unknown>[], requests: [] as string[], mode: "ok" as "ok" | "html" | "error" | "no-webhooks" };
+  const state = { products: opts.products ?? [], orders: opts.orders ?? [], webhooks: [] as Record<string, unknown>[], requests: [] as string[], mode: "ok" as "ok" | "html" | "error" | "no-webhooks", delayMs: 0, ignoreModifiedAfter: false };
   const server: Server = createServer((req, res) => {
+    if (state.delayMs) return void setTimeout(() => handle(req, res), state.delayMs);
+    handle(req, res);
+  });
+  const handle = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {
     const u = new URL(req.url ?? "/", "http://x");
     state.requests.push(`${req.method} ${u.pathname}${u.search}`);
     const json = (status: number, body: unknown) => {
@@ -48,7 +52,7 @@ export async function startFakeWoo(opts: { products?: Row[]; orders?: Row[] } = 
     const auth = Buffer.from((req.headers.authorization ?? "").replace(/^Basic /, ""), "base64").toString();
     if (auth !== `${WOO_KEY}:${WOO_SECRET}`) return json(401, { code: "woocommerce_rest_cannot_view", message: "Sorry, you cannot list resources." });
     const list = (rows: Row[]) => {
-      const after = u.searchParams.get("modified_after");
+      const after = state.ignoreModifiedAfter ? null : u.searchParams.get("modified_after");
       const per = Number(u.searchParams.get("per_page") ?? 10);
       const page = Number(u.searchParams.get("page") ?? 1);
       const sorted = rows.filter((r) => !after || r.date_modified_gmt > after.replace(/Z$/, "")).sort((a, b) => a.date_modified_gmt.localeCompare(b.date_modified_gmt) || a.id - b.id);
@@ -69,7 +73,7 @@ export async function startFakeWoo(opts: { products?: Row[]; orders?: Row[] } = 
       });
     }
     return json(404, { code: "rest_no_route", message: "No route" });
-  });
+  };
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   return { state, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
 }
