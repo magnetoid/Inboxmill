@@ -19,9 +19,13 @@ export async function deliverStep(input: { runId: string; contactId: string; ste
   const { step } = input;
   const [c] = await db.select().from(contacts).where(eq(contacts.id, input.contactId));
   if (!c) return "skipped";
+  // A spam complaint ends every channel, and someone who has not confirmed their signup is not a contact yet.
+  if (c.status === "complained" || c.status === "pending") return "skipped";
   const person = { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string> };
 
   if (step.type === "push") {
+    // A notification has no consent switch of its own in Inboxmill, so it follows the email status.
+    if (c.status !== "subscribed") return "skipped";
     const wait = quietUntil(input.now, await quietZone());
     if (wait) return { waitUntil: wait };
     return sendPushTo({ runId: input.runId, stepId: step.id, contactId: c.id, title: applyMerge(step.title, person, "none"), text: applyMerge(step.text, person, "none"), url: step.url });

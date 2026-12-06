@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts } from "@/db/schema";
+import { contacts, contactTags, tags } from "@/db/schema";
 import { signToken, verifyToken } from "@/lib/crypto";
 import { env } from "@/lib/env";
 import { escapeHtml } from "@/lib/email/merge";
@@ -131,6 +131,11 @@ export async function confirmSignup(token: string): Promise<{ ok: boolean }> {
     .set({ status: "subscribed", statusChangedAt: new Date(), confirmNonce: null, confirmWantedAt: null, confirmSends: 0 })
     .where(and(eq(contacts.id, c.id), inArray(contacts.status, ["pending", "unsubscribed"])))
     .returning({ id: contacts.id });
-  if (changed.length) await enterFlows({ type: "subscribed" }, c.id);
+  if (changed.length) {
+    await enterFlows({ type: "subscribed" }, c.id);
+    // Tags the signup form gave them start their flows now that the person is real.
+    const mine = await db.select({ name: tags.name }).from(contactTags).innerJoin(tags, eq(tags.id, contactTags.tagId)).where(eq(contactTags.contactId, c.id));
+    for (const t of mine) await enterFlows({ type: "tag_added", tag: t.name }, c.id);
+  }
   return { ok: true };
 }

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { campaigns, contacts, sends, user } from "@/db/schema";
@@ -58,7 +58,7 @@ async function refuseIfListed(contactId: string) {
     .select({ id: sends.id })
     .from(sends)
     .innerJoin(campaigns, eq(campaigns.id, sends.campaignId))
-    .where(and(eq(sends.contactId, contactId), inArray(campaigns.status, ["scheduled", "sending", "paused"])))
+    .where(and(eq(sends.contactId, contactId), isNull(campaigns.flowId), inArray(campaigns.status, ["scheduled", "sending", "paused"])))
     .limit(1);
   if (hit) throw new ToolError(LISTED);
   // While the owner is looking at a request, the words its personal fields will produce must hold still too.
@@ -129,7 +129,7 @@ export const prepareTools = [
       if (existing) await refuseIfListed(existing.id);
       checkChannels(a, existing ? ((await mustGetContact(existing.id)) as { phone?: string | null }).phone ?? null : null);
       const r = await plain(() =>
-        upsertContact({ email, firstName: a.first_name, lastName: a.last_name, tags: a.tags, fields: a.fields, source: `Agent key: ${key.name}, consent stated` }),
+        upsertContact({ email, firstName: a.first_name, lastName: a.last_name, tags: a.tags, fields: a.fields, source: `Agent key: ${key.name}, consent stated`, noFlows: true }),
       );
       await applyChannels(r.contact.id, a);
       return { outcome: r.outcome, contact: contactOut(await mustGetContact(r.contact.id)) };
@@ -164,7 +164,7 @@ export const prepareTools = [
     summary: (a) => `contact ${a.id}, ${a.tags.length} tags`,
     async run(a) {
       const c = await mustGetContact(a.id);
-      await setTags(c.id, a.tags);
+      await setTags(c.id, a.tags, { noFlows: true });
       return contactOut(await mustGetContact(c.id));
     },
   }),

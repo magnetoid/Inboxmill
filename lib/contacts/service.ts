@@ -50,6 +50,8 @@ export async function upsertContact(input: {
   pending?: boolean;
   /** From a CSV import: a file of thousands must not start a flow for each of them. */
   fromImport?: boolean;
+  /** Set for a contact an agent adds: an agent must never be the one who starts a flow, since a flow sends. */
+  noFlows?: boolean;
 }): Promise<{ contact: Contact; outcome: "added" | "updated" }> {
   const email = normalizeEmail(input.email);
   if (!email) throw new Error(INVALID_EMAIL);
@@ -83,9 +85,10 @@ export async function upsertContact(input: {
   }
   if (input.tags?.length) {
     const added = await addTags(contact.id, input.tags);
-    if (!input.fromImport) for (const tag of added) await enterFlows({ type: "tag_added", tag }, contact.id);
+    // Someone who still has to confirm starts tag flows when they confirm (see confirmSignup), not before.
+    if (!input.fromImport && !input.noFlows && contact.status !== "pending") for (const tag of added) await enterFlows({ type: "tag_added", tag }, contact.id);
   }
-  if (outcome === "added" && contact.status === "subscribed" && !input.fromImport) await enterFlows({ type: "subscribed" }, contact.id);
+  if (outcome === "added" && contact.status === "subscribed" && !input.fromImport && !input.noFlows) await enterFlows({ type: "subscribed" }, contact.id);
   return { contact, outcome };
 }
 
@@ -129,10 +132,14 @@ export async function deleteContact(contactId: string) {
   await db.delete(contacts).where(eq(contacts.id, contactId));
 }
 
-export async function setTags(contactId: string, names: string[]) {
+export async function setTags(contactId: string, names: string[], opts: { noFlows?: boolean } = {}) {
   const before = new Set((await db.select({ name: tags.name }).from(contactTags).innerJoin(tags, eq(tags.id, contactTags.tagId)).where(eq(contactTags.contactId, contactId))).map((t) => t.name));
   await db.delete(contactTags).where(eq(contactTags.contactId, contactId));
-  for (const tag of await addTags(contactId, names)) if (!before.has(tag)) await enterFlows({ type: "tag_added", tag }, contactId);
+  const added = (await addTags(contactId, names)).filter((tag) => !before.has(tag));
+  if (opts.noFlows || !added.length) return;
+  const [c] = await db.select({ status: contacts.status }).from(contacts).where(eq(contacts.id, contactId));
+  if (!c || c.status === "pending") return;
+  for (const tag of added) await enterFlows({ type: "tag_added", tag }, contactId);
 }
 
 export async function listTagNames(): Promise<string[]> {

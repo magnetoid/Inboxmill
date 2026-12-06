@@ -141,7 +141,7 @@ export const flowRuns = pgTable(
     heldUntil: ts("held_until"),
     enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("flow_runs_once").on(t.flowId, t.contactId), index("flow_runs_due").on(t.status, t.nextAt)],
+  (t) => [uniqueIndex("flow_runs_once").on(t.flowId, t.contactId), index("flow_runs_due").on(t.status, t.nextAt), index("flow_runs_contact").on(t.contactId)],
 );
 
 export const suppressions = pgTable("suppressions", {
@@ -199,6 +199,9 @@ export const sends = pgTable(
     index("sends_campaign_status").on(t.campaignId, t.status, t.nextAttemptAt),
     index("sends_provider_message").on(t.providerMessageId),
     index("sends_contact").on(t.contactId),
+    index("sends_sent_at").on(t.sentAt),
+    index("sends_first_opened_at").on(t.firstOpenedAt),
+    index("sends_first_clicked_at").on(t.firstClickedAt),
   ],
 );
 
@@ -224,7 +227,7 @@ export const events = pgTable(
     meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: createdAt(),
   },
-  (t) => [index("events_campaign_kind").on(t.campaignId, t.kind), index("events_send").on(t.sendId)],
+  (t) => [index("events_campaign_kind").on(t.campaignId, t.kind), index("events_send").on(t.sendId), index("events_kind_created").on(t.kind, t.createdAt)],
 );
 
 export type FormContent = { heading: string; text: string; button: string; success: string; askFirstName: boolean; background: string; ink: string; accent: string };
@@ -369,7 +372,7 @@ export const messages = pgTable(
     error: text("error"),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("messages_run_step").on(t.runId, t.stepId), index("messages_provider").on(t.providerId), index("messages_contact").on(t.contactId)],
+  (t) => [uniqueIndex("messages_run_step").on(t.runId, t.stepId), index("messages_provider").on(t.providerId), index("messages_contact").on(t.contactId), index("messages_created").on(t.createdAt)],
 );
 
 /** A browser that agreed to notifications. Whose browser it is comes from the visitor. */

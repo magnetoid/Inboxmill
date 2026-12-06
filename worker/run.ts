@@ -23,25 +23,7 @@ export const handlers: Handlers = {
     if (r.ok && r.more) await enqueue(JOBS.shopSync, {}, { startAfter: 2 });
   },
   [JOBS.siteConfirm]: async () => void (await deliverConfirms()),
-  [JOBS.recover]: async () => {
-    await recoverStuckSends();
-    // Confirmation emails that were held back, or whose job was lost.
-    await deliverConfirms();
-    // Everyone in a live flow whose wait is over takes their next step.
-    await advanceFlows();
-    // Once a night is plenty for tidying the agent activity record.
-    const now = new Date();
-    // Whatever a webhook missed is picked up every 15 minutes.
-    if (now.getUTCMinutes() % 15 === 0 && (await getShop())) await enqueue(JOBS.shopSync, {}).catch(() => {});
-    // Predictions follow the orders: a few minutes after each regular shop check.
-    if (now.getUTCMinutes() % 15 === 5) await computePredictions().catch((e) => console.error("[predictions] failed", e instanceof Error ? e.message : e));
-    if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) {
-      await pruneActions();
-      await pruneSiteEvents();
-      await prunePending();
-      await enterWinback();
-    }
-  },
+  [JOBS.recover]: async () => minuteRound(),
 };
 
 /** Starts processing jobs. Returns a function that stops cleanly. */
@@ -58,4 +40,27 @@ export async function startWorker(opts: { pollSeconds?: number } = {}) {
     for (const name of Object.keys(handlers)) await boss.offWork(name).catch(() => {});
     await stopBoss();
   };
+}
+
+/**
+ * The once-a-minute round. The time is read first and the clock-bound work is done before flow sending,
+ * because flow sending calls outside services and can take long: it must not make the round miss its minute.
+ */
+export async function minuteRound(now: Date = new Date(), deps: { advance?: () => Promise<unknown> } = {}): Promise<void> {
+  await recoverStuckSends();
+  // Confirmation emails that were held back, or whose job was lost.
+  await deliverConfirms();
+  // Whatever a webhook missed is picked up every 15 minutes.
+  if (now.getUTCMinutes() % 15 === 0 && (await getShop())) await enqueue(JOBS.shopSync, {}).catch(() => {});
+  // Predictions follow the orders: a few minutes after each regular shop check.
+  if (now.getUTCMinutes() % 15 === 5) await computePredictions().catch((e) => console.error("[predictions] failed", e instanceof Error ? e.message : e));
+  // Once a night is plenty for tidying.
+  if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) {
+    await pruneActions();
+    await pruneSiteEvents();
+    await prunePending();
+    await enterWinback();
+  }
+  // Everyone in a live flow whose wait is over takes their next step.
+  await (deps.advance ?? advanceFlows)();
 }
