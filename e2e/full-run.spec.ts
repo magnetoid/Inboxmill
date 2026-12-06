@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startFakeSmtp } from "../tests/helpers/smtp";
 import { makeContactsCsv } from "../scripts/make-contacts-csv";
 import { E2E } from "../playwright.config";
@@ -113,4 +115,61 @@ test("owner sets up, imports, sends, tracks and a reader unsubscribes", async ({
   await createAndSend(page, "Second letter", "999");
   expect(smtp.messages).toHaveLength(1999);
   expect(smtp.messages.slice(1000).some((m) => m.to === mail.to)).toBe(false);
+});
+
+test("an agent prepares a campaign and the owner approves the send", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  // The owner makes a key for the agent
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Create a key" }).click();
+  const create = page.getByRole("dialog", { name: "Create an agent key" });
+  await create.getByPlaceholder("Janus").fill("Test agent");
+  await create.getByRole("button", { name: "Create key" }).click();
+  const made = page.getByRole("dialog", { name: "New agent key" });
+  const secret = await made.getByRole("textbox", { name: "Key", exact: true }).inputValue();
+  expect(secret).toMatch(/^imk_/);
+  await made.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("Test agent")).toBeVisible();
+
+  // The agent connects from outside, writes a campaign and asks for a send
+  const agent = new Client({ name: "e2e-agent", version: "1.0.0" });
+  await agent.connect(new StreamableHTTPClientTransport(new URL(`${E2E.env.APP_URL}/api/mcp`), { requestInit: { headers: { Authorization: `Bearer ${secret}` } } }));
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = (await agent.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+    const text = r.content.map((c) => c.text ?? "").join("");
+    expect(r.isError, text).toBeFalsy();
+    return JSON.parse(text);
+  };
+  const before = smtp.messages.length;
+  const { id } = await call("create_campaign", { name: "Agent letter" });
+  await call("update_campaign", { id, subject: "From your agent", blocks: [{ type: "heading", text: "Written by an agent" }, { type: "text", text: "Hello {{first_name|there}}." }] });
+  const asked = await call("request_send", { id, note: "Weekly letter" });
+  expect(asked).toMatchObject({ status: "awaiting_approval", recipients: 999 });
+  expect(smtp.messages).toHaveLength(before);
+
+  // The owner is told, looks at it, and approves
+  await page.goto("/");
+  await page.getByText("1 campaign waits for your approval").click();
+  await page.getByRole("link", { name: "Agent letter" }).first().click();
+  await page.waitForURL(new RegExp(`/campaigns/${id}$`));
+  await expect(page.getByText("Weekly letter")).toBeVisible();
+  expect(smtp.messages).toHaveLength(before);
+  await page.getByRole("button", { name: "Approve and send to 999 people" }).click();
+  await expect(page.getByText("Sent", { exact: true }).first()).toBeVisible({ timeout: 6 * 60_000 });
+  expect(smtp.messages).toHaveLength(before + 999);
+  expect(smtp.messages.at(-1)!.html).toContain("Written by an agent");
+  expect((await call("get_campaign", { id })).status).toBe("sent");
+  await agent.close();
+
+  // What the agent did is on record
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Activity" }).click();
+  const activity = page.getByRole("dialog", { name: "Agent activity" });
+  await expect(activity.getByRole("cell", { name: "request_send", exact: true })).toBeVisible();
+  await expect(activity.getByRole("cell", { name: "create_campaign", exact: true })).toBeVisible();
 });

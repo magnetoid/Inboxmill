@@ -20,6 +20,8 @@ export default defineConfig({
   globalSetup: "./e2e/global-setup.ts",
   use: {
     baseURL: E2E.env.APP_URL,
+    // A click on something that never appears fails after a minute instead of waiting out the whole test.
+    actionTimeout: 60_000,
     // Set E2E_CHROMIUM to use a browser that is already installed instead of Playwright's own.
     launchOptions: { executablePath: process.env.E2E_CHROMIUM || undefined },
   },
