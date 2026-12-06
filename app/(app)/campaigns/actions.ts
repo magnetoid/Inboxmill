@@ -106,10 +106,11 @@ export async function startCampaignAction(id: string, at?: string): Promise<{ ok
   }
 }
 
-export async function approveRequestAction(id: string, sendNow: boolean): Promise<{ ok: true; scheduled: boolean } | { error: string }> {
+export async function approveRequestAction(id: string, sendNow: boolean, seen: { requestedAt: string; recipients: number }): Promise<{ ok: true; scheduled: boolean } | { error: string }> {
   await requireOwner();
   try {
-    const r = await approveRequest(id, { sendNow });
+    if (!seen || typeof seen.requestedAt !== "string" || !Number.isInteger(seen.recipients) || Number.isNaN(Date.parse(seen.requestedAt))) return { error: "Open the campaign again and approve from there." };
+    const r = await approveRequest(id, { sendNow, seen });
     revalidatePath("/campaigns");
     revalidatePath(`/campaigns/${id}`);
     revalidatePath("/");

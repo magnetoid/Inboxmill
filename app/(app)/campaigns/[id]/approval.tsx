@@ -9,7 +9,7 @@ const primary = "inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13
 const quiet = "inline-flex h-9 items-center rounded-lg border border-line px-3.5 text-[13px] font-semibold hover:bg-mist disabled:opacity-50";
 
 /** The owner's yes or no to a send an agent asked for. */
-export function ApprovalButtons({ id, people, later, timePassed }: { id: string; people: string; later: string | null; timePassed: boolean }) {
+export function ApprovalButtons({ id, people, later, timePassed, seen }: { id: string; people: string; later: string | null; timePassed: boolean; seen: { requestedAt: string; recipients: number } }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -25,9 +25,14 @@ export function ApprovalButtons({ id, people, later, timePassed }: { id: string;
   const approve = (sendNow: boolean) =>
     start(async () => {
       setError(null);
-      const r = await approveRequestAction(id, sendNow);
-      if ("error" in r) setError(r.error);
-      else router.push(r.scheduled ? "/campaigns?status=scheduled" : `/campaigns/${id}`);
+      const r = await approveRequestAction(id, sendNow, seen);
+      if ("error" in r) {
+        setError(r.error);
+        // Show what is true now, so a second look is a look at the changed request.
+        router.refresh();
+        return;
+      }
+      router.push(r.scheduled ? "/campaigns?status=scheduled" : `/campaigns/${id}`);
       router.refresh();
     });
 

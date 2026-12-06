@@ -21,3 +21,16 @@ export function applyMerge(template: string, contact: MergeContact, escape: "htm
     return escape === "html" ? escapeHtml(out) : out;
   });
 }
+
+const OWN_TAGS = new Set(["unsubscribe_url"]);
+
+/**
+ * The personal fields a subject and body use, and which of them sit inside a link address.
+ * Each recipient gets their own value there, so a preview cannot show what everyone will see.
+ */
+export function personalFields(subject: string, html: string): { used: string[]; inLinks: string[] } {
+  const names = (text: string) => [...text.matchAll(TAG)].map((m) => m[1]).filter((n) => !OWN_TAGS.has(n));
+  const inLinks = [...html.matchAll(/\b(?:href|src)\s*=\s*("[^"]*"|'[^']*')/gi)].flatMap((m) => names(m[1]));
+  const uniq = (a: string[]) => [...new Set(a)].sort();
+  return { used: uniq([...names(subject), ...names(html)]), inLinks: uniq(inLinks) };
+}

@@ -152,4 +152,46 @@ describe("send requests", () => {
     await revokeKey(keyId);
     expect((await getCampaign(c.id))?.status).toBe("draft");
   });
+  it("approval counts only for the request the owner looked at", async () => {
+    await provider();
+    await makeContacts(2);
+    const c = await draft("Version A");
+    await requestSend(c.id, { keyId });
+    const seen = { requestedAt: (await getCampaign(c.id))!.requestedAt!.toISOString(), recipients: 2 };
+    // While the owner reads the page, the agent swaps the content and asks again.
+    await withdrawRequest(c.id);
+    await updateCampaign(c.id, { subject: "Version B" });
+    await new Promise((r) => setTimeout(r, 5));
+    await requestSend(c.id, { keyId });
+    expect(await approveRequest(c.id, { seen })).toEqual({ ok: false, error: "This request changed since you opened it. Look at it again before you approve." });
+    expect((await getCampaign(c.id))?.status).toBe("awaiting_approval");
+    expect(await rows(c.id)).toHaveLength(0);
+  });
+
+  it("approval is refused when the people changed since the owner looked", async () => {
+    await provider();
+    await makeContacts(2);
+    const c = await draft();
+    await requestSend(c.id, { keyId });
+    const seen = { requestedAt: (await getCampaign(c.id))!.requestedAt!.toISOString(), recipients: 2 };
+    await makeContact();
+    for (const opts of [{ seen }, { seen, sendNow: true }]) {
+      expect(await approveRequest(c.id, opts)).toEqual({ ok: false, error: "The people who would get this changed since you opened it. Look at it again before you approve." });
+      expect((await getCampaign(c.id))?.status).toBe("awaiting_approval");
+      expect(await rows(c.id)).toHaveLength(0);
+    }
+    expect(await approveRequest(c.id, { seen: { ...seen, recipients: 3 } })).toMatchObject({ ok: true, recipients: 3 });
+  });
+
+  it("an agent's edit is refused once a campaign is scheduled, approved or set by the owner", async () => {
+    await provider();
+    await makeContacts(2);
+    const c = await draft();
+    await requestSend(c.id, { keyId, at: new Date(Date.now() + 3600_000) });
+    await approveRequest(c.id);
+    await expect(updateCampaign(c.id, { subject: "Swapped" }, { allowed: ["draft"] })).rejects.toThrow("Only a draft can be changed.");
+    expect((await getCampaign(c.id))?.subject).toBe("Hello");
+    // The owner may still correct a scheduled campaign in the editor.
+    expect((await updateCampaign(c.id, { subject: "Owner's fix" })).subject).toBe("Owner's fix");
+  });
 });

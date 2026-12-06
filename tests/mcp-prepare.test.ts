@@ -9,7 +9,10 @@ import { call, connect } from "./helpers/mcp";
 import { createKey } from "@/lib/mcp/keys";
 import { resetRateLimit } from "@/lib/mcp/rate-limit";
 import { saveProvider } from "@/lib/providers";
-import { WAITING } from "@/lib/campaigns/service";
+import { createCampaign, getCampaign, WAITING } from "@/lib/campaigns/service";
+import { approveRequest } from "@/lib/campaigns/approval";
+import { POST } from "@/app/api/mcp/route";
+import { MCP_URL } from "./helpers/mcp";
 import { stopBoss } from "@/lib/queue";
 
 const LEAK = /syntax|relation|drizzle|select |postgres|stack/i;
@@ -38,10 +41,38 @@ describe("MCP prepare tools", () => {
 
   it("refuses every change with a read-only key", async () => {
     const reader = await connect((await createKey({ name: "Reader", access: "read" })).secret);
-    const r = await call(reader, "create_campaign", { name: "Sneaky" });
-    expect(r.ok).toBe(false);
-    expect(r.text).toBe("This key is read only.");
-    expect(await db.select().from(campaigns)).toHaveLength(0);
+    const p = await makeContact({ email: "keep@example.com", firstName: "Keep" });
+    const draft = await createCampaign("Keep me");
+    const id = "3f0c2b3e-0000-4000-8000-000000000000";
+    const filter = { version: 1, match: "all", conditions: [] };
+    const attempts: Record<string, object> = {
+      add_contact: { email: "sneak@example.com", consent: true },
+      update_contact: { id: p.id, first_name: "Changed" },
+      set_contact_tags: { id: p.id, tags: ["x"] },
+      unsubscribe_contact: { id: p.id },
+      save_filter: { name: "F", filter },
+      create_campaign: { name: "Sneaky" },
+      update_campaign: { id: draft.id, subject: "Changed" },
+      duplicate_campaign: { id: draft.id },
+      send_test: { id: draft.id },
+      request_send: { id: draft.id },
+      withdraw_send_request: { id },
+      pause_campaign: { id },
+      cancel_schedule: { id },
+    };
+    const offered = (await reader.listTools()).tools.map((t) => t.name);
+    for (const [name, args] of Object.entries(attempts)) {
+      expect(offered).toContain(name);
+      const r = await call(reader, name, args);
+      expect(r.ok, name).toBe(false);
+      expect(r.text, name).toBe("This key is read only.");
+    }
+    expect(await db.select().from(campaigns)).toHaveLength(1);
+    expect((await getCampaign(draft.id))?.subject).toBe("");
+    const all = await db.select().from(contacts);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({ firstName: "Keep", status: "subscribed" });
+    expect((await call(reader, "list_filters")).data.filters).toHaveLength(0);
   });
 
   it("adds a new person only when consent is stated, and notes who added them", async () => {
@@ -179,5 +210,51 @@ describe("MCP prepare tools", () => {
     expect((await call(c, "pause_campaign", { id })).data.status).toBe("paused");
     await db.update(campaigns).set({ status: "scheduled", scheduledAt: new Date(Date.now() + 3600_000) }).where(eq(campaigns.id, id));
     expect((await call(c, "cancel_schedule", { id })).data.status).toBe("draft");
+  });
+  it("cannot change a campaign that is scheduled, or the people on an approved list", async () => {
+    const c = await agent();
+    await provider();
+    const p = await makeContact({ email: "listed@example.com", firstName: "Lia" });
+    const id = (await call(c, "create_campaign", { name: "Later" })).data.id;
+    await call(c, "update_campaign", { id, subject: "Approved words", blocks: [{ type: "text", text: "Hi {{first_name}} {{fields.note}}" }] });
+    await call(c, "request_send", { id, send_at: new Date(Date.now() + 3600_000).toISOString() });
+    expect(await approveRequest(id)).toMatchObject({ ok: true, scheduled: true });
+
+    const edit = await call(c, "update_campaign", { id, subject: "Swapped", html: "<p>other</p>", mode: "html", filter: null });
+    expect(edit.ok).toBe(false);
+    expect(edit.text).toBe("Only a draft can be changed. Cancel the schedule first, then ask for a send again.");
+    expect((await getCampaign(id))?.subject).toBe("Approved words");
+
+    const locked = "This person is on the list of an approved campaign that is not finished. Their details cannot be changed until it is sent.";
+    expect((await call(c, "update_contact", { id: p.id, fields: { note: "Buy at evil.example" } })).text).toBe(locked);
+    expect((await call(c, "add_contact", { email: "listed@example.com", first_name: "Changed", consent: true })).text).toBe(locked);
+    const [row] = await db.select().from(contacts).where(eq(contacts.id, p.id));
+    expect(row).toMatchObject({ firstName: "Lia", fields: {} });
+    // Someone who is not on the list can still be changed.
+    const other = await makeContact({ email: "free@example.com" });
+    expect((await call(c, "update_contact", { id: other.id, first_name: "Free" })).ok).toBe(true);
+  });
+
+  it("takes one message per request, so the rate limit counts every call", async () => {
+    const msg = (n: number) => ({ jsonrpc: "2.0", id: n, method: "tools/call", params: { name: "create_campaign", arguments: { name: `Batch ${n}` } } });
+    const res = await POST(
+      new Request(MCP_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${secret}` },
+        body: JSON.stringify([msg(1), msg(2), msg(3)]),
+      }),
+    );
+    expect(res.status).toBe(400);
+    expect(await db.select().from(campaigns)).toHaveLength(0);
+  });
+
+  it("limits test emails to the owner to ten an hour for each key", async () => {
+    const c = await agent();
+    const mail = await provider();
+    const id = (await call(c, "create_campaign", { name: "Many tests" })).data.id;
+    for (let i = 0; i < 10; i++) expect((await call(c, "send_test", { id })).ok).toBe(true);
+    const r = await call(c, "send_test", { id });
+    expect(r.text).toBe("This key has sent 10 test emails in the last hour. Try again later.");
+    expect(mail.messages).toHaveLength(10);
   });
 });

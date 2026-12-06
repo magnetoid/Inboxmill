@@ -18,11 +18,21 @@ export async function POST(req: Request): Promise<Response> {
   if (!key) return json(401, { error: "Unauthorized" }, { "www-authenticate": "Bearer" });
   if (!allow(key.id)) return json(429, { error: "Too many requests. Wait a minute." }, { "retry-after": "60" });
   if (Number(req.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return json(413, { error: "That request is too large." });
+  const raw = await req.text();
+  if (raw.length > MAX_BODY_BYTES) return json(413, { error: "That request is too large." });
+  let parsedBody: unknown;
+  try {
+    parsedBody = JSON.parse(raw);
+  } catch {
+    return json(400, { error: "The request body is not JSON." });
+  }
+  // One message per request, so the rate limit above counts every tool call.
+  if (Array.isArray(parsedBody)) return json(400, { error: "Send one message per request." });
 
   const server = buildServer(key);
   const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   await server.connect(transport);
-  return transport.handleRequest(req);
+  return transport.handleRequest(new Request(req.url, { method: "POST", headers: req.headers, body: raw }), { parsedBody });
 }
 
 /** No server-to-agent stream: agents ask, Inboxmill answers. */

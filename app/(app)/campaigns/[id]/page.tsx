@@ -2,12 +2,14 @@ import Link from "next/link";
 import { ApprovalButtons } from "./approval";
 import { Preview } from "./edit/preview";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
+import { describeFilter } from "@/lib/contacts/filter-types";
+import { personalFields } from "@/lib/email/merge";
 import { listKeys } from "@/lib/mcp/keys";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
 import { requireOwner } from "@/lib/session";
-import { getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
+import { campaignHtml, getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
 import { campaignStats, linkStats, listRecipients, OUTCOMES, type Outcome } from "@/lib/campaigns/stats";
 import { AutoRefresh, ResendUnconfirmed, StatusControls } from "./report-controls";
 
@@ -48,7 +50,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
 
   if (c.status === "awaiting_approval") {
     const filter = c.filter == null ? null : parseFilter(c.filter);
-    const [now, keys] = await Promise.all([countRecipients(filter), listKeys()]);
+    const [now, keys, html] = await Promise.all([countRecipients(filter), listKeys(), campaignHtml(c)]);
+    const personal = personalFields(c.subject, html);
     const asker = keys.find((k) => k.id === c.requestedByKeyId)?.name ?? "An agent";
     const people = `${int(now)} ${now === 1 ? "person" : "people"}`;
     const timePassed = !!c.requestedSendAt && c.requestedSendAt.getTime() <= Date.now();
@@ -68,17 +71,33 @@ export default async function CampaignReport({ params, searchParams }: { params:
             <dd className="font-medium">{c.subject}</dd>
             <dt className="text-muted">To</dt>
             <dd className="font-medium">
-              {people} right now ({filter ? "a filter" : "everyone subscribed"})
+              {people} right now
               {c.requestedRecipients != null && c.requestedRecipients !== now ? `. It was ${int(c.requestedRecipients)} when the agent asked.` : ""}
             </dd>
+            <dt className="text-muted">Who</dt>
+            <dd className="font-medium">{describeFilter(filter)}</dd>
             <dt className="text-muted">When</dt>
             <dd className="font-medium">{c.requestedSendAt ? dateTime(c.requestedSendAt) : "As soon as you approve"}</dd>
             <dt className="text-muted">Asked</dt>
             <dd className="font-medium">{c.requestedAt ? dateTime(c.requestedAt) : "–"}</dd>
           </dl>
+          {personal.used.length > 0 && (
+            <div className="mt-3 rounded-xl border border-wheat bg-wheat-soft p-4 text-[13px]">
+              <p className="font-semibold">This email uses personal fields: {personal.used.join(", ")}</p>
+              <p className="mt-1">
+                Each person gets the value from their own contact record, so the preview below (shown for a sample person, Alex) is not word for word what everyone gets. Agents
+                can write these values until you approve; after that, the people on the list are locked for agents.
+              </p>
+              {personal.inLinks.length > 0 && (
+                <p className="mt-1 font-semibold text-stamp">
+                  A link address is built from {personal.inLinks.join(", ")}. Where that link leads differs for each person. Decline unless you know what these fields hold.
+                </p>
+              )}
+            </div>
+          )}
           <p className="mt-3 text-[13px] text-muted">Nothing is sent and nothing can be changed until you decide. The people are fixed the moment you approve.</p>
           <div className="mt-4">
-            <ApprovalButtons id={id} people={people} later={c.requestedSendAt ? dateTime(c.requestedSendAt) : null} timePassed={timePassed} />
+            <ApprovalButtons id={id} seen={{ requestedAt: c.requestedAt?.toISOString() ?? "", recipients: now }} people={people} later={c.requestedSendAt ? dateTime(c.requestedSendAt) : null} timePassed={timePassed} />
           </div>
         </Panel>
         <Panel>

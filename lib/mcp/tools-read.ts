@@ -48,7 +48,8 @@ export const campaignOut = (c: Campaign) => ({
   scheduled_at: iso(c.scheduledAt),
   started_at: iso(c.startedAt),
   finished_at: iso(c.finishedAt),
-  pause_reason: c.pauseReason,
+  // The stored reason can quote the mail provider word for word (hosts, account ids). That is the owner's to read.
+  pause_reason: c.pauseReason == null ? null : c.pauseReason.startsWith("Paused by agent key") ? c.pauseReason : "Sending stopped because of a problem. The owner can see the details in Inboxmill.",
   requested_send_at: iso(c.requestedSendAt),
   requested_at: iso(c.requestedAt),
   decline_reason: c.declineReason,
@@ -118,7 +119,7 @@ export const readTools = [
   tool({
     name: "list_fields",
     title: "List extra fields",
-    description: "Names of the extra fields contacts have, for use in filters and personal fields such as {{country}}.",
+    description: "Names of the extra fields contacts have, for use in filters, and in emails as personal fields written like {{fields.country|fallback}}.",
     access: "read",
     input: {},
     summary: () => "",
@@ -199,7 +200,7 @@ export const readTools = [
           total: recipients.total,
           page: a.page ?? 1,
           page_size: PAGE_SIZE,
-          rows: recipients.rows.map((r) => ({ email: r.email, contact_id: r.contactId, status: r.status, error: r.error, sent_at: iso(r.sentAt), opened: r.opened, clicked: r.clicked })),
+          rows: recipients.rows.map((r) => ({ email: r.email, contact_id: r.contactId, status: r.status, sent_at: iso(r.sentAt), opened: r.opened, clicked: r.clicked })),
         },
       };
     },

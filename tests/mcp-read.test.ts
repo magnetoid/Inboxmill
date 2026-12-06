@@ -132,4 +132,24 @@ describe("MCP endpoint", () => {
     const res = await rawPost({ authorization: `Bearer ${secret}` });
     expect(res.status).toBe(429);
   });
+  it("does not pass the mail provider's own error text to an agent", async () => {
+    smtp = await startFakeSmtp({ rejectRecipients: ["person-x@example.com"] });
+    await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+    await makeContact({ email: "person-x@example.com" });
+    const c = await updateCampaign((await createCampaign("Bounce")).id, { subject: "Hi" });
+    await startCampaign(c.id);
+    await runCampaign(c.id, { sleep: async () => {} });
+    const { db: d } = await import("@/db");
+    const { campaigns: cs } = await import("@/db/schema");
+    const { eq: is } = await import("drizzle-orm");
+    await d.update(cs).set({ status: "paused", pauseReason: "Your mail provider refused to send: 535 5.7.8 smtp-relay.internal.example auth failed for acct 4471" }).where(is(cs.id, c.id));
+    const client = await connect(secret);
+    const report = await call(client, "get_campaign_report", { id: c.id });
+    expect(report.ok).toBe(true);
+    expect(report.data.recipients.rows).toHaveLength(1);
+    expect(report.text).not.toMatch(/Mailbox unavailable|550/);
+    const one = await call(client, "get_campaign", { id: c.id });
+    expect(one.text).not.toMatch(/smtp-relay|4471|535/);
+    expect(one.data.pause_reason).toBe("Sending stopped because of a problem. The owner can see the details in Inboxmill.");
+  });
 });

@@ -1,11 +1,11 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { contacts, user } from "@/db/schema";
+import { campaigns, contacts, sends, user } from "@/db/schema";
 import { countRecipients } from "@/lib/contacts/filter";
 import { COMPLAINED_LOCKED, getContact, INVALID_EMAIL, normalizeEmail, setStatus, setTags, updateContactDetails, upsertContact } from "@/lib/contacts/service";
 import { upsertSavedFilter, getSavedFilter } from "@/lib/contacts/saved-filters";
-import { ALREADY_SENT, createCampaign, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
+import { ALREADY_SENT, DRAFT_ONLY, createCampaign, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
 import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
 import { parseBlocks } from "@/lib/email/blocks";
@@ -13,7 +13,7 @@ import { idArg, tool, ToolError } from "./tool";
 import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
 
 /** Messages the app's own functions raise that are written for people, so an agent may see them as they are. */
-const PLAIN = new Set([INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, NO_PROVIDER, "This campaign no longer exists.", "Contact not found."]);
+const PLAIN = new Set([INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, "This campaign no longer exists.", "Contact not found."]);
 async function plain<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
@@ -33,7 +33,7 @@ const fieldsArg = z
 const BLOCKS_HELP =
   'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center" }, { "type": "text", "text": "..." }, ' +
   '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://..." }, { "type": "divider" }, ' +
-  '{ "type": "spacer", "size": "s" | "m" | "l" }. Links must start with http:// or https://. Personal fields such as {{first_name|there}} work in text.';
+  '{ "type": "spacer", "size": "s" | "m" | "l" }. Links must start with http:// or https://. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}.';
 
 function readBlocks(raw: unknown) {
   if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCKS_HELP}`);
@@ -44,6 +44,32 @@ function readBlocks(raw: unknown) {
     const where = e instanceof z.ZodError && typeof e.issues[0]?.path[0] === "number" ? ` Block ${e.issues[0].path[0] + 1} is not valid.` : "";
     throw new ToolError(`Those blocks are not valid.${where} ${BLOCKS_HELP}`);
   }
+}
+
+const LISTED = "This person is on the list of an approved campaign that is not finished. Their details cannot be changed until it is sent.";
+/**
+ * Once the owner has approved a list of people, an agent may not change what personal fields will say to them:
+ * the owner approved the email as it would read at that moment.
+ */
+async function refuseIfListed(contactId: string) {
+  const [hit] = await db
+    .select({ id: sends.id })
+    .from(sends)
+    .innerJoin(campaigns, eq(campaigns.id, sends.campaignId))
+    .where(and(eq(sends.contactId, contactId), inArray(campaigns.status, ["scheduled", "sending", "paused"])))
+    .limit(1);
+  if (hit) throw new ToolError(LISTED);
+}
+
+const TESTS_PER_HOUR = 10;
+const tg = globalThis as unknown as { __inboxmillMcpTests?: Map<string, number[]> };
+const testTimes: Map<string, number[]> = (tg.__inboxmillMcpTests ??= new Map<string, number[]>());
+/** A test email lands in the owner's own inbox, so a key gets few of them. */
+function allowTest(keyId: string, now = Date.now()): boolean {
+  const recent = (testTimes.get(keyId) ?? []).filter((t) => now - t < 3_600_000);
+  if (recent.length >= TESTS_PER_HOUR) return false;
+  testTimes.set(keyId, [...recent, now]);
+  return true;
 }
 
 async function mustGetContact(id: string) {
@@ -74,6 +100,7 @@ export const prepareTools = [
       if (!email) throw new ToolError(INVALID_EMAIL);
       const [existing] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, email));
       if (!existing && a.consent !== true) throw new ToolError("Add consent: true to confirm this person agreed to get email.");
+      if (existing) await refuseIfListed(existing.id);
       const r = await plain(() =>
         upsertContact({ email, firstName: a.first_name, lastName: a.last_name, tags: a.tags, fields: a.fields, source: `Agent key: ${key.name}, consent stated` }),
       );
@@ -89,6 +116,7 @@ export const prepareTools = [
     summary: (a) => `contact ${a.id}`,
     async run(a) {
       const c = await mustGetContact(a.id);
+      await refuseIfListed(c.id);
       const fields = { ...(c.fields as Record<string, string>), ...(a.fields ?? {}) };
       if (Object.keys(fields).length > 50) throw new ToolError("A contact can have at most 50 extra fields.");
       await updateContactDetails(c.id, { firstName: a.first_name ?? c.firstName, lastName: a.last_name ?? c.lastName, fields });
@@ -166,7 +194,10 @@ export const prepareTools = [
       await mustGetCampaign(a.id);
       const blocks = a.blocks === undefined ? undefined : readBlocks(a.blocks);
       const filter = a.filter === undefined ? undefined : a.filter === null ? null : readFilter(a.filter);
-      const c = await plain(() => updateCampaign(a.id, { name: a.name, subject: a.subject, previewText: a.preview_text, mode: a.mode, blocks, html: a.html, filter }));
+      const c = await plain(() => updateCampaign(a.id, { name: a.name, subject: a.subject, previewText: a.preview_text, mode: a.mode, blocks, html: a.html, filter }, { allowed: ["draft"] })).catch((e) => {
+        if (e instanceof ToolError && e.message === DRAFT_ONLY) throw new ToolError(`${DRAFT_ONLY} Cancel the schedule first, then ask for a send again.`);
+        throw e;
+      });
       return { ...campaignOut(c), people: await countRecipients(c.filter == null ? null : readFilter(c.filter)) };
     },
   }),
@@ -189,8 +220,9 @@ export const prepareTools = [
     access: "prepare",
     input: { id: idArg("campaign") },
     summary: (a) => `campaign ${a.id}`,
-    async run(a) {
+    async run(a, key) {
       await mustGetCampaign(a.id);
+      if (!allowTest(key.id)) throw new ToolError(`This key has sent ${TESTS_PER_HOUR} test emails in the last hour. Try again later.`);
       const [owner] = await db.select({ email: user.email }).from(user).orderBy(user.createdAt).limit(1);
       if (!owner) throw new ToolError("Inboxmill has no owner account yet.");
       const r = await sendTest(a.id, owner.email);

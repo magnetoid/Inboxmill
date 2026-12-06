@@ -12,6 +12,7 @@ export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks"> & { blocks:
 type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter">>;
 
 export const ALREADY_SENT = "This campaign has already been sent and cannot be changed.";
+export const DRAFT_ONLY = "Only a draft can be changed.";
 export const NO_PROVIDER = "Connect a mail provider in Settings first.";
 const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
 
@@ -40,10 +41,16 @@ export async function createCampaign(name: string): Promise<Campaign> {
   return toCampaign(row);
 }
 
-export async function updateCampaign(id: string, patch: Patch): Promise<Campaign> {
+/**
+ * `allowed` is which states may be edited. The owner may correct a scheduled campaign; an agent passes
+ * ["draft"], so nothing it writes can reach a campaign the owner has already approved or scheduled.
+ */
+export async function updateCampaign(id: string, patch: Patch, opts: { allowed?: CampaignStatus[] } = {}): Promise<Campaign> {
+  const allowed = opts.allowed ?? EDITABLE;
   const c = await mustGet(id);
   if (c.status === "awaiting_approval") throw new Error(WAITING);
   if (!EDITABLE.includes(c.status)) throw new Error(ALREADY_SENT);
+  if (!allowed.includes(c.status)) throw new Error(DRAFT_ONLY);
   const set: Partial<typeof campaigns.$inferInsert> = {};
   if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 200) || "Untitled campaign";
   if (patch.subject !== undefined) set.subject = patch.subject.slice(0, 300);
@@ -54,8 +61,8 @@ export async function updateCampaign(id: string, patch: Patch): Promise<Campaign
   if (patch.filter !== undefined) set.filter = patch.filter === null ? null : parseFilter(patch.filter);
   if (!Object.keys(set).length) return c;
   // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
-  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, EDITABLE))).returning();
-  if (!row) throw new Error(WAITING);
+  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, allowed))).returning();
+  if (!row) throw new Error(allowed.includes("scheduled") ? WAITING : DRAFT_ONLY);
   return toCampaign(row);
 }
 

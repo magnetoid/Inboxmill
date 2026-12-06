@@ -32,21 +32,35 @@ async function enqueueSend(campaignId: string, startAfter?: Date) {
 }
 
 type From = ("draft" | "scheduled" | "awaiting_approval")[];
+
+/** What the owner had on screen when approving: which request, and how many people. */
+export type Seen = { requestedAt: Date; recipients: number };
+export const REQUEST_CHANGED = "This request changed since you opened it. Look at it again before you approve.";
+export const PEOPLE_CHANGED = "The people who would get this changed since you opened it. Look at it again before you approve.";
+class PeopleChanged extends Error {}
+/** The claim also holds only for the request the owner saw, when there is one. */
+const claimWhere = (id: string, from: From, seen?: Seen) =>
+  and(eq(campaigns.id, id), inArray(campaigns.status, from), ...(seen ? [eq(campaigns.requestedAt, seen.requestedAt)] : []));
+const checkPeople = (n: number, seen?: Seen) => {
+  // Thrown inside the transaction, so the claim and the list are undone together.
+  if (seen && n !== seen.recipients) throw new PeopleChanged();
+  return n;
+};
 const OWNER_START: From = ["draft", "scheduled"];
 
 /** Moves the campaign to "sending" and fixes who gets it, unless that was already fixed at approval. */
-async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START): Promise<number | null> {
+async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen): Promise<number | null> {
   const [claimed] = await tx
     .update(campaigns)
     .set({ status: "sending", startedAt: new Date() })
-    .where(and(eq(campaigns.id, c.id), inArray(campaigns.status, from)))
+    .where(claimWhere(c.id, from, seen))
     .returning({ id: campaigns.id });
   if (!claimed) return null;
   if (c.recipientsFixedAt) {
     const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(sends).where(eq(sends.campaignId, c.id));
     return n.n;
   }
-  return fixRecipients(tx, c);
+  return checkPeople(await fixRecipients(tx, c), seen);
 }
 
 /** Writes the recipient list and the tracked links. After this, nobody new joins the campaign. */
@@ -80,32 +94,51 @@ export async function checkReady(c: Campaign | null, from: From, at?: Date): Pro
  */
 export async function startCampaign(
   id: string,
-  opts: { at?: Date; fixRecipientsNow?: boolean; from?: "awaiting_approval" } = {},
+  opts: { at?: Date; fixRecipientsNow?: boolean; from?: "awaiting_approval"; seen?: Seen } = {},
 ): Promise<{ ok: true; recipients: number } | { ok: false; error: string }> {
   const from: From = opts.from ? [opts.from] : OWNER_START;
   const c = await getCampaign(id);
   const ready = await checkReady(c, from, opts.at);
   if (!ready.ok || !c) return ready.ok ? { ok: false, error: ALREADY_SENT } : ready;
+  const seen = opts.seen;
+  // The content read above is the content of this request only if it is still the request the owner saw.
+  if (seen && c.requestedAt?.getTime() !== seen.requestedAt.getTime()) return { ok: false, error: REQUEST_CHANGED };
+  try {
+    return await claimAndQueue(id, c, from, ready.recipients, opts);
+  } catch (e) {
+    if (e instanceof PeopleChanged) return { ok: false, error: PEOPLE_CHANGED };
+    throw e;
+  }
+}
 
+async function claimAndQueue(
+  id: string,
+  c: Campaign,
+  from: From,
+  counted: number,
+  opts: { at?: Date; fixRecipientsNow?: boolean; seen?: Seen },
+): Promise<{ ok: true; recipients: number } | { ok: false; error: string }> {
+  const seen = opts.seen;
+  const lost = seen ? REQUEST_CHANGED : ALREADY_SENT;
   if (opts.at) {
     const at = opts.at;
     const recipients = await db.transaction(async (tx) => {
       const [claimed] = await tx
         .update(campaigns)
         .set({ status: "scheduled", scheduledAt: at, recipientsFixedAt: opts.fixRecipientsNow ? new Date() : null })
-        .where(and(eq(campaigns.id, id), inArray(campaigns.status, from)))
+        .where(claimWhere(id, from, seen))
         .returning({ id: campaigns.id });
       if (!claimed) return null;
       // Without fixRecipientsNow, recipients are fixed when the job fires, so people who join before then are included.
-      return opts.fixRecipientsNow ? fixRecipients(tx, c) : ready.recipients;
+      return opts.fixRecipientsNow ? checkPeople(await fixRecipients(tx, c), seen) : counted;
     });
-    if (recipients === null) return { ok: false, error: ALREADY_SENT };
+    if (recipients === null) return { ok: false, error: lost };
     await enqueueSend(id, at);
     return { ok: true, recipients };
   }
 
-  const frozen = await db.transaction((tx) => freeze(tx, c, from));
-  if (frozen === null) return { ok: false, error: ALREADY_SENT };
+  const frozen = await db.transaction((tx) => freeze(tx, c, from, seen));
+  if (frozen === null) return { ok: false, error: lost };
   await enqueueSend(id);
   return { ok: true, recipients: frozen };
 }

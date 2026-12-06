@@ -55,13 +55,17 @@ export async function declineRequest(campaignId: string, reason?: string): Promi
  * The owner says yes. For a later time the recipient list is fixed right now, so the owner approves
  * the exact people and nobody added afterwards is included.
  */
-export async function approveRequest(campaignId: string, opts: { sendNow?: boolean } = {}): Promise<R<{ recipients: number; scheduled: boolean }>> {
+export async function approveRequest(
+  campaignId: string,
+  opts: { sendNow?: boolean; /** What the approval page showed. The approval holds only for exactly that. */ seen?: { requestedAt: string; recipients: number } } = {},
+): Promise<R<{ recipients: number; scheduled: boolean }>> {
   const c = await getCampaign(campaignId);
   if (c?.status !== "awaiting_approval") return { ok: false, error: NOT_WAITING };
   const at = opts.sendNow ? null : c.requestedSendAt;
   if (at && at.getTime() <= Date.now()) return { ok: false, error: "The requested time has passed. Send now or decline." };
+  const seen = opts.seen ? { requestedAt: new Date(opts.seen.requestedAt), recipients: opts.seen.recipients } : undefined;
   const started = at
-    ? await startCampaign(campaignId, { from: "awaiting_approval", at, fixRecipientsNow: true })
-    : await startCampaign(campaignId, { from: "awaiting_approval" });
+    ? await startCampaign(campaignId, { from: "awaiting_approval", at, fixRecipientsNow: true, seen })
+    : await startCampaign(campaignId, { from: "awaiting_approval", seen });
   return started.ok ? { ok: true, recipients: started.recipients, scheduled: !!at } : started;
 }
