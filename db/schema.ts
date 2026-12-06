@@ -58,6 +58,11 @@ export const contacts = pgTable("contacts", {
   /** Where the contact came from when it was not added by the owner, for example an agent key. */
   source: text("source"),
   /** When the last "confirm your subscription" email went out, so the same address is not mailed again and again. */
+  /** Full international number, for SMS and WhatsApp. */
+  phone: text("phone"),
+  /** When the person agreed to SMS. Empty means they did not, or took it back. */
+  smsConsentAt: ts("sms_consent_at"),
+  whatsappConsentAt: ts("whatsapp_consent_at"),
   confirmSentAt: ts("confirm_sent_at"),
   /** Set by a website signup that needs a confirmation email; the worker sends it and clears this. */
   confirmWantedAt: ts("confirm_wanted_at"),
@@ -321,6 +326,30 @@ export const orders = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("orders_contact").on(t.contactId, t.placedAt), index("orders_email").on(t.email), index("orders_placed").on(t.placedAt), index("orders_campaign").on(t.campaignId)],
+);
+
+/** Small settings kept as one row each: "twilio", "quiet", "vapid". Secrets inside are encrypted. */
+export const settings = pgTable("settings", { key: text("key").primaryKey(), value: jsonb("value").$type<Record<string, unknown>>().notNull() });
+
+/** Every SMS, WhatsApp message and push that was tried. Written before the provider is called, so a step is never sent twice. */
+export const messages = pgTable(
+  "messages",
+  {
+    id: id(),
+    runId: uuid("run_id").references(() => flowRuns.id, { onDelete: "set null" }),
+    stepId: text("step_id"),
+    contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "set null" }),
+    /** sms, whatsapp or push */
+    channel: text("channel").notNull(),
+    to: text("to").notNull(),
+    body: text("body").notNull(),
+    /** handing, sent or failed */
+    status: text("status").notNull().default("handing"),
+    providerId: text("provider_id"),
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("messages_run_step").on(t.runId, t.stepId), index("messages_provider").on(t.providerId), index("messages_contact").on(t.contactId)],
 );
 
 export const imports = pgTable("imports", {
