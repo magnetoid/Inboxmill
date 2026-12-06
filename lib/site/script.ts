@@ -428,6 +428,40 @@ const BODY = String.raw`
     } catch (e) {}
   }
 
+  // ---- notifications ----
+  // The page calls this from a click, for example on a "Notify me" button. The browser then asks the visitor.
+  // The shop keeps a one-line file at /inboxmill-sw.js (or the path given) on its own site.
+  function keyBytes(b64) {
+    var raw = atob((b64 + "===".slice((b64.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function askPush(path) {
+    try {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !window.Notification) return;
+      var v = visitor();
+      if (!v) return;
+      Notification.requestPermission()
+        .then(function (answer) {
+          if (answer !== "granted") return;
+          return Promise.all([
+            navigator.serviceWorker.register(typeof path === "string" && path.charAt(0) === "/" ? path : "/inboxmill-sw.js"),
+            fetch(BASE + "/push", { mode: "cors", credentials: "omit" }).then(function (r) {
+              return r.json();
+            }),
+          ]).then(function (got) {
+            return navigator.serviceWorker.ready.then(function (reg) {
+              return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(got[1].key) });
+            });
+          }).then(function (sub) {
+            return fetch(BASE + "/push", { method: "POST", body: JSON.stringify({ v: v, url: location.href, sub: sub.toJSON() }), mode: "cors", credentials: "omit" });
+          });
+        })
+        .catch(noop);
+    } catch (e) {}
+  }
+
   // ---- what the page can ask for ----
 
   function command(c) {
@@ -453,6 +487,7 @@ const BODY = String.raw`
       else if (what === "show") {
         for (var k = 0; forms && k < forms.length; k++) if (forms[k].id === c[1] && !showing) render(forms[k], null, {});
       } else if (what === "preview") render(c[1], c[2] || null, { preview: true });
+      else if (what === "push") askPush(c[1]);
     } catch (e) {}
   }
   var early = window.inboxmill && window.inboxmill.length ? window.inboxmill : [];

@@ -352,6 +352,20 @@ export const messages = pgTable(
   (t) => [uniqueIndex("messages_run_step").on(t.runId, t.stepId), index("messages_provider").on(t.providerId), index("messages_contact").on(t.contactId)],
 );
 
+/** A browser that agreed to notifications. Whose browser it is comes from the visitor. */
+export const pushSubscriptions = pgTable(
+  "push_subscriptions",
+  {
+    id: id(),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    visitorId: uuid("visitor_id").notNull().references(() => visitors.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("push_subscriptions_visitor").on(t.visitorId)],
+);
+
 export const imports = pgTable("imports", {
   id: id(),
   status: importStatus("status").notNull().default("queued"),
