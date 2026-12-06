@@ -11,7 +11,7 @@ let ids: Record<string, string> = {};
 beforeEach(async () => {
   await resetDb();
   ids = {};
-  const seed = [
+  const seed: { key: string; email: string; fields: Record<string, string>; tags: string[] }[] = [
     { key: "aoife", email: "aoife@example.com", fields: { country: "IE", city: "Dublin" }, tags: ["vip"] },
     { key: "jonas", email: "jonas@example.com", fields: { country: "SE", city: "Malmö" }, tags: ["vip"] },
     { key: "priya", email: "priya@example.com", fields: { country: "GB", city: "Leeds" }, tags: [] },
