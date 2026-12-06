@@ -4,7 +4,11 @@ import { contacts, siteEvents } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
 import { createForm, setFormStatus, updateForm } from "@/lib/site/forms";
-import { resetSignupLimits } from "@/lib/site/subscribe";
+import { addSite } from "@/lib/site/sites";
+import { startFakeSmtp } from "./helpers/smtp";
+import { saveProvider } from "@/lib/providers";
+import { setStatus } from "@/lib/contacts/service";
+import { callerIp } from "@/lib/site/limit";
 import { identifyToken, contactActivity } from "@/lib/site/events";
 import { resetSiteLimits } from "@/lib/site/limit";
 import { GET as getForms } from "@/app/api/site/forms/route";
@@ -23,8 +27,8 @@ describe("public website endpoints", () => {
   let formId: string;
   beforeEach(async () => {
     await resetDb();
-    resetSignupLimits();
     resetSiteLimits();
+    await addSite("shop.example.com");
     const f = await createForm({ name: "Secret internal name", kind: "popup" });
     await updateForm(f.id, { confirm: false, tags: ["internal-tag"] });
     await setFormStatus(f.id, "live");
@@ -49,6 +53,8 @@ describe("public website endpoints", () => {
     expect(res.headers.get("content-type")).toContain("javascript");
     const js = await res.text();
     expect(() => new Function(js)).not.toThrow();
+    // Form text comes from the owner's screens, but it is still only ever placed as text, never as markup.
+    expect(js).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/);
     expect(js).toContain("http://localhost:3999/api/site");
   });
 
@@ -101,12 +107,12 @@ describe("public website endpoints", () => {
     await postEvent(post("/api/site/events", { v: V, kind: "page_view", url: "https://shop.example.com/", im: signToken({ k: "u", s: p.id }) }));
     expect(await contactActivity(p.id)).toHaveLength(0);
     await postEvent(post("/api/site/events", { v: V, kind: "page_view", url: "https://shop.example.com/x", im: identifyToken(p.id) }));
-    expect(await contactActivity(p.id)).toHaveLength(2);
+    expect(await contactActivity(p.id)).toHaveLength(1);
   });
 
   it("the confirm link asks first, and confirms only on the button", async () => {
-    const [c] = await db.insert(contacts).values({ email: "c@example.com", status: "pending", confirmSentAt: new Date() }).returning();
-    const token = signToken({ k: "s", s: c.id });
+    const [c] = await db.insert(contacts).values({ email: "c@example.com", status: "pending", confirmSentAt: new Date(), confirmNonce: "n1" }).returning();
+    const token = signToken({ k: "s", s: c.id, l: "n1" });
     const params = { params: Promise.resolve({ token }) };
     const page = await confirmPage(new Request("http://localhost:3999/c/x"), params);
     expect(page.status).toBe(200);
@@ -117,5 +123,49 @@ describe("public website endpoints", () => {
     expect((await db.select().from(contacts))[0].status).toBe("subscribed");
     const bad = await confirmPage(new Request("http://localhost:3999/c/x"), { params: Promise.resolve({ token: "garbage" }) });
     expect(bad.status).toBe(404);
+  });
+
+  it("with confirming on, the answer is the same for new, known, unsubscribed and bounced addresses, and no mail waits on the request", async () => {
+    const smtp = await startFakeSmtp();
+    try {
+      await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+      const f = await createForm({ name: "Careful", kind: "popup" });
+      await setFormStatus(f.id, "live");
+      await makeContact({ email: "sub@example.com" });
+      for (const st of ["unsubscribed", "bounced"] as const) await setStatus((await makeContact({ email: `${st}@example.com` })).id, st);
+      const answers = [];
+      for (const email of ["brand-new@example.com", "sub@example.com", "unsubscribed@example.com", "bounced@example.com"]) {
+        const res = await postSubscribe(post("/api/site/subscribe", { form: f.id, email }));
+        answers.push(`${res.status} ${await res.text()} ${res.headers.get("access-control-allow-origin")}`);
+      }
+      expect(new Set(answers).size).toBe(1);
+      expect(answers[0]).toBe('200 {"ok":true} *');
+      expect(smtp.messages).toHaveLength(0);
+    } finally {
+      await smtp.stop();
+    }
+  });
+
+  it("answers odd form ids plainly instead of failing", async () => {
+    for (const form of ["-".repeat(36), "x", 5, null]) {
+      const res = await postSubscribe(post("/api/site/subscribe", { form, email: "a@example.com" }, `203.0.113.${String(form).length}`));
+      expect(res.status).toBe(400);
+      expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    }
+  });
+
+  it("takes the caller's address from the proxy, not from what the caller claims", async () => {
+    const req = (xff?: string) => new Request("http://localhost:3999/", { headers: xff ? { "x-forwarded-for": xff } : {} });
+    expect(callerIp(req("6.6.6.6, 198.51.100.7"))).toBe("198.51.100.7");
+    expect(callerIp(req("198.51.100.7"))).toBe("198.51.100.7");
+    expect(callerIp(req())).toBe("unknown");
+    // A caller who invents a new address for every request still meets the limit for everyone together.
+    let refused = 0;
+    for (let i = 0; i < 130; i++) {
+      const res = await postSubscribe(post("/api/site/subscribe", { form: formId, email: `flood${i}@example.com` }, `10.0.${Math.floor(i / 250)}.${i % 250}`));
+      if (res.status === 429) refused++;
+    }
+    expect(refused).toBe(10);
+    expect((await db.select().from(contacts)).length).toBe(120);
   });
 });

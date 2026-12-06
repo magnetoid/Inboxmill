@@ -2,6 +2,7 @@ import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { siteEvents, visitors, type SiteProduct } from "@/db/schema";
 import { signToken, verifyToken } from "@/lib/crypto";
+import { isOwnSite, listSites } from "./sites";
 
 export const SITE_EVENT_KINDS = ["page_view", "product_view", "form_view", "form_submit"] as const;
 export type SiteEventKind = (typeof SITE_EVENT_KINDS)[number];
@@ -32,7 +33,8 @@ function cleanProduct(p: unknown): SiteProduct | null {
 export async function recordEvent(input: { visitorId: string; kind: SiteEventKind; url: string; title?: string; product?: unknown; formId?: string }): Promise<boolean> {
   if (!UUID.test(String(input.visitorId)) || !(SITE_EVENT_KINDS as readonly string[]).includes(input.kind)) return false;
   const url = cleanUrl(input.url);
-  if (!url) return false;
+  // Anyone can call the endpoint. Only what happened on the owner's own sites is kept.
+  if (!url || !(await isOwnSite(url))) return false;
   const product = input.kind === "product_view" ? cleanProduct(input.product) : null;
   if (input.kind === "product_view" && !product) return false;
   const formId = input.formId && UUID.test(input.formId) ? input.formId : null;
@@ -60,41 +62,50 @@ export async function identify(visitorId: string, contactId: string): Promise<vo
   });
 }
 
-export const identifyToken = (contactId: string) => signToken({ k: "v", s: contactId });
+const TOKEN_DAYS = 7;
+/** Goes on links in emails. Carries when it was made: a link found weeks later no longer names anyone. */
+export const identifyToken = (contactId: string) => signToken({ k: "v", s: contactId, l: Date.now().toString(36) });
 
-/** The script hands back the token it found on a link from an email. Only a token signed for this purpose counts. */
+/**
+ * The script hands back the token it found on a link from an email. Only a fresh token signed for this purpose counts.
+ * A browser that already belongs to a contact stays theirs, and what it did before stays anonymous: links get forwarded.
+ */
 export async function identifyByToken(visitorId: string, token: unknown): Promise<boolean> {
   const t = typeof token === "string" ? verifyToken(token) : null;
-  if (t?.k !== "v" || !UUID.test(visitorId)) return false;
+  if (t?.k !== "v" || !t.l || !UUID.test(visitorId)) return false;
+  const age = Date.now() - parseInt(t.l, 36);
+  if (!(age >= -60_000 && age <= TOKEN_DAYS * 86_400_000)) return false;
   try {
-    await identify(visitorId, t.s);
-    return true;
+    await db
+      .insert(visitors)
+      .values({ id: visitorId, contactId: t.s })
+      .onConflictDoUpdate({ target: visitors.id, set: { contactId: t.s, lastSeenAt: new Date() }, setWhere: isNull(visitors.contactId) });
+    const [v] = await db.select({ contactId: visitors.contactId }).from(visitors).where(eq(visitors.id, visitorId));
+    return v?.contactId === t.s;
   } catch {
     return false; // the contact was deleted
   }
 }
 
 let hostsCache: { at: number; hosts: string[]; last: Date | null } | null = null;
-/** Where the script has been seen in the last 30 days. Cached for a minute. */
+/** Which of the owner's sites the script has been seen on in the last 30 days. Cached for a minute. */
 export async function siteSeen(fresh = process.env.NODE_ENV === "test"): Promise<{ hosts: string[]; last: Date | null }> {
   if (!fresh && hostsCache && Date.now() - hostsCache.at < 60_000) return hostsCache;
   const r = await db.execute<{ host: string; last: Date }>(
     sql`select substring(url from '^https?://([^/]+)') as host, max(created_at) as last from site_events where created_at > now() - interval '30 days' group by 1 order by 2 desc limit 20`,
   );
-  hostsCache = { at: Date.now(), hosts: r.rows.map((x) => x.host), last: r.rows[0] ? new Date(r.rows[0].last) : null };
+  const own = await listSites();
+  hostsCache = { at: Date.now(), hosts: r.rows.map((x) => x.host).filter((h) => own.includes(h)), last: r.rows[0] ? new Date(r.rows[0].last) : null };
   return hostsCache;
 }
 
-/** Adds the visitor token to a link from an email, but only when the link leads to a site that runs the script. */
+/** Adds the visitor token to a link from an email, but only when the link leads to one of the owner's own sites. */
 export async function withIdentity(url: string, contactId: string): Promise<string> {
-  try {
-    const u = new URL(url);
-    if (!(await siteSeen()).hosts.includes(u.host)) return url;
-    u.searchParams.set("_im", identifyToken(contactId));
-    return u.toString();
-  } catch {
-    return url;
-  }
+  if (!(await isOwnSite(url))) return url;
+  // Appended by hand: the owner's own query must arrive exactly as written (signed links break otherwise).
+  const at = url.indexOf("#");
+  const base = at < 0 ? url : url.slice(0, at);
+  return `${base}${base.includes("?") ? "&" : "?"}_im=${identifyToken(contactId)}${at < 0 ? "" : url.slice(at)}`;
 }
 
 export async function formStats(): Promise<Map<string, { views: number; signups: number }>> {

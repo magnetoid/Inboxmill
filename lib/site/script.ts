@@ -193,7 +193,10 @@ const BODY = String.raw`
     var headingId = "im-h-" + form.id;
     var returnTo = doc.activeElement;
 
+    var closed = false;
     function close(submitted) {
+      if (closed) return;
+      closed = true;
       if (host.parentNode) host.parentNode.removeChild(host);
       doc.removeEventListener("keydown", onKey);
       showing = false;
@@ -270,7 +273,7 @@ const BODY = String.raw`
     f.appendChild(mail);
     var trap = el("input", "trap");
     trap.type = "text";
-    trap.name = "company";
+    trap.name = "im_leave_empty"; // a name no browser fills in by itself
     trap.tabIndex = -1;
     trap.autocomplete = "off";
     trap.setAttribute("aria-hidden", "true");
@@ -311,7 +314,7 @@ const BODY = String.raw`
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Enter a valid email address.");
       go.disabled = true;
       if (opts.preview) return thanks();
-      var body = JSON.stringify({ form: form.id, email: email, first_name: name ? name.value : undefined, v: visitor() || undefined, hp: trap.value });
+      var body = JSON.stringify({ form: form.id, email: email, first_name: name ? name.value : undefined, v: visitor() || undefined, url: location.href, hp: trap.value });
       fetch(BASE + "/subscribe", { method: "POST", body: body, mode: "cors", credentials: "omit" })
         .then(function (res) {
           if (res.ok) return thanks();

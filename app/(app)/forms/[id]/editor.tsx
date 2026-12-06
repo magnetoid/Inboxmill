@@ -24,7 +24,7 @@ function LivePreview({ form }: { form: Pick<EditForm, "id" | "kind" | "content">
       `<script src="/s.js" data-mode="preview"></script></body></html>`
     );
   }, [form.id, form.kind, form.content]);
-  return <iframe title="Form preview" srcDoc={srcDoc} sandbox="allow-scripts allow-same-origin" className="h-[460px] w-full rounded-xl border border-line bg-mist" />;
+  return <iframe title="Form preview" srcDoc={srcDoc} sandbox="allow-scripts" className="h-[460px] w-full rounded-xl border border-line bg-mist" />;
 }
 
 export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider: boolean }) {

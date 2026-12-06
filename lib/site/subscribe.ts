@@ -1,4 +1,5 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts } from "@/db/schema";
 import { signToken, verifyToken } from "@/lib/crypto";
@@ -7,33 +8,22 @@ import { escapeHtml } from "@/lib/email/merge";
 import { INVALID_EMAIL, normalizeEmail, upsertContact } from "@/lib/contacts/service";
 import { removeSuppression } from "@/lib/contacts/suppression";
 import { getActiveProvider } from "@/lib/providers";
+import { enqueue, JOBS } from "@/lib/queue";
 import { identify, recordEvent } from "./events";
 import { getForm } from "./forms";
 
 const NOT_AVAILABLE = "This form is not available.";
-const RESEND_AFTER_MS = 10 * 60_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A public form can be fed any address. These limits keep it from being used to flood strangers with mail. */
 const CONFIRMS_PER_HOUR = 300;
+const MAX_CONFIRMS = 3;
+const GAP_MS = [0, 10 * 60_000, 24 * 3_600_000]; // before the first, second and third email to one address
+const LINK_DAYS = 7;
 
-const g = globalThis as unknown as { __inboxmillConfirms?: number[] };
-const sentTimes = (): number[] => (g.__inboxmillConfirms ??= []);
-/** For tests: forget the hourly count, or pretend this many were just sent. */
-export function resetSignupLimits(alreadySent = 0) {
-  g.__inboxmillConfirms = Array.from({ length: alreadySent }, () => Date.now());
-}
-/** A public form can be fed any address. This cap keeps it from being used to flood strangers with mail. */
-function mayMail(now = Date.now()): boolean {
-  const recent = sentTimes().filter((t) => now - t < 3_600_000);
-  g.__inboxmillConfirms = recent;
-  if (recent.length >= CONFIRMS_PER_HOUR) return false;
-  recent.push(now);
-  return true;
-}
-
-async function sendConfirm(contact: { id: string; email: string; confirmSentAt: Date | null }): Promise<void> {
-  if (contact.confirmSentAt && Date.now() - contact.confirmSentAt.getTime() < RESEND_AFTER_MS) return;
+async function sendConfirm(contact: { id: string; email: string }, nonce: string): Promise<void> {
   const active = await getActiveProvider();
-  if (!active || !mayMail()) return;
-  const link = `${env.APP_URL}/c/${signToken({ k: "s", s: contact.id })}`;
+  if (!active) return;
+  const link = `${env.APP_URL}/c/${signToken({ k: "s", s: contact.id, l: nonce })}`;
   const shop = active.fromName;
   const html =
     `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#f3f5f8;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#14213d">` +
@@ -44,18 +34,58 @@ async function sendConfirm(contact: { id: string; email: string; confirmSentAt: 
     `</div></body></html>`;
   const text = `You asked to get email from ${shop}. Open this link to confirm:\n${link}\n\nIf this was not you, ignore this email and you will hear nothing more.`;
   const r = await active.provider.send({ to: contact.email, subject: `Confirm your subscription to ${shop}`, html, text, headers: {} });
-  if (r.ok) await db.update(contacts).set({ confirmSentAt: new Date() }).where(eq(contacts.id, contact.id));
-  else console.error("[site] confirmation email was not accepted for contact", contact.id);
+  if (!r.ok) console.error("[site] confirmation email was not accepted for contact", contact.id);
+}
+
+/**
+ * Sends the confirmation emails that signups asked for. Runs in the worker, never inside a visitor's request,
+ * so how long a signup takes says nothing about the address. Returns how many were sent.
+ */
+export async function deliverConfirms(max = 100): Promise<number> {
+  if (!(await getActiveProvider())) return 0;
+  const waiting = await db
+    .select()
+    .from(contacts)
+    .where(and(isNotNull(contacts.confirmWantedAt), inArray(contacts.status, ["pending", "unsubscribed"])))
+    .orderBy(contacts.confirmWantedAt)
+    .limit(max);
+  let sent = 0;
+  for (const c of waiting) {
+    const since = c.confirmSentAt ? Date.now() - c.confirmSentAt.getTime() : Infinity;
+    if (c.confirmSends >= MAX_CONFIRMS || since < GAP_MS[c.confirmSends]) {
+      // This address had its share for now. The request is dropped, not kept for later.
+      await db.update(contacts).set({ confirmWantedAt: null }).where(eq(contacts.id, c.id));
+      continue;
+    }
+    const [{ n }] = (await db.execute<{ n: number }>(sql`select count(*)::int as n from contacts where confirm_sent_at > now() - interval '1 hour'`)).rows;
+    if (n >= CONFIRMS_PER_HOUR) break; // the rest stay waiting and go out when the hour has room
+    const nonce = randomBytes(9).toString("base64url");
+    const claimed = await db
+      .update(contacts)
+      .set({ confirmWantedAt: null, confirmNonce: nonce, confirmSentAt: new Date(), confirmSends: c.confirmSends + 1 })
+      .where(and(eq(contacts.id, c.id), isNotNull(contacts.confirmWantedAt)))
+      .returning({ id: contacts.id });
+    if (!claimed.length) continue; // another worker took it
+    await sendConfirm(c, nonce);
+    sent++;
+  }
+  return sent;
+}
+
+/** Removes people who signed up and never confirmed. Returns how many went. */
+export async function prunePending(days = 30): Promise<number> {
+  const r = await db.delete(contacts).where(and(eq(contacts.status, "pending"), lt(contacts.createdAt, new Date(Date.now() - days * 86_400_000))));
+  return r.rowCount ?? 0;
 }
 
 /**
  * A signup from a form on the shop's website. The answer is the same whoever the address belongs to,
  * so the form cannot be used to find out who is a contact.
  */
-export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   const email = normalizeEmail(input.email);
   if (!email) return { ok: false, error: INVALID_EMAIL };
-  const form = /^[0-9a-f-]{36}$/i.test(input.formId) ? await getForm(input.formId) : null;
+  const form = UUID.test(input.formId) ? await getForm(input.formId) : null;
   if (!form || form.status !== "live") return { ok: false, error: NOT_AVAILABLE };
 
   const [before] = await db.select().from(contacts).where(eq(contacts.email, email));
@@ -68,10 +98,14 @@ export async function subscribe(input: { formId: string; email: string; firstNam
     await upsertContact({ email, tags: form.tags });
   }
   // Only the person can bring an unsubscribed address back, by confirming from their own inbox.
-  if (form.confirm && (contact.status === "pending" || contact.status === "unsubscribed")) await sendConfirm(contact);
+  if (form.confirm && (contact.status === "pending" || contact.status === "unsubscribed")) {
+    await db.update(contacts).set({ confirmWantedAt: new Date() }).where(eq(contacts.id, contact.id));
+    // The worker sends it. If the queue is down, the worker's own minute round still finds it.
+    await enqueue(JOBS.siteConfirm, {}).catch(() => {});
+  }
 
   if (input.visitorId) {
-    const tracked = await recordEvent({ visitorId: input.visitorId, kind: "form_submit", url: env.APP_URL, formId: form.id });
+    const tracked = await recordEvent({ visitorId: input.visitorId, kind: "form_submit", url: input.url ?? "", formId: form.id });
     // A visitor is joined to the contact only when the signup itself made or confirmed them, not for an address that merely exists.
     if (tracked && !before) await identify(input.visitorId, contact.id);
   }
@@ -86,12 +120,14 @@ export async function confirmSignup(token: string): Promise<{ ok: boolean }> {
   if (!c) return { ok: false };
   if (c.status === "subscribed") return { ok: true };
   if (c.status !== "pending" && c.status !== "unsubscribed") return { ok: false };
-  // The link is good only for a confirmation that was asked for: an old link cannot undo a later unsubscribe.
-  if (!c.confirmSentAt || (c.statusChangedAt && c.statusChangedAt > c.confirmSentAt)) return { ok: false };
+  // Only the newest email's link counts, for seven days, and never across a later unsubscribe.
+  if (!c.confirmNonce || t.l !== c.confirmNonce) return { ok: false };
+  if (!c.confirmSentAt || Date.now() - c.confirmSentAt.getTime() > LINK_DAYS * 86_400_000) return { ok: false };
+  if (c.statusChangedAt && c.statusChangedAt > c.confirmSentAt) return { ok: false };
   if (c.status === "unsubscribed") await removeSuppression(c.email);
   await db
     .update(contacts)
-    .set({ status: "subscribed", statusChangedAt: new Date() })
+    .set({ status: "subscribed", statusChangedAt: new Date(), confirmNonce: null, confirmWantedAt: null, confirmSends: 0 })
     .where(and(eq(contacts.id, c.id), inArray(contacts.status, ["pending", "unsubscribed"])));
   return { ok: true };
 }

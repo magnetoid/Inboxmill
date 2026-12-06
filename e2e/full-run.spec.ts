@@ -200,19 +200,41 @@ test("a shop visitor signs up through a popup, confirms by email, and their visi
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
 
   // A shop page on another address that carries the script
-  const shop: Server = createServer((_req, res) => {
+  const shop: Server = createServer((req, res) => {
     res.setHeader("content-type", "text/html; charset=utf-8");
     res.end(
       `<!doctype html><html><head><title>Sencha - Tea Shop</title>` +
         `<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","sku":"tea-1","name":"Sencha","offers":{"@type":"Offer","price":"12.50"}}</script>` +
         `</head><body><h1>Sencha</h1><p style="height:1500px">A green tea.</p>` +
-        `<script async src="${E2E.env.APP_URL}/s.js" data-consent="granted"></script></body></html>`,
+        `<script async src="${E2E.env.APP_URL}/s.js"${req.url?.startsWith("/plain") ? "" : ' data-consent="granted"'}></script></body></html>`,
     );
   });
   await new Promise<void>((r) => shop.listen(0, "127.0.0.1", r));
   const shopUrl = `http://127.0.0.1:${(shop.address() as AddressInfo).port}/teas/sencha?utm=1`;
   const before = smtp.messages.length;
   try {
+    // The owner names the shop: activity is recorded only from sites on this list
+    const shopHost = new URL(shopUrl).host;
+    await page.goto("/forms");
+    await page.getByRole("button", { name: "Add to your site" }).click();
+    const install = page.getByRole("dialog", { name: "Add to your site" });
+    await install.getByLabel("Site address").fill(`http://${shopHost}/teas`);
+    await install.getByRole("button", { name: "Add site" }).click();
+    await expect(install.getByRole("button", { name: `Remove ${shopHost}` })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/install-dialog.png`, fullPage: true });
+
+    // A visitor who has not agreed to cookies sees the form, but nothing about them is stored or sent
+    const quietCtx = await browser.newContext();
+    const quiet = await quietCtx.newPage();
+    const sent: string[] = [];
+    quiet.on("request", (r) => sent.push(r.url()));
+    await quiet.goto(shopUrl.replace("/teas/sencha", "/plain"));
+    await expect(quiet.getByRole("dialog", { name: "Tea news, twice a month" })).toBeVisible();
+    await quiet.waitForTimeout(500);
+    expect(sent.filter((u) => u.includes("/api/site/events"))).toEqual([]);
+    expect((await quietCtx.cookies()).map((c) => c.name)).toEqual([]);
+    await quietCtx.close();
+
     const ctx = await browser.newContext();
     const visitor = await ctx.newPage();
     const errors: string[] = [];

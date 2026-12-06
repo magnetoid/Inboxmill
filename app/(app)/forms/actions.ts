@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireOwner } from "@/lib/session";
+import { addSite, listSites, removeSite } from "@/lib/site/sites";
 import { createForm, deleteForm, FORM_KINDS, setFormStatus, updateForm, type FormKind, type FormPatch } from "@/lib/site/forms";
 
 const msg = (e: unknown) => (e instanceof z.ZodError ? (e.issues[0]?.message ?? "Check the form.") : e instanceof Error ? e.message : "Something went wrong.");
@@ -42,6 +43,21 @@ export async function deleteFormAction(id: string): Promise<{ ok: true } | { err
   await requireOwner();
   if (!isId(id)) return { error: "This form no longer exists." };
   await deleteForm(id);
+  revalidatePath("/forms");
+  return { ok: true };
+}
+
+export async function addSiteAction(address: string): Promise<{ ok: true } | { error: string }> {
+  await requireOwner();
+  const r = await addSite(typeof address === "string" ? address : "");
+  revalidatePath("/forms");
+  return r.ok ? { ok: true } : { error: r.error };
+}
+
+export async function removeSiteAction(host: string): Promise<{ ok: true } | { error: string }> {
+  await requireOwner();
+  if (typeof host !== "string" || !(await listSites()).includes(host)) return { error: "That site is not on the list." };
+  await removeSite(host);
   revalidatePath("/forms");
   return { ok: true };
 }

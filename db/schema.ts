@@ -59,6 +59,12 @@ export const contacts = pgTable("contacts", {
   source: text("source"),
   /** When the last "confirm your subscription" email went out, so the same address is not mailed again and again. */
   confirmSentAt: ts("confirm_sent_at"),
+  /** Set by a website signup that needs a confirmation email; the worker sends it and clears this. */
+  confirmWantedAt: ts("confirm_wanted_at"),
+  /** Part of the newest confirmation link. An older link no longer matches. */
+  confirmNonce: text("confirm_nonce"),
+  /** How many confirmation emails went out since the person last confirmed. */
+  confirmSends: integer("confirm_sends").notNull().default(0),
   createdAt: createdAt(),
 });
 
@@ -198,6 +204,9 @@ export const forms = pgTable("forms", {
   confirm: boolean("confirm").notNull().default(true),
   createdAt: createdAt(),
 });
+
+/** The owner's own websites. Activity is recorded only from these, and only links to these carry a reader's identity. */
+export const sites = pgTable("sites", { host: text("host").primaryKey(), createdAt: createdAt() });
 
 /** A browser on the shop's site. The id is made by the script and kept in a first-party cookie. */
 export const visitors = pgTable("visitors", {

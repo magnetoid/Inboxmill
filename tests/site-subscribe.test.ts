@@ -9,7 +9,8 @@ import { saveProvider } from "@/lib/providers";
 import { getContact, setStatus } from "@/lib/contacts/service";
 import { countRecipients } from "@/lib/contacts/filter";
 import { createForm, getForm, listLiveForms, setFormStatus, updateForm } from "@/lib/site/forms";
-import { confirmSignup, resetSignupLimits, subscribe } from "@/lib/site/subscribe";
+import { confirmSignup, deliverConfirms, prunePending, subscribe as rawSubscribe } from "@/lib/site/subscribe";
+import { sql } from "drizzle-orm";
 import { signToken } from "@/lib/crypto";
 import { stopBoss } from "@/lib/queue";
 
@@ -21,8 +22,13 @@ describe("website signups", () => {
   let smtp: Smtp | undefined;
   beforeEach(async () => {
     await resetDb();
-    resetSignupLimits();
   });
+  // The confirmation email goes out from the worker; here it is delivered right after each signup.
+  const subscribe = async (input: Parameters<typeof rawSubscribe>[0]) => {
+    const r = await rawSubscribe(input);
+    await deliverConfirms();
+    return r;
+  };
   afterEach(async () => {
     await smtp?.stop();
     smtp = undefined;
@@ -125,18 +131,78 @@ describe("website signups", () => {
 
     const p = await makeContact({ email: "other@example.com" });
     await setStatus(p.id, "unsubscribed");
-    for (const k of ["u", "o", "c", "v"] as const) expect(await confirmSignup(signToken({ k, s: p.id }))).toEqual({ ok: false });
+    for (const k of ["u", "o", "c", "v", "s"] as const) expect(await confirmSignup(signToken({ k, s: p.id, l: "guess" }))).toEqual({ ok: false });
     expect(await confirmSignup("garbage")).toEqual({ ok: false });
     expect((await byEmail("other@example.com")).status).toBe("unsubscribed");
   });
 
-  it("stops sending confirmation emails after 300 in an hour", async () => {
+  it("holds confirmation emails back after 300 in an hour, and sends them later", async () => {
     const mail = await provider();
     const id = await liveForm(true);
-    resetSignupLimits(299);
-    await subscribe({ formId: id, email: "one@example.com" });
-    await subscribe({ formId: id, email: "two@example.com" });
-    expect(mail.messages.map((m) => m.to)).toEqual(["one@example.com"]);
-    expect((await byEmail("two@example.com")).status).toBe("pending");
+    await db.execute(sql`insert into contacts (email, status, confirm_sent_at) select 'bulk' || g || '@example.com', 'pending', now() - interval '30 minutes' from generate_series(1, 300) g`);
+    await subscribe({ formId: id, email: "late@example.com" });
+    expect(mail.messages).toHaveLength(0);
+    expect((await byEmail("late@example.com")).confirmWantedAt).not.toBeNull();
+    await db.execute(sql`update contacts set confirm_sent_at = now() - interval '2 hours' where email like 'bulk%'`);
+    await deliverConfirms();
+    expect(mail.messages.map((m) => m.to)).toEqual(["late@example.com"]);
+  });
+
+  it("mails one address at most three times, with a day between after the second", async () => {
+    const mail = await provider();
+    const id = await liveForm(true);
+    const ago = (interval: string) => db.execute(sql`update contacts set confirm_sent_at = now() - ${interval}::interval where email = 'again@example.com'`);
+    await subscribe({ formId: id, email: "again@example.com" });
+    await ago("11 minutes");
+    await subscribe({ formId: id, email: "again@example.com" });
+    expect(mail.messages).toHaveLength(2);
+    await ago("2 hours");
+    await subscribe({ formId: id, email: "again@example.com" });
+    expect(mail.messages).toHaveLength(2);
+    await ago("25 hours");
+    await subscribe({ formId: id, email: "again@example.com" });
+    expect(mail.messages).toHaveLength(3);
+    await ago("30 days");
+    await subscribe({ formId: id, email: "again@example.com" });
+    expect(mail.messages).toHaveLength(3);
+  });
+
+  it("an old confirmation email cannot bring someone back after they unsubscribed again", async () => {
+    const mail = await provider();
+    const id = await liveForm(true);
+    await subscribe({ formId: id, email: "once@example.com" });
+    const oldToken = confirmLink(mail.messages[0].html);
+    expect(await confirmSignup(oldToken)).toEqual({ ok: true });
+    const c = await byEmail("once@example.com");
+    await setStatus(c.id, "unsubscribed");
+    // Someone holding the old email asks for a new confirmation, then tries the old link.
+    await subscribe({ formId: id, email: "once@example.com" });
+    expect(mail.messages).toHaveLength(2);
+    expect(await confirmSignup(oldToken)).toEqual({ ok: false });
+    expect((await byEmail("once@example.com")).status).toBe("unsubscribed");
+    expect(await confirmSignup(confirmLink(mail.messages[1].html))).toEqual({ ok: true });
+    expect((await byEmail("once@example.com")).status).toBe("subscribed");
+  });
+
+  it("a confirmation link stops working after seven days, and people who never confirm are removed after thirty", async () => {
+    const mail = await provider();
+    const id = await liveForm(true);
+    await subscribe({ formId: id, email: "slow@example.com" });
+    await db.execute(sql`update contacts set confirm_sent_at = now() - interval '8 days' where email = 'slow@example.com'`);
+    expect(await confirmSignup(confirmLink(mail.messages[0].html))).toEqual({ ok: false });
+    expect(await prunePending()).toBe(0);
+    await db.execute(sql`update contacts set created_at = now() - interval '31 days'`);
+    await makeContact({ email: "stays@example.com" });
+    expect(await prunePending()).toBe(1);
+    expect((await db.select().from(contacts)).map((x) => x.email)).toEqual(["stays@example.com"]);
+  });
+
+  it("signing up does not wait for the mail provider", async () => {
+    const mail = await provider();
+    const id = await liveForm(true);
+    await rawSubscribe({ formId: id, email: "quick@example.com" });
+    expect(mail.messages).toHaveLength(0); // nothing is sent inside the visitor's request
+    await deliverConfirms();
+    expect(mail.messages).toHaveLength(1);
   });
 });

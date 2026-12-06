@@ -3,6 +3,7 @@ import { runImport } from "@/lib/contacts/import";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
 import { pruneActions } from "@/lib/mcp/activity";
 import { pruneSiteEvents } from "@/lib/site/events";
+import { deliverConfirms, prunePending } from "@/lib/site/subscribe";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
 
@@ -11,13 +12,17 @@ export const handlers: Handlers = {
   [JOBS.importContacts]: async (d) => runImport(d.importId),
   // Works for a few minutes, then queues itself again, so a long campaign never outlives one job's time limit.
   [JOBS.sendCampaign]: async (d) => runCampaign(d.campaignId, { maxMs: 8 * 60_000 }),
+  [JOBS.siteConfirm]: async () => void (await deliverConfirms()),
   [JOBS.recover]: async () => {
     await recoverStuckSends();
+    // Confirmation emails that were held back, or whose job was lost.
+    await deliverConfirms();
     // Once a night is plenty for tidying the agent activity record.
     const now = new Date();
     if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) {
       await pruneActions();
       await pruneSiteEvents();
+      await prunePending();
     }
   },
 };

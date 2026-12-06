@@ -73,6 +73,23 @@ export function ContactEditor({ contact }: { contact: C }) {
               Unsubscribe
             </Button>
           </div>
+        ) : contact.status === "pending" ? (
+          <div className="mt-2 space-y-2">
+            <p className="text-[13px] text-muted">This contact signed up on your site and has not pressed the button in the confirmation email yet. They are not emailed until they do.</p>
+            <Button
+              kind="quiet"
+              onClick={() => {
+                if (!confirm("Subscribe this contact without their confirmation? Only do this if they asked you to.")) return;
+                start(async () => {
+                  const r = await changeStatus(contact.id, "subscribed");
+                  setStatusMsg(r && "error" in r ? r.error : null);
+                  router.refresh();
+                });
+              }}
+            >
+              Subscribe without confirmation
+            </Button>
+          </div>
         ) : contact.status === "complained" ? (
           <p className="mt-2 text-[13px] text-muted">This contact reported your email as spam. They can never be emailed again.</p>
         ) : (

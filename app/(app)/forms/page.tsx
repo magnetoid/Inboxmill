@@ -3,6 +3,7 @@ import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { env } from "@/lib/env";
 import { requireOwner } from "@/lib/session";
 import { formStats, siteSeen } from "@/lib/site/events";
+import { listSites } from "@/lib/site/sites";
 import { listForms } from "@/lib/site/forms";
 import { InstallButton, KIND_LABEL, NewFormButton } from "./forms-client";
 
@@ -12,7 +13,7 @@ const int = (n: number) => n.toLocaleString("en-IE");
 
 export default async function Forms() {
   await requireOwner();
-  const [forms, stats, seen] = await Promise.all([listForms(), formStats(), siteSeen(true)]);
+  const [forms, stats, seen, sites] = await Promise.all([listForms(), formStats(), siteSeen(true), listSites()]);
   return (
     <>
       <PageHeader
@@ -20,7 +21,7 @@ export default async function Forms() {
         lead="Popups, slide-ins, bars and signup boxes on your shop's site that turn visitors into contacts."
         actions={
           <>
-            <InstallButton appUrl={env.APP_URL} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} />
+            <InstallButton appUrl={env.APP_URL} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
             <NewFormButton />
           </>
         }

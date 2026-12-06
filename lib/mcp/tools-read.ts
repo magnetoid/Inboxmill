@@ -97,7 +97,7 @@ export const readTools = [
   tool({
     name: "get_contact",
     title: "Get a contact",
-    description: "One contact with tags, extra fields and status (subscribed, unsubscribed, bounced or complained).",
+    description: "One contact with tags, extra fields and status (subscribed, pending while a website signup waits for confirmation, unsubscribed, bounced or complained).",
     access: "read",
     input: { id: idArg("contact") },
     summary: (a) => `contact ${a.id}`,

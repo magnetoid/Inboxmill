@@ -2,6 +2,7 @@ import { PgBoss } from "pg-boss";
 import { getEnv } from "./env";
 
 export const JOBS = {
+  siteConfirm: "site.confirm",
   importContacts: "import.contacts",
   sendCampaign: "campaign.send",
   recover: "campaign.recover",
@@ -17,6 +18,7 @@ async function create(): Promise<PgBoss> {
   await boss.createQueue(JOBS.importContacts).catch(() => {});
   // one queued and one running job per campaign at most
   await boss.createQueue(JOBS.sendCampaign, { policy: "stately" }).catch(() => {});
+  await boss.createQueue(JOBS.siteConfirm, { policy: "stately" }).catch(() => {});
   await boss.createQueue(JOBS.recover, { policy: "singleton" }).catch(() => {});
   return boss;
 }
