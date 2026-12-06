@@ -10,6 +10,7 @@ import { removeSuppression } from "@/lib/contacts/suppression";
 import { getActiveProvider } from "@/lib/providers";
 import { enqueue, JOBS } from "@/lib/queue";
 import { identify, recordEvent } from "./events";
+import { enterFlows } from "@/lib/flows/enter";
 import { getForm } from "./forms";
 
 const NOT_AVAILABLE = "This form is not available.";
@@ -125,9 +126,11 @@ export async function confirmSignup(token: string): Promise<{ ok: boolean }> {
   if (!c.confirmSentAt || Date.now() - c.confirmSentAt.getTime() > LINK_DAYS * 86_400_000) return { ok: false };
   if (c.statusChangedAt && c.statusChangedAt > c.confirmSentAt) return { ok: false };
   if (c.status === "unsubscribed") await removeSuppression(c.email);
-  await db
+  const changed = await db
     .update(contacts)
     .set({ status: "subscribed", statusChangedAt: new Date(), confirmNonce: null, confirmWantedAt: null, confirmSends: 0 })
-    .where(and(eq(contacts.id, c.id), inArray(contacts.status, ["pending", "unsubscribed"])));
+    .where(and(eq(contacts.id, c.id), inArray(contacts.status, ["pending", "unsubscribed"])))
+    .returning({ id: contacts.id });
+  if (changed.length) await enterFlows({ type: "subscribed" }, c.id);
   return { ok: true };
 }

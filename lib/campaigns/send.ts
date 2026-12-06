@@ -5,7 +5,7 @@ import { countRecipients, parseFilter, recipientsWhere } from "@/lib/contacts/fi
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
-import { ALREADY_SENT, campaignHtml, getCampaign, NO_PROVIDER, WAITING, type Campaign } from "./service";
+import { ALREADY_SENT, FLOW_EMAIL, campaignHtml, getCampaign, NO_PROVIDER, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 5;
@@ -37,6 +37,27 @@ type From = ("draft" | "scheduled" | "awaiting_approval")[];
 export type Seen = { requestedAt: Date; recipients: number };
 export const REQUEST_CHANGED = "This request changed since you opened it. Look at it again before you approve.";
 export const PEOPLE_CHANGED = "The people who would get this changed since you opened it. Look at it again before you approve.";
+/** Opens a flow's email for sending: its links are recorded for click tracking and it takes people one at a time. */
+export async function openFlowEmail(campaignId: string): Promise<void> {
+  const c = await getCampaign(campaignId);
+  if (!c?.flowId) return;
+  const urls = extractLinks(await campaignHtml(c));
+  if (urls.length) await db.insert(links).values(urls.map((url) => ({ campaignId, url }))).onConflictDoNothing();
+  await db.update(campaigns).set({ status: "sending", startedAt: c.startedAt ?? new Date(), pauseReason: null }).where(and(eq(campaigns.id, campaignId), inArray(campaigns.status, ["draft", "paused"])));
+  await enqueueSend(campaignId);
+}
+
+/** The flow was paused: its emails become drafts the owner can edit. People already queued wait. */
+export async function closeFlowEmails(flowId: string): Promise<void> {
+  await db.update(campaigns).set({ status: "draft" }).where(and(eq(campaigns.flowId, flowId), inArray(campaigns.status, ["sending", "paused"])));
+}
+
+/** Adds one person to a flow's email. A person gets each flow email once, however often this is called. */
+export async function queueFlowEmail(campaignId: string, contact: { id: string; email: string }): Promise<void> {
+  const r = await db.insert(sends).values({ campaignId, contactId: contact.id, email: contact.email }).onConflictDoNothing().returning({ id: sends.id });
+  if (r.length) await enqueueSend(campaignId);
+}
+
 class PeopleChanged extends Error {}
 /** The claim also holds only for the request the owner saw, when there is one. */
 const claimWhere = (id: string, from: From, seen?: Seen) =>
@@ -79,6 +100,7 @@ async function fixRecipients(tx: Tx, c: Campaign): Promise<number> {
 /** Everything that must be true before a campaign can go out. Returns the recipient count, or why not. */
 export async function checkReady(c: Campaign | null, from: From, at?: Date): Promise<{ ok: true; recipients: number } | { ok: false; error: string }> {
   if (!c) return { ok: false, error: "This campaign no longer exists." };
+  if (c.flowId) return { ok: false, error: FLOW_EMAIL };
   if (!from.includes(c.status as From[number])) return { ok: false, error: c.status === "awaiting_approval" ? WAITING : ALREADY_SENT };
   if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
   if (!c.subject.trim()) return { ok: false, error: "Add a subject line." };
@@ -197,6 +219,9 @@ async function finishOrWait(campaignId: string) {
     return;
   }
   if (Number(r.open) > 0) return; // another worker, or recovery, deals with these
+  // A flow's email is never finished: the flow keeps adding people to it.
+  const [own] = await db.select({ flowId: campaigns.flowId }).from(campaigns).where(eq(campaigns.id, campaignId));
+  if (own?.flowId) return;
   await db.update(campaigns).set({ status: "sent", finishedAt: new Date() }).where(and(eq(campaigns.id, campaignId), eq(campaigns.status, "sending")));
 }
 

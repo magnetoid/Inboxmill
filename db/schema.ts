@@ -79,6 +79,17 @@ export const contactTags = pgTable(
   (t) => [primaryKey({ columns: [t.contactId, t.tagId] })],
 );
 
+/** A flow sends by itself when something happens. Trigger and steps are described in lib/flows/types.ts. */
+export const flows = pgTable("flows", {
+  id: id(),
+  name: text("name").notNull(),
+  /** draft, live or paused */
+  status: text("status").notNull().default("draft"),
+  trigger: jsonb("trigger").$type<unknown>().notNull(),
+  steps: jsonb("steps").$type<unknown[]>().notNull().default([]),
+  createdAt: createdAt(),
+});
+
 export const campaigns = pgTable("campaigns", {
   id: id(),
   name: text("name").notNull(),
@@ -103,8 +114,30 @@ export const campaigns = pgTable("campaigns", {
   declineReason: text("decline_reason"),
   /** Set when the recipient list was fixed ahead of the send time (an approved request). */
   recipientsFixedAt: ts("recipients_fixed_at"),
+  /** Set for an email that is a step of a flow. It is sent by the flow, one person at a time, and never shows in the campaign list. */
+  flowId: uuid("flow_id").references(() => flows.id, { onDelete: "cascade" }),
   createdAt: createdAt(),
 });
+
+/** One person's way through one flow. A person goes through a flow once. */
+export const flowRuns = pgTable(
+  "flow_runs",
+  {
+    id: id(),
+    flowId: uuid("flow_id").notNull().references(() => flows.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    /** Which step comes next, counted from 0. */
+    step: integer("step").notNull().default(0),
+    /** waiting, done or left */
+    status: text("status").notNull().default("waiting"),
+    reason: text("reason"),
+    nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),
+    /** A worker is on it until then. If the worker dies, the hold runs out and another takes over. */
+    heldUntil: ts("held_until"),
+    enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("flow_runs_once").on(t.flowId, t.contactId), index("flow_runs_due").on(t.status, t.nextAt)],
+);
 
 export const suppressions = pgTable("suppressions", {
   email: text("email").primaryKey(),

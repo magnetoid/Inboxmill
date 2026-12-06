@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { isNull, and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
@@ -12,6 +12,8 @@ export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks"> & { blocks:
 type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter">>;
 
 export const ALREADY_SENT = "This campaign has already been sent and cannot be changed.";
+export const FLOW_EMAIL = "This email belongs to a flow. It is sent by the flow.";
+export const FLOW_EMAIL_OWNER_ONLY = "This email belongs to a flow. Only the owner can change it, in Flows.";
 export const DRAFT_ONLY = "Only a draft can be changed.";
 export const NO_PROVIDER = "Connect a mail provider in Settings first.";
 const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
@@ -45,9 +47,11 @@ export async function createCampaign(name: string): Promise<Campaign> {
  * `allowed` is which states may be edited. The owner may correct a scheduled campaign; an agent passes
  * ["draft"], so nothing it writes can reach a campaign the owner has already approved or scheduled.
  */
-export async function updateCampaign(id: string, patch: Patch, opts: { allowed?: CampaignStatus[] } = {}): Promise<Campaign> {
+export async function updateCampaign(id: string, patch: Patch, opts: { allowed?: CampaignStatus[]; byAgent?: boolean } = {}): Promise<Campaign> {
   const allowed = opts.allowed ?? EDITABLE;
   const c = await mustGet(id);
+  // A flow sends without anyone pressing Send, so what it sends is the owner's alone to write.
+  if (c.flowId && opts.byAgent) throw new Error(FLOW_EMAIL_OWNER_ONLY);
   if (c.status === "awaiting_approval") throw new Error(WAITING);
   if (!EDITABLE.includes(c.status)) throw new Error(ALREADY_SENT);
   if (!allowed.includes(c.status)) throw new Error(DRAFT_ONLY);
@@ -78,13 +82,18 @@ export async function duplicateCampaign(id: string): Promise<Campaign> {
 export async function deleteCampaign(id: string): Promise<void> {
   const c = await mustGet(id);
   if (c.status === "awaiting_approval") throw new Error(WAITING);
+  if (c.flowId) throw new Error("This email belongs to a flow. Remove its step in the flow instead.");
   if (c.status !== "draft") throw new Error("Only drafts can be deleted.");
   await db.delete(campaigns).where(eq(campaigns.id, id));
 }
 
 export async function listCampaigns(status?: CampaignStatus | CampaignStatus[]): Promise<Campaign[]> {
-  const q = db.select().from(campaigns);
-  const rows = await (status ? q.where(inArray(campaigns.status, Array.isArray(status) ? status : [status])) : q).orderBy(desc(campaigns.createdAt));
+  // Emails that belong to a flow are not campaigns the owner sends; they show under Flows.
+  const rows = await db
+    .select()
+    .from(campaigns)
+    .where(and(isNull(campaigns.flowId), status ? inArray(campaigns.status, Array.isArray(status) ? status : [status]) : undefined))
+    .orderBy(desc(campaigns.createdAt));
   return rows.map(toCampaign);
 }
 

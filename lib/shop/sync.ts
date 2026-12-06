@@ -4,7 +4,10 @@ import { db } from "@/db";
 import { contacts, orders, products, shops, type OrderItem } from "@/db/schema";
 import { normalizeEmail } from "@/lib/contacts/service";
 import { getShop, shopKeys } from "./connection";
-import { attribute } from "./link";
+import { attribute, COUNTED } from "./link";
+import { enterFlows } from "@/lib/flows/enter";
+
+const FRESH_DAYS = 7;
 import { ShopError, wooClient } from "./woo";
 
 export { linkOrders } from "./link";
@@ -67,13 +70,17 @@ export async function storeOrder(raw: unknown): Promise<boolean> {
   }));
   const [contact] = email ? await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, email)) : [];
   const row = { number: text(r.number, 60) ?? o.data.id, email, status: o.data.status, totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "EUR", placedAt, items };
+  const [before] = await db.select({ status: orders.status }).from(orders).where(eq(orders.externalId, o.data.id));
   const [saved] = await db
     .insert(orders)
     .values({ externalId: o.data.id, contactId: contact?.id ?? null, ...row })
     // An order already joined to a contact stays joined, whatever address a later change carries.
     .onConflictDoUpdate({ target: orders.externalId, set: { ...row, contactId: sql`coalesce(${orders.contactId}, ${contact?.id ?? null}::uuid)` } })
-    .returning({ id: orders.id });
+    .returning({ id: orders.id, contactId: orders.contactId });
   await attribute([saved.id]);
+  // A fresh order that just became paid starts the order flows. Old orders copied from the shop do not.
+  const counts = (s: string) => (COUNTED as readonly string[]).includes(s);
+  if (saved.contactId && counts(row.status) && !(before && counts(before.status)) && Date.now() - placedAt.getTime() < FRESH_DAYS * 86_400_000) await enterFlows({ type: "order_placed" }, saved.contactId);
   return true;
 }
 

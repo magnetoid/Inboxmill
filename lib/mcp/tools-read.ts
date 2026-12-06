@@ -1,4 +1,7 @@
 import { z } from "zod";
+import { getFlow, listFlows } from "@/lib/flows/service";
+import { describeTrigger } from "@/lib/flows/types";
+import { describeFilter } from "@/lib/contacts/filter-types";
 import { count, desc, eq, ilike, or } from "drizzle-orm";
 import { db } from "@/db";
 import { orders, products } from "@/db/schema";
@@ -278,6 +281,38 @@ export const readTools = [
           campaign_id: o.campaignId,
           items: o.items.map((i) => ({ product_id: i.productId, name: i.name, quantity: i.quantity, total: i.totalCents / 100 })),
         })),
+      };
+    },
+  }),
+  tool({
+    name: "list_flows",
+    title: "List flows",
+    description: "Flows send by themselves when something happens (someone subscribes, gets a tag, orders, or has not ordered for a while). Shows each flow's trigger, state and how many people are in it. Only the owner can create or change flows.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      return { flows: (await listFlows()).map((f) => ({ id: f.id, name: f.name, status: f.status, trigger: describeTrigger(f.trigger), steps: f.steps.length, entered: f.entered, waiting: f.waiting, finished: f.done, left_early: f.left })) };
+    },
+  }),
+  tool({
+    name: "get_flow",
+    title: "Get a flow",
+    description: "One flow with its steps in order. An email step names the campaign that holds its content; read it with get_campaign or preview_campaign.",
+    access: "read",
+    input: { id: idArg("flow") },
+    summary: (a) => `flow ${a.id}`,
+    async run(a) {
+      const f = await getFlow(a.id);
+      if (!f) throw new ToolError("No flow with that id.");
+      return {
+        id: f.id,
+        name: f.name,
+        status: f.status,
+        trigger: describeTrigger(f.trigger),
+        steps: f.steps.map((s) =>
+          s.type === "wait" ? { type: "wait", for: `${s.amount} ${s.unit}` } : s.type === "email" ? { type: "email", campaign_id: s.campaignId } : s.type === "check" ? { type: "continue only if", filter: describeFilter(s.filter) } : s.type === "push" ? { type: "push", title: s.title, text: s.text, url: s.url } : { type: s.type, text: s.text },
+        ),
       };
     },
   }),

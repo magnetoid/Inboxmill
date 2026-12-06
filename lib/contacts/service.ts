@@ -1,5 +1,6 @@
 import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { linkOrders } from "@/lib/shop/link";
+import { enterFlows } from "@/lib/flows/enter";
 import { db } from "@/db";
 import { contacts, contactTags, tags } from "@/db/schema";
 import { filterToSql, type Filter } from "./filter";
@@ -27,9 +28,13 @@ async function ensureTagIds(names: string[]): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-async function addTags(contactId: string, names: string[]) {
+/** Returns the names of the tags the contact did not have before. */
+async function addTags(contactId: string, names: string[]): Promise<string[]> {
   const ids = await ensureTagIds(names);
-  if (ids.length) await db.insert(contactTags).values(ids.map((tagId) => ({ contactId, tagId }))).onConflictDoNothing();
+  if (!ids.length) return [];
+  const added = await db.insert(contactTags).values(ids.map((tagId) => ({ contactId, tagId }))).onConflictDoNothing().returning({ tagId: contactTags.tagId });
+  if (!added.length) return [];
+  return (await db.select({ name: tags.name }).from(tags).where(inArray(tags.id, added.map((a) => a.tagId)))).map((t) => t.name);
 }
 
 /** Adds or updates by email. Never changes the status of an existing contact. Tags are added, not replaced. */
@@ -43,6 +48,8 @@ export async function upsertContact(input: {
   source?: string;
   /** A new contact who still has to confirm by email. Ignored for an address that exists or is suppressed. */
   pending?: boolean;
+  /** From a CSV import: a file of thousands must not start a flow for each of them. */
+  fromImport?: boolean;
 }): Promise<{ contact: Contact; outcome: "added" | "updated" }> {
   const email = normalizeEmail(input.email);
   if (!email) throw new Error(INVALID_EMAIL);
@@ -74,7 +81,11 @@ export async function upsertContact(input: {
     // Orders this person placed in the shop before they were a contact are theirs now.
     await linkOrders(email);
   }
-  if (input.tags?.length) await addTags(contact.id, input.tags);
+  if (input.tags?.length) {
+    const added = await addTags(contact.id, input.tags);
+    if (!input.fromImport) for (const tag of added) await enterFlows({ type: "tag_added", tag }, contact.id);
+  }
+  if (outcome === "added" && contact.status === "subscribed" && !input.fromImport) await enterFlows({ type: "subscribed" }, contact.id);
   return { contact, outcome };
 }
 
@@ -119,8 +130,9 @@ export async function deleteContact(contactId: string) {
 }
 
 export async function setTags(contactId: string, names: string[]) {
+  const before = new Set((await db.select({ name: tags.name }).from(contactTags).innerJoin(tags, eq(tags.id, contactTags.tagId)).where(eq(contactTags.contactId, contactId))).map((t) => t.name));
   await db.delete(contactTags).where(eq(contactTags.contactId, contactId));
-  await addTags(contactId, names);
+  for (const tag of await addTags(contactId, names)) if (!before.has(tag)) await enterFlows({ type: "tag_added", tag }, contactId);
 }
 
 export async function listTagNames(): Promise<string[]> {

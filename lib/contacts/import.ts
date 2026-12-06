@@ -98,7 +98,7 @@ export async function runImport(importId: string): Promise<void> {
           skip("Not a valid email");
           continue;
         }
-        const r = await upsertContact({ email, firstName, lastName, fields, tags });
+        const r = await upsertContact({ email, firstName, lastName, fields, tags, fromImport: true });
         if (r.outcome === "added") added++;
         else updated++;
       }

@@ -7,6 +7,7 @@ import { deliverConfirms, prunePending } from "@/lib/site/subscribe";
 import { getShop } from "@/lib/shop/connection";
 import { syncShop } from "@/lib/shop/sync";
 import { enqueue } from "@/lib/queue";
+import { advanceFlows, enterWinback } from "@/lib/flows/engine";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
 
@@ -25,6 +26,8 @@ export const handlers: Handlers = {
     await recoverStuckSends();
     // Confirmation emails that were held back, or whose job was lost.
     await deliverConfirms();
+    // Everyone in a live flow whose wait is over takes their next step.
+    await advanceFlows();
     // Once a night is plenty for tidying the agent activity record.
     const now = new Date();
     // Whatever a webhook missed is picked up every 15 minutes.
@@ -33,6 +36,7 @@ export const handlers: Handlers = {
       await pruneActions();
       await pruneSiteEvents();
       await prunePending();
+      await enterWinback();
     }
   },
 };

@@ -1,0 +1,126 @@
+import { randomUUID } from "node:crypto";
+import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { campaigns, flows, sends } from "@/db/schema";
+import { parseFilter } from "@/lib/contacts/filter";
+import { closeFlowEmails, openFlowEmail } from "@/lib/campaigns/send";
+import { NO_PROVIDER } from "@/lib/campaigns/service";
+import { getActiveProvider } from "@/lib/providers";
+import type { FlowStatus, Step, Trigger } from "./types";
+
+export type { FlowStatus, Step, Trigger } from "./types";
+export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date };
+/** A step as the editor sends it: new steps have no id yet, a new email step has no campaign yet. */
+export type StepInput = { id?: string; type: "wait"; amount: number; unit: "minutes" | "hours" | "days" } | { id?: string; type: "email"; campaignId?: string } | { id?: string; type: "sms" | "whatsapp"; text: string } | { id?: string; type: "push"; title: string; text: string; url: string } | { id?: string; type: "check"; filter: unknown };
+
+export const LIVE_LOCKED = "Pause the flow to change it.";
+const GONE = "This flow no longer exists.";
+
+const triggerSchema = z.union([
+  z.object({ type: z.literal("subscribed") }).strict(),
+  z.object({ type: z.literal("tag_added"), tag: z.string().trim().toLowerCase().min(1).max(100) }).strict(),
+  z.object({ type: z.literal("order_placed") }).strict(),
+  z.object({ type: z.literal("no_order"), days: z.number().int().min(1).max(3650) }).strict(),
+]);
+const stepId = z.string().max(60).optional();
+const stepSchema = z.union([
+  z.object({ id: stepId, type: z.literal("wait"), amount: z.number().int().min(1).max(365), unit: z.enum(["minutes", "hours", "days"]) }).strict(),
+  z.object({ id: stepId, type: z.literal("email"), campaignId: z.uuid().optional() }).strict(),
+  z.object({ id: stepId, type: z.enum(["sms", "whatsapp"]), text: z.string().trim().min(1).max(1000) }).strict(),
+  z.object({ id: stepId, type: z.literal("push"), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(200), url: z.url().max(1000).refine((u) => /^https?:\/\//i.test(u)) }).strict(),
+  z.object({ id: stepId, type: z.literal("check"), filter: z.unknown() }).strict(),
+]);
+
+const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt });
+const isId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+export async function getFlow(id: string): Promise<Flow | null> {
+  if (!isId(id)) return null;
+  const [r] = await db.select().from(flows).where(eq(flows.id, id));
+  return r ? toFlow(r) : null;
+}
+
+export async function createFlow(input: { name: string; trigger: Trigger }): Promise<Flow> {
+  const [r] = await db.insert(flows).values({ name: String(input.name ?? "").trim().slice(0, 200) || "Untitled flow", trigger: triggerSchema.parse(input.trigger) }).returning();
+  return toFlow(r);
+}
+
+/** Changes a flow that is not live. New email steps get their own email (a campaign that belongs to the flow). */
+export async function updateFlow(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[] }): Promise<Flow> {
+  const f = await getFlow(id);
+  if (!f) throw new Error(GONE);
+  if (f.status === "live") throw new Error(LIVE_LOCKED);
+  const set: Partial<typeof flows.$inferInsert> = {};
+  if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 200) || "Untitled flow";
+  if (patch.trigger !== undefined) set.trigger = triggerSchema.parse(patch.trigger);
+  if (patch.steps !== undefined) {
+    const parsed = z.array(stepSchema).max(30).parse(patch.steps);
+    const mine = new Set((await db.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.flowId, id))).map((c) => c.id));
+    const steps: Step[] = [];
+    let emails = 0;
+    for (const s of parsed) {
+      const sid = s.id || randomUUID().slice(0, 8);
+      if (s.type === "check") steps.push({ id: sid, type: "check", filter: parseFilter(s.filter) });
+      else if (s.type === "email") {
+        emails++;
+        let campaignId = s.campaignId && mine.has(s.campaignId) && !steps.some((x) => x.type === "email" && x.campaignId === s.campaignId) ? s.campaignId : null;
+        if (!campaignId) {
+          const [c] = await db.insert(campaigns).values({ name: `${set.name ?? f.name}: email ${emails}`.slice(0, 200), flowId: id }).returning({ id: campaigns.id });
+          campaignId = c.id;
+        }
+        steps.push({ id: sid, type: "email", campaignId });
+      } else steps.push({ ...s, id: sid } as Step);
+    }
+    set.steps = steps;
+    // Emails of removed steps go, unless they were already sent to someone: their report stays.
+    const kept = steps.flatMap((s) => (s.type === "email" ? [s.campaignId] : []));
+    const unused = and(eq(campaigns.flowId, id), kept.length ? notInArray(campaigns.id, kept) : undefined, sql`not exists (select 1 from ${sends} where ${sends.campaignId} = ${campaigns.id})`);
+    await db.delete(campaigns).where(unused);
+  }
+  if (!Object.keys(set).length) return f;
+  const [r] = await db.update(flows).set(set).where(and(eq(flows.id, id), inArray(flows.status, ["draft", "paused"]))).returning();
+  if (!r) throw new Error(LIVE_LOCKED);
+  return toFlow(r);
+}
+
+/** Going live locks the flow and opens its emails for sending. Pausing holds everyone where they are. */
+export async function setFlowStatus(id: string, status: "live" | "paused"): Promise<{ ok: true } | { ok: false; error: string }> {
+  const f = await getFlow(id);
+  if (!f) return { ok: false, error: GONE };
+  if (status === "paused") {
+    await db.update(flows).set({ status: "paused" }).where(and(eq(flows.id, id), eq(flows.status, "live")));
+    await closeFlowEmails(id);
+    return { ok: true };
+  }
+  if (!f.steps.length) return { ok: false, error: "Add at least one step." };
+  const emailIds = f.steps.flatMap((s) => (s.type === "email" ? [s.campaignId] : []));
+  if (emailIds.length) {
+    const rows = await db.select({ id: campaigns.id, subject: campaigns.subject }).from(campaigns).where(inArray(campaigns.id, emailIds));
+    for (const [i, s] of f.steps.entries()) {
+      if (s.type !== "email") continue;
+      const c = rows.find((r) => r.id === s.campaignId);
+      if (!c) return { ok: false, error: `Step ${i + 1}: the email is missing. Remove the step and add it again.` };
+      if (!c.subject.trim()) return { ok: false, error: `Step ${i + 1}: the email needs a subject line.` };
+    }
+    if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
+  }
+  for (const cid of emailIds) await openFlowEmail(cid);
+  await db.update(flows).set({ status: "live" }).where(eq(flows.id, id));
+  return { ok: true };
+}
+
+/** Removes the flow, everyone's place in it, and its emails with their reports. */
+export async function deleteFlow(id: string): Promise<void> {
+  if (isId(id)) await db.delete(flows).where(eq(flows.id, id));
+}
+
+export type FlowRow = Flow & { entered: number; waiting: number; done: number; left: number };
+export async function listFlows(): Promise<FlowRow[]> {
+  const rows = (await db.select().from(flows).orderBy(flows.createdAt)).map(toFlow);
+  const counts = await db.execute<{ flow_id: string; entered: number; waiting: number; done: number; left: number }>(
+    sql`select flow_id, count(*)::int as entered, count(*) filter (where status = 'waiting')::int as waiting, count(*) filter (where status = 'done')::int as done, count(*) filter (where status = 'left')::int as left from flow_runs group by flow_id`,
+  );
+  const by = new Map(counts.rows.map((c) => [c.flow_id, c]));
+  return rows.map((f) => ({ ...f, entered: by.get(f.id)?.entered ?? 0, waiting: by.get(f.id)?.waiting ?? 0, done: by.get(f.id)?.done ?? 0, left: by.get(f.id)?.left ?? 0 }));
+}

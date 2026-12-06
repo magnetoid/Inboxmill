@@ -5,7 +5,7 @@ import { campaigns, contacts, sends, user } from "@/db/schema";
 import { countRecipients } from "@/lib/contacts/filter";
 import { COMPLAINED_LOCKED, getContact, INVALID_EMAIL, normalizeEmail, setStatus, setTags, updateContactDetails, upsertContact } from "@/lib/contacts/service";
 import { upsertSavedFilter, getSavedFilter } from "@/lib/contacts/saved-filters";
-import { ALREADY_SENT, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
+import { ALREADY_SENT, FLOW_EMAIL_OWNER_ONLY, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
 import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
 import { parseBlocks } from "@/lib/email/blocks";
@@ -14,7 +14,7 @@ import { idArg, tool, ToolError } from "./tool";
 import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
 
 /** Messages the app's own functions raise that are written for people, so an agent may see them as they are. */
-const PLAIN = new Set([INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, "This campaign no longer exists.", "Contact not found."]);
+const PLAIN = new Set([FLOW_EMAIL_OWNER_ONLY, INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, "This campaign no longer exists.", "Contact not found."]);
 async function plain<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
@@ -200,7 +200,7 @@ export const prepareTools = [
       await mustGetCampaign(a.id);
       const blocks = a.blocks === undefined ? undefined : readBlocks(a.blocks);
       const filter = a.filter === undefined ? undefined : a.filter === null ? null : readFilter(a.filter);
-      const c = await plain(() => updateCampaign(a.id, { name: a.name, subject: a.subject, previewText: a.preview_text, mode: a.mode, blocks, html: a.html, filter }, { allowed: ["draft"] })).catch((e) => {
+      const c = await plain(() => updateCampaign(a.id, { name: a.name, subject: a.subject, previewText: a.preview_text, mode: a.mode, blocks, html: a.html, filter }, { allowed: ["draft"], byAgent: true })).catch((e) => {
         if (e instanceof ToolError && e.message === DRAFT_ONLY) throw new ToolError(`${DRAFT_ONLY} Cancel the schedule first, then ask for a send again.`);
         throw e;
       });
