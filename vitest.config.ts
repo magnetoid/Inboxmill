@@ -8,6 +8,7 @@ export default defineConfig({
     globalSetup: ["tests/helpers/global-setup.ts"],
     setupFiles: ["tests/helpers/env.ts"],
     fileParallelism: false,
+    isolate: false,
     testTimeout: 20000,
     hookTimeout: 30000,
   },

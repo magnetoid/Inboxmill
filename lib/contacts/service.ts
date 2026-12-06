@@ -1,6 +1,7 @@
 import { and, count, desc, eq, ilike, inArray, or, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, contactTags, tags } from "@/db/schema";
+import { filterToSql, type Filter } from "./filter";
 import { addSuppression, getSuppression, isSuppressed, removeSuppression } from "./suppression";
 
 export { isSuppressed };
@@ -116,13 +117,14 @@ export async function listTagNames(): Promise<string[]> {
   return (await db.select({ name: tags.name }).from(tags).orderBy(tags.name)).map((r) => r.name);
 }
 
-export async function listContacts(opts: { search?: string; where?: SQL; page: number; pageSize: number }) {
+export async function listContacts(opts: { search?: string; filter?: Filter | null; where?: SQL; page: number; pageSize: number }) {
   const conds: SQL[] = [];
   const q = opts.search?.trim();
   if (q) {
     const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     conds.push(or(ilike(contacts.email, like), ilike(contacts.firstName, like), ilike(contacts.lastName, like))!);
   }
+  if (opts.filter) conds.push(filterToSql(opts.filter));
   if (opts.where) conds.push(opts.where);
   const where = conds.length ? and(...conds) : undefined;
 
