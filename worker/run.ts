@@ -4,6 +4,9 @@ import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
 import { pruneActions } from "@/lib/mcp/activity";
 import { pruneSiteEvents } from "@/lib/site/events";
 import { deliverConfirms, prunePending } from "@/lib/site/subscribe";
+import { getShop } from "@/lib/shop/connection";
+import { syncShop } from "@/lib/shop/sync";
+import { enqueue } from "@/lib/queue";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
 
@@ -12,6 +15,11 @@ export const handlers: Handlers = {
   [JOBS.importContacts]: async (d) => runImport(d.importId),
   // Works for a few minutes, then queues itself again, so a long campaign never outlives one job's time limit.
   [JOBS.sendCampaign]: async (d) => runCampaign(d.campaignId, { maxMs: 8 * 60_000 }),
+  // Copies a few pages, then queues itself again while the shop has more.
+  [JOBS.shopSync]: async () => {
+    const r = await syncShop();
+    if (r.ok && r.more) await enqueue(JOBS.shopSync, {}, { startAfter: 2 });
+  },
   [JOBS.siteConfirm]: async () => void (await deliverConfirms()),
   [JOBS.recover]: async () => {
     await recoverStuckSends();
@@ -19,6 +27,8 @@ export const handlers: Handlers = {
     await deliverConfirms();
     // Once a night is plenty for tidying the agent activity record.
     const now = new Date();
+    // Whatever a webhook missed is picked up every 15 minutes.
+    if (now.getUTCMinutes() % 15 === 0 && (await getShop())) await enqueue(JOBS.shopSync, {}).catch(() => {});
     if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) {
       await pruneActions();
       await pruneSiteEvents();

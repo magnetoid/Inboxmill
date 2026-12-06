@@ -1,4 +1,9 @@
 import { z } from "zod";
+import { count, desc, eq, ilike, or } from "drizzle-orm";
+import { db } from "@/db";
+import { orders, products } from "@/db/schema";
+import { contactOrders, shopOverview } from "@/lib/shop/stats";
+import { COUNTED } from "@/lib/shop/link";
 import { countRecipients, parseFilter, type Filter } from "@/lib/contacts/filter";
 import { audienceCounts, getContact, listContacts, listFieldNames, listTagNames } from "@/lib/contacts/service";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
@@ -11,7 +16,11 @@ import { idArg, PAGE_SIZE, pageArg, tool, ToolError } from "./tool";
 
 const FILTER_HELP =
   'A filter: { "version": 1, "match": "all" | "any", "conditions": [ ... ] }. A condition is { "type": "tag", "op": "has" | "has_not", "tag": "vip" }, ' +
-  '{ "type": "field", "field": "country", "op": "equals" | "not_equals" | "contains", "value": "IE" }, { "type": "field", "field": "country", "op": "is_set" | "is_not_set" }, or another filter.';
+  '{ "type": "field", "field": "country", "op": "equals" | "not_equals" | "contains", "value": "IE" }, { "type": "field", "field": "country", "op": "is_set" | "is_not_set" }, or another filter. ' +
+  'About what people did ("days" means in the last N days; optional where marked ?): { "type": "orders", "op": "at_least" | "at_most" | "exactly", "count": 2, "days"?: 90 }, ' +
+  '{ "type": "spent", "op": "at_least" | "at_most", "amount": 100, "days"?: 365 } in the shop\'s currency, { "type": "bought", "op": "has" | "has_not", "product": "<product id from list_products>", "days"?: 30 }, ' +
+  '{ "type": "visited", "op": "has" | "has_not", "days": 30 }, { "type": "viewed_product", "op": "has" | "has_not", "text": "sencha", "days": 30 }, ' +
+  '{ "type": "email", "op": "opened" | "clicked" | "not_opened", "days": 30 }, { "type": "added", "op": "within" | "before", "days": 7 }. Only paid orders count.';
 export const filterArg = z.unknown().describe(FILTER_HELP);
 
 export function readFilter(raw: unknown): Filter {
@@ -97,14 +106,15 @@ export const readTools = [
   tool({
     name: "get_contact",
     title: "Get a contact",
-    description: "One contact with tags, extra fields and status (subscribed, pending while a website signup waits for confirmation, unsubscribed, bounced or complained).",
+    description: "One contact with tags, extra fields, number of paid orders, money spent, and status (subscribed, pending while a website signup waits for confirmation, unsubscribed, bounced or complained).",
     access: "read",
     input: { id: idArg("contact") },
     summary: (a) => `contact ${a.id}`,
     async run(a) {
       const c = await getContact(a.id);
       if (!c) throw new ToolError("No contact with that id.");
-      return contactOut(c);
+      const bought = await contactOrders(c.id, 1);
+      return { ...contactOut(c), orders: bought.count, spent: bought.spentCents / 100, currency: bought.currency };
     },
   }),
   tool({
@@ -202,6 +212,72 @@ export const readTools = [
           page_size: PAGE_SIZE,
           rows: recipients.rows.map((r) => ({ email: r.email, contact_id: r.contactId, status: r.status, sent_at: iso(r.sentAt), opened: r.opened, clicked: r.clicked })),
         },
+      };
+    },
+  }),
+  tool({
+    name: "get_shop_overview",
+    title: "Shop overview",
+    description: "Whether a shop is connected, and its numbers for the last 30 days: paid orders, revenue, and how much of both came within 5 days after a click in a campaign.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      const o = await shopOverview(30);
+      if (!o.connected) return { connected: false, note: "No shop is connected. The owner connects one in Settings." };
+      return {
+        connected: true,
+        shop: o.url,
+        currency: o.currency,
+        products: o.products,
+        orders_copied: o.allOrders,
+        last_update: iso(o.lastSyncAt),
+        last_update_problem: o.lastError,
+        last_30_days: { orders: o.orders, revenue: o.revenueCents / 100, orders_from_campaigns: o.fromCampaigns.orders, revenue_from_campaigns: o.fromCampaigns.revenueCents / 100 },
+      };
+    },
+  }),
+  tool({
+    name: "list_products",
+    title: "List products",
+    description: "Products copied from the shop, by name. The id is what the \"bought\" filter condition takes. 50 per page.",
+    access: "read",
+    input: { query: z.string().max(200).optional().describe("Text to look for in the product name or SKU."), page: pageArg },
+    summary: (a) => [a.query ? `query "${a.query}"` : "", a.page ? `page ${a.page}` : ""].filter(Boolean).join(", "),
+    async run(a) {
+      const q = a.query?.trim();
+      const where = q ? or(ilike(products.name, `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`), ilike(products.sku, `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`)) : undefined;
+      const [{ n }] = await db.select({ n: count() }).from(products).where(where);
+      const rows = await db.select().from(products).where(where).orderBy(products.name).limit(PAGE_SIZE).offset(((a.page ?? 1) - 1) * PAGE_SIZE);
+      return { total: n, page: a.page ?? 1, page_size: PAGE_SIZE, products: rows.map((p) => ({ id: p.externalId, name: p.name, sku: p.sku, price: p.priceCents === null ? null : p.priceCents / 100, url: p.url, status: p.status })) };
+    },
+  }),
+  tool({
+    name: "list_orders",
+    title: "List orders",
+    description: "Orders copied from the shop, newest first, for one contact or for everyone. Only orders marked \"counts\" (paid) are part of sums and filters. Buyers who are not contacts are shown without an address. 50 per page.",
+    access: "read",
+    input: { contact_id: idArg("contact").optional(), page: pageArg },
+    summary: (a) => [a.contact_id ? `contact ${a.contact_id}` : "", a.page ? `page ${a.page}` : ""].filter(Boolean).join(", "),
+    async run(a) {
+      const where = a.contact_id ? eq(orders.contactId, a.contact_id) : undefined;
+      const [{ n }] = await db.select({ n: count() }).from(orders).where(where);
+      const rows = await db.select().from(orders).where(where).orderBy(desc(orders.placedAt)).limit(PAGE_SIZE).offset(((a.page ?? 1) - 1) * PAGE_SIZE);
+      return {
+        total: n,
+        page: a.page ?? 1,
+        page_size: PAGE_SIZE,
+        orders: rows.map((o) => ({
+          number: o.number,
+          placed: o.placedAt.toISOString(),
+          status: o.status,
+          counts: (COUNTED as readonly string[]).includes(o.status),
+          total: o.totalCents / 100,
+          currency: o.currency,
+          contact_id: o.contactId,
+          campaign_id: o.campaignId,
+          items: o.items.map((i) => ({ product_id: i.productId, name: i.name, quantity: i.quantity, total: i.totalCents / 100 })),
+        })),
       };
     },
   }),

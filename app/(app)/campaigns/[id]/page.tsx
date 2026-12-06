@@ -12,6 +12,8 @@ import { ArrowLeft } from "lucide-react";
 import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
 import { requireOwner } from "@/lib/session";
 import { campaignHtml, getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
+import { campaignRevenue, money } from "@/lib/shop/stats";
+import { getShop } from "@/lib/shop/connection";
 import { campaignStats, linkStats, listRecipients, OUTCOMES, type Outcome } from "@/lib/campaigns/stats";
 import { AutoRefresh, ResendUnconfirmed, StatusControls } from "./report-controls";
 
@@ -132,7 +134,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
 
   const outcome = (OUTCOMES as readonly string[]).includes(sp.outcome ?? "") ? (sp.outcome as Outcome) : "all";
   const page = Math.max(1, Number(sp.page) || 1);
-  const [s, linksClicked, recipients] = await Promise.all([campaignStats(id), linkStats(id), listRecipients(id, outcome, page, PAGE)]);
+  const [s, linksClicked, recipients, earned, shop] = await Promise.all([campaignStats(id), linkStats(id), listRecipients(id, outcome, page, PAGE), campaignRevenue([id]), getShop()]);
+  const revenue = earned.get(id) ?? { orders: 0, revenueCents: 0 };
   const [label, tone] = statusLabel[c.status];
   const done = s.recipients - s.queued;
   const live = c.status === "sending";
@@ -193,6 +196,12 @@ export default async function CampaignReport({ params, searchParams }: { params:
               <Stat label="Unsubscribed" value={int(s.unsubscribed)} note={pct(s.unsubscribed, s.delivered)} />
               <Stat label="Failed" value={int(s.failed)} note={s.failed ? "See the list below" : undefined} />
             </div>
+            {(shop || revenue.orders > 0) && (
+              <p className="mt-5 border-t border-line pt-3 text-[13.5px]">
+                <span className="font-semibold">{money(revenue.revenueCents, shop?.currency ?? "EUR")}</span> from <span className="font-semibold">{revenue.orders === 1 ? "1 order" : `${int(revenue.orders)} orders`}</span>
+                <span className="text-muted"> placed within 5 days after a click in this campaign.</span>
+              </p>
+            )}
             <p className="mt-5 border-t border-line pt-3 text-xs text-muted">Opens include automatic opens by some mail apps.</p>
           </Panel>
 

@@ -9,10 +9,21 @@ export { emptyFilter } from "./filter-types";
 
 const MAX_DEPTH = 3;
 
+/** "In the last N days": a whole number, up to ten years. */
+const daysArg = z.number().int().min(1).max(3650);
+
 const conditionSchema = z.union([
+
   z.object({ type: z.literal("field"), field: z.string().trim().min(1).max(100), op: z.enum(["equals", "not_equals", "contains"]), value: z.string().max(500) }).strict(),
   z.object({ type: z.literal("field"), field: z.string().trim().min(1).max(100), op: z.enum(["is_set", "is_not_set"]) }).strict(),
   z.object({ type: z.literal("tag"), op: z.enum(["has", "has_not"]), tag: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ type: z.literal("orders"), op: z.enum(["at_least", "at_most", "exactly"]), count: z.number().int().min(0).max(100_000), days: daysArg.optional() }).strict(),
+  z.object({ type: z.literal("spent"), op: z.enum(["at_least", "at_most"]), amount: z.number().min(0).max(10_000_000), days: daysArg.optional() }).strict(),
+  z.object({ type: z.literal("bought"), op: z.enum(["has", "has_not"]), product: z.string().regex(/^\d{1,20}$/), name: z.string().max(300).optional(), days: daysArg.optional() }).strict(),
+  z.object({ type: z.literal("visited"), op: z.enum(["has", "has_not"]), days: daysArg }).strict(),
+  z.object({ type: z.literal("viewed_product"), op: z.enum(["has", "has_not"]), text: z.string().trim().min(1).max(100), days: daysArg }).strict(),
+  z.object({ type: z.literal("email"), op: z.enum(["opened", "clicked", "not_opened"]), days: daysArg }).strict(),
+  z.object({ type: z.literal("added"), op: z.enum(["within", "before"]), days: daysArg }).strict(),
 ]);
 
 const filterSchema: z.ZodType<Filter> = z.lazy(() =>
@@ -46,11 +57,41 @@ const BUILT_IN: Record<string, SQL> = {
 const fieldExpr = (name: string): SQL => BUILT_IN[name.toLowerCase()] ?? sql`(${contacts.fields} ->> ${name})`;
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 
+const COUNTED_ORDER = sql`o.status in ('processing', 'completed')`;
+const since = (column: SQL, days?: number) => (days ? sql`and ${column} > now() - make_interval(days => ${days})` : sql``);
+const compare = (op: "at_least" | "at_most" | "exactly", n: number) => (op === "at_least" ? sql`>= ${n}` : op === "at_most" ? sql`<= ${n}` : sql`= ${n}`);
+
+/** Conditions about what a contact did: orders, visits, email activity. Every value reaches the database as a parameter. */
+function activitySql(c: Exclude<Condition, { type: "field" } | { type: "tag" }>): SQL {
+  const not = (has: boolean, exists: SQL) => (has ? exists : sql`not ${exists}`);
+  switch (c.type) {
+    case "orders":
+      return sql`(select count(*) from orders o where o.contact_id = ${contacts.id} and ${COUNTED_ORDER} ${since(sql`o.placed_at`, c.days)}) ${compare(c.op, c.count)}`;
+    case "spent":
+      // Only the shop's own currency adds up.
+      return sql`(select coalesce(sum(o.total_cents), 0) from orders o where o.contact_id = ${contacts.id} and ${COUNTED_ORDER} and o.currency = coalesce((select currency from shops limit 1), o.currency) ${since(sql`o.placed_at`, c.days)}) ${compare(c.op, Math.round(c.amount * 100))}`;
+    case "bought":
+      return not(c.op === "has", sql`exists (select 1 from orders o, jsonb_array_elements(o.items) i where o.contact_id = ${contacts.id} and ${COUNTED_ORDER} and i ->> 'productId' = ${c.product} ${since(sql`o.placed_at`, c.days)})`);
+    case "visited":
+      return not(c.op === "has", sql`exists (select 1 from site_events se where se.contact_id = ${contacts.id} ${since(sql`se.created_at`, c.days)})`);
+    case "viewed_product":
+      return not(c.op === "has", sql`exists (select 1 from site_events se where se.contact_id = ${contacts.id} and se.kind = 'product_view' and se.product ->> 'name' ilike ${`%${escapeLike(c.text)}%`} ${since(sql`se.created_at`, c.days)})`);
+    case "email": {
+      const did = (kinds: SQL) => sql`exists (select 1 from events e join sends s on s.id = e.send_id where s.contact_id = ${contacts.id} and e.kind in (${kinds}) ${since(sql`e.created_at`, c.days)})`;
+      // A click proves the email was opened, even when the open itself was not seen.
+      return c.op === "clicked" ? did(sql`'click'`) : not(c.op === "opened", did(sql`'open', 'click'`));
+    }
+    case "added":
+      return c.op === "within" ? sql`${contacts.createdAt} > now() - make_interval(days => ${c.days})` : sql`${contacts.createdAt} <= now() - make_interval(days => ${c.days})`;
+  }
+}
+
 function conditionSql(c: Condition): SQL {
   if (c.type === "tag") {
     const exists = sql`exists (select 1 from contact_tags ct join tags t on t.id = ct.tag_id where ct.contact_id = ${contacts.id} and t.name = ${c.tag.trim().toLowerCase()})`;
     return c.op === "has" ? exists : sql`not ${exists}`;
   }
+  if (c.type !== "field") return activitySql(c);
   const v = sql`coalesce(${fieldExpr(c.field)}, '')`;
   switch (c.op) {
     case "equals":

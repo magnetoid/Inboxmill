@@ -1,6 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { desc } from "drizzle-orm";
+import { db } from "@/db";
+import { products } from "@/db/schema";
 import { requireOwner } from "@/lib/session";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
 import { deleteSavedFilter, upsertSavedFilter } from "@/lib/contacts/saved-filters";
@@ -84,4 +87,11 @@ export async function removeFilter(id: string) {
 export async function previewCount(filter: unknown): Promise<number> {
   await requireOwner();
   return countRecipients(filter === null ? null : parseFilter(filter));
+}
+
+/** Products for the "bought a product" condition: the 500 most recently changed. */
+export async function productOptions(): Promise<{ id: string; name: string }[]> {
+  await requireOwner();
+  const rows = await db.select({ id: products.externalId, name: products.name }).from(products).orderBy(desc(products.updatedAt)).limit(500);
+  return rows.sort((a, b) => a.name.localeCompare(b.name));
 }

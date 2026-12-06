@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startFakeSmtp } from "../tests/helpers/smtp";
+import { startFakeWoo, wooOrder, wooProduct, WOO_KEY, WOO_SECRET } from "../tests/helpers/woo";
 import { makeContactsCsv } from "../scripts/make-contacts-csv";
 import { E2E } from "../playwright.config";
 
@@ -281,4 +282,68 @@ test("a shop visitor signs up through a popup, confirms by email, and their visi
   await expect(row).toContainText("Live");
   await expect(row.getByRole("cell").nth(3)).toHaveText("1");
   if (shots) await page.screenshot({ path: `${shots}/forms-list.png`, fullPage: true });
+});
+
+test("the owner connects a shop, sees a contact's orders and filters on them", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 19);
+  const woo = await startFakeWoo({
+    products: [wooProduct(1, { name: "Sencha" }), wooProduct(2, { name: "Teapot" })],
+    orders: [
+      wooOrder(1, "visitor@example.com", { date_created_gmt: day(2), date_modified_gmt: day(2) }),
+      wooOrder(2, "visitor@example.com", { date_created_gmt: day(1), date_modified_gmt: day(1), status: "refunded" }),
+      wooOrder(3, "nobody@example.com", { date_created_gmt: day(1), date_modified_gmt: day(1) }),
+    ],
+  });
+  try {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Connect a shop" }).click();
+    const dialog = page.getByRole("dialog", { name: "Connect a shop" });
+    await dialog.getByLabel("Shop address").fill(woo.url);
+    await dialog.getByLabel("Consumer key").fill(WOO_KEY);
+    await dialog.getByLabel("Consumer secret").fill("wrong");
+    await dialog.getByRole("button", { name: "Connect" }).click();
+    await expect(dialog.getByRole("alert")).toHaveText("The shop refused these keys. Check the consumer key and secret.");
+    await dialog.getByLabel("Consumer secret").fill(WOO_SECRET);
+    await dialog.getByRole("button", { name: "Connect" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(woo.url)).toBeVisible();
+    await page.getByRole("button", { name: "Update now" }).click();
+    await expect(page.getByText(/2 products, 3 orders/)).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/settings-shop.png`, fullPage: true });
+
+    // The visitor from the popup bought something: it is on their page, and the refunded order does not count
+    await page.goto("/audience?q=visitor%40example.com");
+    await page.getByRole("link", { name: "visitor@example.com" }).first().click();
+    await expect(page.getByText("Order 1001")).toBeVisible();
+    await expect(page.getByText(/1 order, €25\.00 spent/)).toBeVisible();
+    await expect(page.getByText("Refunded")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/contact-orders.png`, fullPage: true });
+
+    // A filter on orders
+    await page.goto("/audience?tab=filters");
+    await page.getByRole("button", { name: "New filter" }).click();
+    const editor = page.getByRole("dialog", { name: "Saved filter" });
+    await editor.getByPlaceholder("VIP customers in Ireland").fill("Buyers");
+    await editor.getByRole("button", { name: "Add condition" }).click();
+    await editor.getByLabel("Condition type").selectOption("orders");
+    await expect(editor.getByText(/^1 subscribed contact matches$/)).toBeVisible();
+    await editor.getByLabel("Condition type").selectOption("bought");
+    await editor.getByLabel("Product").selectOption({ label: "Sencha" });
+    if (shots) await page.screenshot({ path: `${shots}/filter-orders.png` });
+    await editor.getByRole("button", { name: "Save filter" }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(page.getByText("Buyers").first()).toBeVisible();
+
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "Your shop" })).toBeVisible();
+  } finally {
+    await woo.stop();
+  }
 });

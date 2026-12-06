@@ -12,7 +12,7 @@ import { createCampaign, updateCampaign } from "@/lib/campaigns/service";
 import { runCampaign, startCampaign } from "@/lib/campaigns/send";
 import { stopBoss } from "@/lib/queue";
 
-const READ_TOOLS = ["get_overview", "search_contacts", "get_contact", "list_tags", "list_fields", "list_filters", "count_filter", "list_campaigns", "get_campaign", "preview_campaign", "get_campaign_report"];
+const READ_TOOLS = ["get_overview", "search_contacts", "get_contact", "list_tags", "list_fields", "list_filters", "count_filter", "list_campaigns", "get_campaign", "preview_campaign", "get_campaign_report", "get_shop_overview", "list_products", "list_orders"];
 const LEAK = /syntax|relation|drizzle|select |postgres|stack/i;
 
 describe("MCP endpoint", () => {
@@ -151,5 +151,37 @@ describe("MCP endpoint", () => {
     const one = await call(client, "get_campaign", { id: c.id });
     expect(one.text).not.toMatch(/smtp-relay|4471|535/);
     expect(one.data.pause_reason).toBe("Sending stopped because of a problem. The owner can see the details in Inboxmill.");
+  });
+
+  it("lets an agent read shop numbers, products and orders, and never the shop's keys", async () => {
+    const { shops } = await import("@/db/schema");
+    const { storeOrder, storeProduct } = await import("@/lib/shop/sync");
+    const { wooOrder, wooProduct } = await import("./helpers/woo");
+    const { encryptSecret } = await import("@/lib/crypto");
+    const client = await connect(secret);
+    expect((await call(client, "get_shop_overview")).data).toMatchObject({ connected: false });
+    await db.insert(shops).values({ url: "https://shop.example.com", consumerKey: "ck_visible_part", secret: encryptSecret("cs_hidden"), currency: "EUR" });
+    const p = await makeContact({ email: "buyer@example.com" });
+    await storeProduct(wooProduct(1));
+    await storeProduct(wooProduct(2, { name: "Teapot" }));
+    const recent = new Date(Date.now() - 86_400_000).toISOString().slice(0, 19);
+    await storeOrder(wooOrder(1, "buyer@example.com", { date_created_gmt: recent }));
+    await storeOrder(wooOrder(2, "stranger@example.com", { date_created_gmt: recent, status: "refunded" }));
+
+    const o = await call(client, "get_shop_overview");
+    expect(o.data).toMatchObject({ connected: true, shop: "https://shop.example.com", currency: "EUR", products: 2, last_30_days: { orders: 1, revenue: 25, orders_from_campaigns: 0 } });
+    expect(o.text).not.toMatch(/ck_visible_part|cs_hidden|secret/i);
+    expect((await call(client, "list_products", { query: "pot" })).data).toMatchObject({ total: 1, products: [{ id: "2", name: "Teapot", price: 12.5 }] });
+    const mine = await call(client, "list_orders", { contact_id: p.id });
+    expect(mine.data).toMatchObject({ total: 1, orders: [{ number: "1001", status: "completed", counts: true, total: 25, currency: "EUR", contact_id: p.id, items: [{ product_id: "1", name: "Tea 1", quantity: 2 }] }] });
+    const all = await call(client, "list_orders");
+    expect(all.data.total).toBe(2);
+    expect(all.text).not.toContain("stranger@example.com"); // people who never subscribed stay out of an agent's sight
+    expect((await call(client, "get_contact", { id: p.id })).data).toMatchObject({ orders: 1, spent: 25 });
+    const who = await call(client, "search_contacts", { filter: { version: 1, match: "all", conditions: [{ type: "orders", op: "at_least", count: 1 }] } });
+    expect(who.data.contacts.map((c: { email: string }) => c.email)).toEqual(["buyer@example.com"]);
+    const bad = await call(client, "list_orders", { contact_id: "nope" });
+    expect(bad.ok).toBe(false);
+    expect(bad.text).not.toMatch(LEAK);
   });
 });

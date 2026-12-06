@@ -6,6 +6,8 @@ import { StatusBadge } from "@/components/status-badge";
 import { requireOwner } from "@/lib/session";
 import { getContact } from "@/lib/contacts/service";
 import { contactActivity } from "@/lib/site/events";
+import { contactOrders, money } from "@/lib/shop/stats";
+import { COUNTED } from "@/lib/shop/link";
 import { ContactEditor } from "./contact-editor";
 
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
@@ -15,7 +17,8 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   const c = await getContact(id);
   if (!c) notFound();
   const name = [c.firstName, c.lastName].filter(Boolean).join(" ");
-  const activity = await contactActivity(c.id, 30);
+  const [activity, bought] = await Promise.all([contactActivity(c.id, 30), contactOrders(c.id, 20)]);
+  const orderState: Record<string, string> = { processing: "Paid", completed: "Completed", refunded: "Refunded", cancelled: "Cancelled", failed: "Failed", pending: "Not paid yet", "on-hold": "On hold" };
   const what: Record<string, string> = { page_view: "Viewed a page", product_view: "Viewed a product", form_view: "Saw a form", form_submit: "Signed up through a form" };
   const when = (d: Date) => d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const path = (u: string) => {
@@ -42,6 +45,25 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
         />
       </Panel>
       {c.status === "pending" && <p className="mt-3 text-[13px] text-muted">This person signed up on your site and has not pressed the button in the confirmation email yet. They get no campaigns until they do.</p>}
+      {bought.orders.length > 0 && (
+        <Panel title="Orders" aside={<span className="text-xs text-muted">{bought.count === 1 ? "1 order" : `${bought.count} orders`}, {money(bought.spentCents, bought.currency)} spent</span>} className="mt-5" flush>
+          <ul className="mt-2 divide-y divide-line">
+            {bought.orders.map((o) => (
+              <li key={o.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-5 py-2.5 text-[13px]">
+                <span className="min-w-0">
+                  <span className="font-medium">Order {o.number}</span>
+                  <span className={(COUNTED as readonly string[]).includes(o.status) ? "text-muted" : "text-stamp"}> · {orderState[o.status] ?? o.status}</span>
+                  <span className="block truncate text-xs text-muted">{o.items.map((i) => (i.quantity > 1 ? `${i.quantity} × ${i.name}` : i.name)).join(", ")}</span>
+                </span>
+                <span className="num shrink-0 text-right">
+                  {money(o.totalCents, o.currency)}
+                  <span className="block text-xs text-muted">{o.placedAt.toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric" })}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
       {activity.length > 0 && (
         <Panel title="On your site" className="mt-5" flush>
           <ul className="mt-2 divide-y divide-line">

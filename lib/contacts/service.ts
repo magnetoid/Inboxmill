@@ -1,4 +1,5 @@
 import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { linkOrders } from "@/lib/shop/link";
 import { db } from "@/db";
 import { contacts, contactTags, tags } from "@/db/schema";
 import { filterToSql, type Filter } from "./filter";
@@ -70,6 +71,8 @@ export async function upsertContact(input: {
       })
       .returning();
     outcome = "added";
+    // Orders this person placed in the shop before they were a contact are theirs now.
+    await linkOrders(email);
   }
   if (input.tags?.length) await addTags(contact.id, input.tags);
   return { contact, outcome };

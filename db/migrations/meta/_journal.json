@@ -43,6 +43,13 @@
       "when": 1796594110461,
       "tag": "0005_smiling_darkstar",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796594825028,
+      "tag": "0006_nosy_black_crow",
+      "breakpoints": true
     }
   ]
 }

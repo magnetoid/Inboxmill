@@ -114,7 +114,6 @@ export const suggestions: { title: string; body: string; action: string; gain: s
 
 export const integrations: { name: string; kind: string; status: "Connected" | "Available"; detail: string }[] = [
   { name: "Shopify", kind: "Store", status: "Connected", detail: "Orders, products and customers sync live" },
-  { name: "WooCommerce", kind: "Store", status: "Available", detail: "Plugin for WordPress shops" },
   { name: "Vendure", kind: "Store", status: "Available", detail: "Plugin for headless shops" },
   { name: "Medusa", kind: "Store", status: "Available", detail: "Module for Medusa v2" },
   { name: "Amazon SES", kind: "Email sending", status: "Connected", detail: "eu-west-1, 50,000 a day" },

@@ -1,0 +1,153 @@
+import { createHmac } from "node:crypto";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { sql } from "drizzle-orm";
+import { db } from "@/db";
+import { orders, products, sends, events, shops } from "@/db/schema";
+import { resetDb } from "./helpers/db";
+import { makeContact } from "./helpers/factory";
+import { startFakeWoo, wooOrder, wooProduct, WOO_KEY, WOO_SECRET } from "./helpers/woo";
+import { connectShop, disconnectShop, getShop, shopWebhookSecret } from "@/lib/shop/connection";
+import { linkOrders, storeOrder, syncShop } from "@/lib/shop/sync";
+import { campaignRevenue, contactOrders, shopOverview } from "@/lib/shop/stats";
+import { upsertContact } from "@/lib/contacts/service";
+import { createCampaign } from "@/lib/campaigns/service";
+import { POST as webhook } from "@/app/api/webhooks/shop/route";
+import { stopBoss } from "@/lib/queue";
+
+type Woo = Awaited<ReturnType<typeof startFakeWoo>>;
+const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 19);
+
+describe("shop connection", () => {
+  let woo: Woo;
+  beforeEach(async () => {
+    await resetDb();
+  });
+  afterEach(async () => {
+    await woo?.stop();
+  });
+  afterAll(stopBoss);
+  const connect = async (w: Woo) => expect(await connectShop({ url: w.url, key: WOO_KEY, secret: WOO_SECRET })).toEqual({ ok: true });
+
+  it("connects with working keys, keeps the secret unreadable and registers webhooks", async () => {
+    woo = await startFakeWoo({ products: [wooProduct(1)] });
+    await connect(woo);
+    const shop = (await getShop())!;
+    expect(shop).toMatchObject({ url: woo.url, currency: "EUR", webhooks: true, consumerKey: WOO_KEY });
+    expect(JSON.stringify(await db.select().from(shops))).not.toContain(WOO_SECRET);
+    expect(woo.state.webhooks.map((h) => h.topic).sort()).toEqual(["order.created", "order.updated", "product.created", "product.updated"]);
+    expect(woo.state.webhooks[0]).toMatchObject({ delivery_url: "http://localhost:3999/api/webhooks/shop" });
+    expect(woo.state.webhooks[0].secret).toBe(await shopWebhookSecret());
+  });
+
+  it("explains what is wrong with a bad address, bad keys, or something that is not a shop", async () => {
+    woo = await startFakeWoo();
+    expect(await connectShop({ url: "http://shop.example.com", key: WOO_KEY, secret: WOO_SECRET })).toEqual({ ok: false, error: "The shop's address must start with https://." });
+    expect(await connectShop({ url: "not an address", key: WOO_KEY, secret: WOO_SECRET })).toEqual({ ok: false, error: "Enter your shop's address, for example https://shop.example.com." });
+    expect(await connectShop({ url: woo.url, key: WOO_KEY, secret: "wrong" })).toEqual({ ok: false, error: "The shop refused these keys. Check the consumer key and secret." });
+    woo.state.mode = "html";
+    expect(await connectShop({ url: woo.url, key: WOO_KEY, secret: WOO_SECRET })).toEqual({ ok: false, error: "That address did not answer like a WooCommerce shop." });
+    await woo.stop();
+    expect(await connectShop({ url: woo.url, key: WOO_KEY, secret: WOO_SECRET })).toEqual({ ok: false, error: "Could not reach the shop. Check the address." });
+    expect(await getShop()).toBeNull();
+  });
+
+  it("still connects when the keys may not create webhooks, and says so", async () => {
+    woo = await startFakeWoo();
+    woo.state.mode = "no-webhooks";
+    await connect(woo);
+    expect((await getShop())!.webhooks).toBe(false);
+  });
+
+  it("copies products and orders in pages and picks up where it stopped", async () => {
+    const many = Array.from({ length: 250 }, (_, i) => wooOrder(i + 1, `buyer${i % 5}@example.com`, { date_modified_gmt: `2026-11-${String(1 + Math.floor(i / 10)).padStart(2, "0")}T10:00:${String(i % 60).padStart(2, "0")}` }));
+    woo = await startFakeWoo({ products: [wooProduct(1), wooProduct(2, { price: "", images: [] })], orders: many });
+    await connect(woo);
+    expect(await syncShop({ maxPages: 2 })).toMatchObject({ ok: true, more: true });
+    const part = (await db.select().from(orders)).length;
+    expect(part).toBeGreaterThanOrEqual(100);
+    expect(part).toBeLessThan(250);
+    expect(await syncShop()).toMatchObject({ ok: true, more: false });
+    expect(await db.select().from(orders)).toHaveLength(250);
+    expect((await db.select().from(products)).map((p) => [p.externalId, p.name, p.priceCents]).sort()).toEqual([["1", "Tea 1", 1250], ["2", "Tea 2", null]]);
+    // Nothing changed in the shop: the next round asks, and stores nothing new.
+    woo.state.orders.push(wooOrder(999, "late@example.com", { date_modified_gmt: "2026-12-05T09:00:00" }));
+    expect(await syncShop()).toMatchObject({ ok: true, orders: 1 });
+    expect((await getShop())!.lastSyncAt).not.toBeNull();
+  });
+
+  it("records a failing shop and works again when the shop does", async () => {
+    woo = await startFakeWoo({ orders: [wooOrder(1, "a@example.com")] });
+    await connect(woo);
+    woo.state.mode = "error";
+    expect(await syncShop()).toEqual({ ok: false, error: "The shop answered with an error (500)." });
+    expect((await getShop())!.lastError).toBe("The shop answered with an error (500).");
+    woo.state.mode = "ok";
+    expect(await syncShop()).toMatchObject({ ok: true, orders: 1 });
+    expect((await getShop())!.lastError).toBeNull();
+  });
+
+  it("joins orders to contacts by address, also for someone who subscribes later", async () => {
+    const known = await makeContact({ email: "known@example.com" });
+    woo = await startFakeWoo({ orders: [wooOrder(1, "Known@Example.com"), wooOrder(2, "later@example.com"), wooOrder(3, "later@example.com", { status: "refunded" })] });
+    await connect(woo);
+    await syncShop();
+    expect(await contactOrders(known.id)).toMatchObject({ count: 1, spentCents: 2500 });
+    const { contact } = await upsertContact({ email: "later@example.com" });
+    const later = await contactOrders(contact.id);
+    expect(later.orders).toHaveLength(2);
+    expect(later).toMatchObject({ count: 1, spentCents: 2500 }); // the refunded one is listed but not counted
+  });
+
+  it("stores the same order once, with the newest data", async () => {
+    woo = await startFakeWoo();
+    await connect(woo);
+    await Promise.all([storeOrder(wooOrder(7, "x@example.com", { status: "processing" })), storeOrder(wooOrder(7, "x@example.com", { status: "processing" }))]);
+    await storeOrder(wooOrder(7, "x@example.com", { status: "completed", total: "30.00" }));
+    expect((await db.select().from(orders)).map((o) => [o.status, o.totalCents])).toEqual([["completed", 3000]]);
+    expect(await storeOrder({ id: "junk" })).toBe(false);
+    expect(await storeOrder(wooOrder(8, "not an address"))).toBe(true); // kept, joined to nobody
+  });
+
+  it("credits a campaign with an order placed within five days after a click", async () => {
+    const p = await makeContact({ email: "clicker@example.com" });
+    const camp = await createCampaign("Autumn teas");
+    const [send] = await db.insert(sends).values({ campaignId: camp.id, contactId: p.id, email: p.email, status: "sent" }).returning();
+    await db.insert(events).values({ sendId: send.id, campaignId: camp.id, kind: "click", createdAt: new Date(Date.now() - 3 * 86_400_000) });
+    woo = await startFakeWoo();
+    await connect(woo);
+    await storeOrder(wooOrder(1, p.email, { date_created_gmt: days(1), total: "40.00" }));
+    await storeOrder(wooOrder(2, p.email, { date_created_gmt: days(4) })); // before the click
+    await storeOrder(wooOrder(3, p.email, { date_created_gmt: days(1), status: "cancelled" }));
+    await db.execute(sql`update events set created_at = now() - interval '9 days'`);
+    await storeOrder(wooOrder(4, p.email, { date_created_gmt: days(1) })); // the click is now too old
+    expect((await campaignRevenue([camp.id])).get(camp.id)).toEqual({ orders: 1, revenueCents: 4000 });
+    const o = await shopOverview(30);
+    expect(o).toMatchObject({ connected: true, currency: "EUR", orders: 3, revenueCents: 9000, fromCampaigns: { orders: 1, revenueCents: 4000 } });
+  });
+
+  it("takes a signed webhook and refuses everything else", async () => {
+    woo = await startFakeWoo();
+    await connect(woo);
+    const secret = (await shopWebhookSecret())!;
+    const call = (body: string, opts: { sig?: string | null; topic?: string } = {}) => {
+      const sig = opts.sig === undefined ? createHmac("sha256", secret).update(body).digest("base64") : opts.sig;
+      return webhook(new Request("http://localhost:3999/api/webhooks/shop", { method: "POST", body, headers: { "x-wc-webhook-topic": opts.topic ?? "order.created", ...(sig ? { "x-wc-webhook-signature": sig } : {}) } }));
+    };
+    const body = JSON.stringify(wooOrder(5, "hook@example.com"));
+    expect((await call(body, { sig: null })).status).toBe(401);
+    expect((await call(body, { sig: "AAAA" })).status).toBe(401);
+    expect((await call(body, { sig: createHmac("sha256", "other").update(body).digest("base64") })).status).toBe(401);
+    expect(await db.select().from(orders)).toHaveLength(0);
+    expect((await call(body)).status).toBe(200);
+    expect((await call(JSON.stringify(wooProduct(9)), { topic: "product.updated" })).status).toBe(200);
+    expect((await call("webhook_id=3")).status).toBe(200); // WooCommerce's first hello
+    expect((await call("x".repeat(1_100_000))).status).toBe(413);
+    expect(await db.select().from(orders)).toHaveLength(1);
+    expect(await db.select().from(products)).toHaveLength(1);
+    await disconnectShop();
+    expect((await call(body)).status).toBe(401);
+    expect(await getShop()).toBeNull();
+    expect(await db.select().from(orders)).toHaveLength(1); // what was copied stays
+    expect(await linkOrders()).toBe(0);
+  });
+});

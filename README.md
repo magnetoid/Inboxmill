@@ -16,13 +16,15 @@ Your contacts and your sending reputation stay with you: Inboxmill sends through
 - **Reports**: per-campaign numbers, clicked links, every recipient's outcome, and real numbers on Home.
 - **Website forms**: popups, slide-ins, bars and embedded signup boxes, designed in Inboxmill and shown on your shop by one script. Optional confirmation by email.
 - **Visitor tracking**: pages and products a visitor looks at, joined to the contact once they sign up or click through from an email.
+- **Shop connection (WooCommerce)**: products and orders are copied from your shop and kept up to date. Each contact's page shows what they bought, and campaign reports show what a campaign earned.
+- **Segments**: saved filters can ask about orders, money spent, products bought, visits to your site, email activity and when someone was added.
 - **AI agents (MCP server)**: an agent with an access key can read your audience and reports and prepare campaigns. It can never send: you approve each send.
 
 ## What is a preview
 
-Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: Flows, Reports, Copilot, shop sales, SMS, push, WhatsApp, sending domains and shop connections.
+Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: Flows, Reports, Copilot, SMS, push, WhatsApp, sending domains and connections other than WooCommerce.
 
-Next on the list: shop connection and segments, then flows and more channels, then predictions and Copilot.
+Next on the list: flows and more channels, then predictions and Copilot.
 
 ## Self-hosting with Docker
 
@@ -59,6 +61,25 @@ Settings, then **Connect a provider**.
 3. In the SES configuration set, send bounce and complaint events to that topic, and enter the configuration set's name in Settings.
 
 Addresses that bounce permanently or complain are put on the suppression list and are not emailed again.
+
+## Connecting your shop
+
+Settings → **Shop** → **Connect a shop**. Today this works with WooCommerce.
+
+1. In your shop, open WooCommerce → Settings → Advanced → REST API and add a key with **Read/Write** access. Inboxmill only reads products and orders. It needs write access once, to ask the shop to report new orders.
+2. Enter your shop's address (it must start with `https://`), the consumer key and the consumer secret. The secret is stored encrypted and never shown again.
+
+Inboxmill then copies your products and orders. After that the shop reports new and changed orders itself, and Inboxmill checks every 15 minutes for anything it missed. If your shop cannot reach Inboxmill (for example while you try it on your own computer), the 15-minute check does all the work.
+
+What you should know:
+
+- **People who buy are not added as contacts.** Buying is not agreeing to marketing email. An order is joined to a contact when someone with the same address subscribed, before or after the order.
+- **An order counts** when the shop marks it as processing or completed. Refunded, cancelled and unpaid orders are listed on the contact's page but left out of sums and filters.
+- **What a campaign earned** is the total of orders placed within 5 days after that person clicked a link in it.
+- Sums use your shop's currency. Orders in another currency are stored but not added up.
+- **Disconnect** forgets the keys. Orders and products already copied stay.
+
+**Segments.** A saved filter is a segment. Under Audience → **New filter** you can combine tags and fields with: number of orders, money spent, bought (or did not buy) a product, visited the site, viewed a product, opened or clicked an email, and added in the last days. Most take "in the last N days". Use a saved filter as a campaign's audience.
 
 ## Forms and tracking on your shop's site
 
@@ -97,7 +118,7 @@ Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI
 
 **What an agent can do**
 
-- Read: contacts, tags, saved filters, campaigns, previews and reports.
+- Read: contacts, tags, saved filters, campaigns, previews and reports, and from a connected shop its numbers, products and orders (never the shop's keys, and never the address of a buyer who is not a contact).
 - Prepare (if the key allows it): add or update one contact at a time, set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, and cancel a schedule.
 - Ask for a send. The campaign then waits under **Campaigns → Waiting for approval** and cannot be changed by anyone until you answer.
 
@@ -151,7 +172,7 @@ pnpm exec tsx scripts/make-contacts-csv.ts 1000 > contacts.csv
 createdb inboxmill_test
 pnpm test                               # unit and database tests
 pnpm exec playwright install chromium   # once
-pnpm e2e                                # full run in a browser: set up, import, send, track, unsubscribe, agent asks, owner approves
+pnpm e2e                                # full run in a browser: set up, import, send, track, unsubscribe, agent approval, website popup, shop
 ```
 
 The tests use the `inboxmill_test` database and empty it. They send mail only to a fake SMTP server inside the test.

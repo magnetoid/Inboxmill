@@ -233,6 +233,59 @@ export const siteEvents = pgTable(
   (t) => [index("site_events_contact").on(t.contactId, t.createdAt), index("site_events_visitor").on(t.visitorId), index("site_events_form").on(t.formId, t.kind), index("site_events_created").on(t.createdAt)],
 );
 
+/** The connected shop. One row at most. */
+export const shops = pgTable("shops", {
+  id: id(),
+  kind: text("kind").notNull().default("woocommerce"),
+  url: text("url").notNull(),
+  consumerKey: text("consumer_key").notNull(),
+  /** The consumer secret, encrypted. */
+  secret: text("secret").notNull(),
+  currency: text("currency").notNull().default("EUR"),
+  /** True if the shop tells Inboxmill about changes itself. Otherwise only the regular check does. */
+  webhooks: boolean("webhooks").notNull().default(false),
+  /** How far the copy got: the newest change time seen, as the shop wrote it. */
+  productsCursor: text("products_cursor"),
+  ordersCursor: text("orders_cursor"),
+  lastSyncAt: ts("last_sync_at"),
+  lastError: text("last_error"),
+  createdAt: createdAt(),
+});
+
+export const products = pgTable("products", {
+  id: id(),
+  externalId: text("external_id").notNull().unique(),
+  name: text("name").notNull(),
+  sku: text("sku"),
+  priceCents: integer("price_cents"),
+  url: text("url"),
+  image: text("image"),
+  status: text("status").notNull().default("publish"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type OrderItem = { productId: string; name: string; sku?: string; quantity: number; totalCents: number };
+export const orders = pgTable(
+  "orders",
+  {
+    id: id(),
+    externalId: text("external_id").notNull().unique(),
+    number: text("number").notNull(),
+    /** Lower case. Null when the shop sent something that is not an address. */
+    email: text("email"),
+    contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "set null" }),
+    status: text("status").notNull(),
+    totalCents: integer("total_cents").notNull(),
+    currency: text("currency").notNull(),
+    placedAt: timestamp("placed_at", { withTimezone: true }).notNull(),
+    items: jsonb("items").$type<OrderItem[]>().notNull().default([]),
+    /** The campaign that earned this order: the contact clicked in it at most 5 days before ordering. */
+    campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("orders_contact").on(t.contactId, t.placedAt), index("orders_email").on(t.email), index("orders_placed").on(t.placedAt), index("orders_campaign").on(t.campaignId)],
+);
+
 export const imports = pgTable("imports", {
   id: id(),
   status: importStatus("status").notNull().default("queued"),
