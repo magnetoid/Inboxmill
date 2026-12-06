@@ -4,7 +4,9 @@ import { Preview } from "./edit/preview";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { personalFields } from "@/lib/email/merge";
+import { htmlToText } from "@/lib/email/render";
 import { listKeys } from "@/lib/mcp/keys";
+import { personalValues } from "@/lib/campaigns/approval";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
@@ -52,6 +54,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
     const filter = c.filter == null ? null : parseFilter(c.filter);
     const [now, keys, html] = await Promise.all([countRecipients(filter), listKeys(), campaignHtml(c)]);
     const personal = personalFields(c.subject, html);
+    const values = await personalValues(filter, personal.used.filter((f) => f !== "email"));
+    const short = (v: string) => (v.length > 160 ? `${v.slice(0, 160)}…` : v);
     const asker = keys.find((k) => k.id === c.requestedByKeyId)?.name ?? "An agent";
     const people = `${int(now)} ${now === 1 ? "person" : "people"}`;
     const timePassed = !!c.requestedSendAt && c.requestedSendAt.getTime() <= Date.now();
@@ -85,9 +89,19 @@ export default async function CampaignReport({ params, searchParams }: { params:
             <div className="mt-3 rounded-xl border border-wheat bg-wheat-soft p-4 text-[13px]">
               <p className="font-semibold">This email uses personal fields: {personal.used.join(", ")}</p>
               <p className="mt-1">
-                Each person gets the value from their own contact record, so the preview below (shown for a sample person, Alex) is not word for word what everyone gets. Agents
-                can write these values until you approve; after that, the people on the list are locked for agents.
+                Each person gets the value from their own contact record, so the preview below (shown for a sample person, Alex) is not word for word what everyone gets. Here is
+                what these fields hold for the people on this list. Agents cannot change them while this request waits or after you approve.
               </p>
+              <ul className="mt-2 space-y-1.5">
+                {values.map((v) => (
+                  <li key={v.field}>
+                    <span className="num font-semibold">{v.field}</span>: {int(v.different)} different {v.different === 1 ? "value" : "values"}
+                    {v.empty > 0 ? `, empty for ${int(v.empty)}` : ""}
+                    {v.common.length > 0 && <span className="block text-muted">Most common: {v.common.map((x) => `“${short(x.value)}” (${int(x.people)})`).join(", ")}</span>}
+                    {v.longest.length > 0 && <span className="block break-words text-muted">Longest: {v.longest.map((x) => `“${short(x)}”`).join(", ")}</span>}
+                  </li>
+                ))}
+              </ul>
               {personal.inLinks.length > 0 && (
                 <p className="mt-1 font-semibold text-stamp">
                   A link address is built from {personal.inLinks.join(", ")}. Where that link leads differs for each person. Decline unless you know what these fields hold.
@@ -104,6 +118,13 @@ export default async function CampaignReport({ params, searchParams }: { params:
           <div className="h-[640px]">
             <Preview mode={c.mode} blocks={c.blocks} html={c.html} previewText={c.previewText} subject={c.subject} />
           </div>
+        </Panel>
+        <Panel className="mt-5">
+          <details className="text-[13px]">
+            <summary className="cursor-pointer font-semibold">Plain text version</summary>
+            <p className="mt-2 text-muted">Every email also carries this text-only copy. It shows all the words, including any that the design above hides.</p>
+            <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-mist p-4 font-sans">{htmlToText(html)}</pre>
+          </details>
         </Panel>
       </>
     );

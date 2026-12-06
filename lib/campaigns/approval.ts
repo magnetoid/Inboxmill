@@ -1,6 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import { campaigns } from "@/db/schema";
+import { campaigns, contacts } from "@/db/schema";
+import { recipientsWhere, type Filter } from "@/lib/contacts/filter";
 import { checkReady, startCampaign } from "./send";
 import { getCampaign, WAITING } from "./service";
 
@@ -68,4 +69,33 @@ export async function approveRequest(
     ? await startCampaign(campaignId, { from: "awaiting_approval", at, fixRecipientsNow: true, seen })
     : await startCampaign(campaignId, { from: "awaiting_approval", seen });
   return started.ok ? { ok: true, recipients: started.recipients, scheduled: !!at } : started;
+}
+
+export type FieldValues = { field: string; different: number; empty: number; common: { value: string; people: number }[]; longest: string[] };
+
+/**
+ * What the personal fields of an email hold for the people who would get it: how many different values,
+ * the most common ones and the longest ones. The preview shows a sample person; this shows the real words.
+ */
+export async function personalValues(filter: Filter | null, fields: string[]): Promise<FieldValues[]> {
+  const out: FieldValues[] = [];
+  for (const field of fields.slice(0, 20)) {
+    const col: SQL | null =
+      field === "first_name" ? sql`${contacts.firstName}` : field === "last_name" ? sql`${contacts.lastName}` : field === "email" ? sql`${contacts.email}::text` : field.startsWith("fields.") ? sql`${contacts.fields}->>${field.slice(7)}` : null;
+    if (!col) continue;
+    const people = sql`(select nullif(btrim(${col}), '') as v from ${contacts} where ${recipientsWhere(filter)}) t`;
+    const [totals, common, longest] = await Promise.all([
+      db.execute<{ different: number; empty: number }>(sql`select count(distinct v)::int as different, (count(*) - count(v))::int as empty from ${people}`),
+      db.execute<{ v: string; n: number }>(sql`select v, count(*)::int as n from ${people} where v is not null group by v order by n desc, v limit 5`),
+      db.execute<{ v: string }>(sql`select v from ${people} where v is not null group by v order by length(v) desc, v limit 3`),
+    ]);
+    out.push({
+      field,
+      different: totals.rows[0].different,
+      empty: totals.rows[0].empty,
+      common: common.rows.map((r) => ({ value: r.v, people: r.n })),
+      longest: longest.rows.map((r) => r.v),
+    });
+  }
+  return out;
 }

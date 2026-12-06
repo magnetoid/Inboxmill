@@ -5,10 +5,11 @@ import { campaigns, contacts, sends, user } from "@/db/schema";
 import { countRecipients } from "@/lib/contacts/filter";
 import { COMPLAINED_LOCKED, getContact, INVALID_EMAIL, normalizeEmail, setStatus, setTags, updateContactDetails, upsertContact } from "@/lib/contacts/service";
 import { upsertSavedFilter, getSavedFilter } from "@/lib/contacts/saved-filters";
-import { ALREADY_SENT, DRAFT_ONLY, createCampaign, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
+import { ALREADY_SENT, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
 import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
 import { parseBlocks } from "@/lib/email/blocks";
+import { personalFields } from "@/lib/email/merge";
 import { idArg, tool, ToolError } from "./tool";
 import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
 
@@ -59,7 +60,12 @@ async function refuseIfListed(contactId: string) {
     .where(and(eq(sends.contactId, contactId), inArray(campaigns.status, ["scheduled", "sending", "paused"])))
     .limit(1);
   if (hit) throw new ToolError(LISTED);
+  // While the owner is looking at a request, the words its personal fields will produce must hold still too.
+  for (const c of await listCampaigns(["awaiting_approval"])) {
+    if (personalFields(c.subject, await campaignHtml(c)).used.some((f) => f !== "email")) throw new ToolError(WAITING_FIELDS);
+  }
 }
+const WAITING_FIELDS = "A campaign that uses personal fields waits for the owner's approval. Contact details cannot be changed until the owner decides.";
 
 const TESTS_PER_HOUR = 10;
 const tg = globalThis as unknown as { __inboxmillMcpTests?: Map<string, number[]> };

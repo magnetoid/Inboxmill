@@ -9,7 +9,7 @@ import { saveProvider } from "@/lib/providers";
 import { setStatus } from "@/lib/contacts/service";
 import { createCampaign, deleteCampaign, getCampaign, updateCampaign } from "@/lib/campaigns/service";
 import { runCampaign } from "@/lib/campaigns/send";
-import { approveRequest, declineRequest, requestSend, WAITING, withdrawRequest } from "@/lib/campaigns/approval";
+import { approveRequest, declineRequest, personalValues, requestSend, WAITING, withdrawRequest } from "@/lib/campaigns/approval";
 import { createKey, revokeKey } from "@/lib/mcp/keys";
 import { stopBoss } from "@/lib/queue";
 
@@ -193,5 +193,17 @@ describe("send requests", () => {
     expect((await getCampaign(c.id))?.subject).toBe("Hello");
     // The owner may still correct a scheduled campaign in the editor.
     expect((await updateCampaign(c.id, { subject: "Owner's fix" })).subject).toBe("Owner's fix");
+  });
+  it("shows the owner what the personal fields really hold for the people on the list", async () => {
+    await makeContact({ email: "a@example.com", firstName: "Ana", fields: { note: "Thanks!" } });
+    await makeContact({ email: "b@example.com", firstName: "Ana", fields: { note: "Buy now at shady.example/" + "x".repeat(60) } });
+    await makeContact({ email: "c@example.com", firstName: "Bo", fields: {} });
+    const out = await makeContact({ email: "d@example.com", firstName: "Hidden", fields: { note: "not a recipient" } });
+    await setStatus(out.id, "unsubscribed");
+    const v = await personalValues(null, ["first_name", "fields.note", "fields.missing"]);
+    expect(v[0]).toEqual({ field: "first_name", different: 2, empty: 0, common: [{ value: "Ana", people: 2 }, { value: "Bo", people: 1 }], longest: ["Ana", "Bo"] });
+    expect(v[1]).toMatchObject({ field: "fields.note", different: 2, empty: 1 });
+    expect(v[1].longest[0]).toContain("shady.example");
+    expect(v[2]).toEqual({ field: "fields.missing", different: 0, empty: 3, common: [], longest: [] });
   });
 });

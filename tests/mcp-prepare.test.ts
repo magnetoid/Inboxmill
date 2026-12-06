@@ -257,4 +257,22 @@ describe("MCP prepare tools", () => {
     expect(r.text).toBe("This key has sent 10 test emails in the last hour. Try again later.");
     expect(mail.messages).toHaveLength(10);
   });
+  it("cannot change contact details while a campaign that uses them waits for approval", async () => {
+    const c = await agent();
+    await provider();
+    const p = await makeContact({ email: "wait@example.com", firstName: "Wim" });
+    const plainId = (await call(c, "create_campaign", { name: "No fields" })).data.id;
+    await call(c, "update_campaign", { id: plainId, subject: "Plain", blocks: [{ type: "text", text: "Same for all." }] });
+    await call(c, "request_send", { id: plainId });
+    expect((await call(c, "update_contact", { id: p.id, fields: { a: "1" } })).ok).toBe(true);
+
+    const id = (await call(c, "create_campaign", { name: "With fields" })).data.id;
+    await call(c, "update_campaign", { id, subject: "Hi", blocks: [{ type: "text", text: "Dear {{first_name}} {{fields.note}}" }] });
+    await call(c, "request_send", { id });
+    const waiting = "A campaign that uses personal fields waits for the owner's approval. Contact details cannot be changed until the owner decides.";
+    expect((await call(c, "update_contact", { id: p.id, fields: { note: "swapped" } })).text).toBe(waiting);
+    expect((await call(c, "add_contact", { email: "wait@example.com", first_name: "Swapped" })).text).toBe(waiting);
+    await call(c, "withdraw_send_request", { id });
+    expect((await call(c, "update_contact", { id: p.id, fields: { note: "fine now" } })).ok).toBe(true);
+  });
 });
