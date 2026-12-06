@@ -2,6 +2,7 @@ import { getBoss, JOBS, stopBoss } from "@/lib/queue";
 import { runImport } from "@/lib/contacts/import";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
 import { pruneActions } from "@/lib/mcp/activity";
+import { pruneSiteEvents } from "@/lib/site/events";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
 
@@ -14,7 +15,10 @@ export const handlers: Handlers = {
     await recoverStuckSends();
     // Once a night is plenty for tidying the agent activity record.
     const now = new Date();
-    if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) await pruneActions();
+    if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) {
+      await pruneActions();
+      await pruneSiteEvents();
+    }
   },
 };
 

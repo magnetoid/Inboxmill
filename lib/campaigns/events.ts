@@ -1,4 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
+import { withIdentity } from "@/lib/site/events";
 import { db } from "@/db";
 import { events, links, providers, sends } from "@/db/schema";
 import { setStatus } from "@/lib/contacts/service";
@@ -35,7 +36,8 @@ export async function recordClick(sendId: string, linkId: string): Promise<strin
     .update(sends)
     .set({ firstClickedAt: sql`coalesce(${sends.firstClickedAt}, now())`, firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` })
     .where(eq(sends.id, sendId));
-  return url;
+  // On the shop's own site the script can then tell who is visiting. Other sites get the link untouched.
+  return send.contactId ? withIdentity(url, send.contactId) : url;
 }
 
 /** Unsubscribes the person this send went to. Safe to call more than once. */

@@ -1,5 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startFakeSmtp } from "../tests/helpers/smtp";
@@ -172,4 +174,89 @@ test("an agent prepares a campaign and the owner approves the send", async ({ pa
   const activity = page.getByRole("dialog", { name: "Agent activity" });
   await expect(activity.getByRole("cell", { name: "request_send", exact: true })).toBeVisible();
   await expect(activity.getByRole("cell", { name: "create_campaign", exact: true })).toBeVisible();
+});
+
+test("a shop visitor signs up through a popup, confirms by email, and their visit is on record", async ({ page, browser }) => {
+  const shots = process.env.E2E_SHOTS;
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  // The owner makes a popup and puts it live
+  await page.goto("/forms");
+  await page.getByRole("button", { name: "New form" }).click();
+  const create = page.getByRole("dialog", { name: "New form" });
+  await create.getByPlaceholder("Welcome popup").fill("Welcome popup");
+  await create.getByRole("button", { name: "Create and edit" }).click();
+  await page.waitForURL(/\/forms\/[0-9a-f-]{36}$/);
+  await page.getByLabel("Heading", { exact: true }).fill("Tea news, twice a month");
+  await page.getByLabel("Seconds", { exact: true }).fill("1");
+  await page.getByLabel("Tags to add").fill("popup");
+  await expect(page.frameLocator('iframe[title="Form preview"]').getByRole("heading", { name: "Tea news, twice a month" })).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/form-editor.png`, fullPage: true });
+  await page.getByRole("button", { name: "Go live" }).click();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+
+  // A shop page on another address that carries the script
+  const shop: Server = createServer((_req, res) => {
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(
+      `<!doctype html><html><head><title>Sencha - Tea Shop</title>` +
+        `<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","sku":"tea-1","name":"Sencha","offers":{"@type":"Offer","price":"12.50"}}</script>` +
+        `</head><body><h1>Sencha</h1><p style="height:1500px">A green tea.</p>` +
+        `<script async src="${E2E.env.APP_URL}/s.js" data-consent="granted"></script></body></html>`,
+    );
+  });
+  await new Promise<void>((r) => shop.listen(0, "127.0.0.1", r));
+  const shopUrl = `http://127.0.0.1:${(shop.address() as AddressInfo).port}/teas/sencha?utm=1`;
+  const before = smtp.messages.length;
+  try {
+    const ctx = await browser.newContext();
+    const visitor = await ctx.newPage();
+    const errors: string[] = [];
+    visitor.on("pageerror", (e) => errors.push(e.message));
+    await visitor.goto(shopUrl);
+    const popup = visitor.getByRole("dialog", { name: "Tea news, twice a month" });
+    await expect(popup).toBeVisible();
+    if (shots) await visitor.screenshot({ path: `${shots}/shop-popup.png` });
+    await popup.getByRole("button", { name: "Subscribe" }).click();
+    await expect(popup.getByRole("alert")).toHaveText("Enter a valid email address.");
+    await popup.getByLabel("Email address").fill("visitor@example.com");
+    await popup.getByRole("button", { name: "Subscribe" }).click();
+    await expect(popup.getByRole("status")).toHaveText("Thank you. Check your inbox to confirm.");
+    expect(errors).toEqual([]);
+
+    // The confirmation email, and the button on the page it leads to
+    await expect.poll(() => smtp.messages.length).toBe(before + 1);
+    const mail = smtp.messages.at(-1)!;
+    expect(mail.to).toBe("visitor@example.com");
+    const link = mail.html.match(/href="([^"]+\/c\/[^"]+)"/)![1];
+    await visitor.goto(link);
+    await visitor.getByRole("button", { name: "Yes, subscribe me" }).click();
+    await expect(visitor.getByRole("heading", { name: "You are subscribed." })).toBeVisible();
+
+    // It does not come back for someone who signed up
+    await visitor.goto(shopUrl);
+    await visitor.waitForTimeout(2500);
+    await expect(visitor.getByRole("dialog")).toHaveCount(0);
+    await ctx.close();
+  } finally {
+    await new Promise((r) => shop.close(r));
+  }
+
+  // The owner sees the person, the tag and what they looked at
+  await page.goto("/audience?q=visitor%40example.com");
+  await page.getByRole("link", { name: "visitor@example.com" }).first().click();
+  await expect(page.getByText("Subscribed", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Viewed a product: Sencha").first()).toBeVisible();
+  await expect(page.getByText("Signed up through a form")).toBeVisible();
+  await expect(page.getByText("Form: Welcome popup")).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/contact-activity.png`, fullPage: true });
+  await page.goto("/forms");
+  const row = page.getByRole("row", { name: /Welcome popup/ });
+  await expect(row).toContainText("Live");
+  await expect(row.getByRole("cell").nth(3)).toHaveText("1");
+  if (shots) await page.screenshot({ path: `${shots}/forms-list.png`, fullPage: true });
 });

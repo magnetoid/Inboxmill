@@ -14,11 +14,13 @@ Your contacts and your sending reputation stay with you: Inboxmill sends through
 - **Sending that survives a crash**: every email is tracked through its own state, temporary failures are retried, and an email is never sent twice without you asking.
 - **Tracking**: opens, clicks, unsubscribe page, one-click unsubscribe header, bounces and complaints from SES.
 - **Reports**: per-campaign numbers, clicked links, every recipient's outcome, and real numbers on Home.
+- **Website forms**: popups, slide-ins, bars and embedded signup boxes, designed in Inboxmill and shown on your shop by one script. Optional confirmation by email.
+- **Visitor tracking**: pages and products a visitor looks at, joined to the contact once they sign up or click through from an email.
 - **AI agents (MCP server)**: an agent with an access key can read your audience and reports and prepare campaigns. It can never send: you approve each send.
 
 ## What is a preview
 
-Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: Flows, Forms, Reports, Copilot, shop sales, SMS, push, WhatsApp, sending domains and shop connections.
+Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: Flows, Reports, Copilot, shop sales, SMS, push, WhatsApp, sending domains and shop connections.
 
 Next on the list: shop connection and segments, then flows and more channels, then predictions and Copilot.
 
@@ -57,6 +59,33 @@ Settings, then **Connect a provider**.
 3. In the SES configuration set, send bounce and complaint events to that topic, and enter the configuration set's name in Settings.
 
 Addresses that bounce permanently or complain are put on the suppression list and are not emailed again.
+
+## Forms and tracking on your shop's site
+
+Forms → **Add to your site** gives you one script tag. Paste it into every page of your shop, just before the closing `body` tag:
+
+```html
+<script async src="https://your-address/s.js"></script>
+```
+
+**Forms.** Make a form under Forms, choose when it shows (after some seconds, after scrolling, or when the visitor is about to leave), and press **Go live**. It appears on the site without touching the site again. An embedded form sits where you paste its `<div data-inboxmill-form="…"></div>` tag.
+
+**Confirm by email** is on for new forms: a new person gets one email with a button and is subscribed only after pressing it. Switch it off per form to subscribe people at once. Someone who unsubscribed can only come back by confirming from their own inbox; bounced addresses and people who reported spam are never changed.
+
+**Tracking and cookies.** Forms show straight away. Recording what a visitor looks at uses a first-party cookie (`im_v`, one year), so it starts only when your cookie banner tells Inboxmill the visitor agreed:
+
+```html
+<script>
+  window.inboxmill = window.inboxmill || [];
+  window.inboxmill.push(["consent", true]);
+</script>
+```
+
+If your shop needs no consent for this, add `data-consent="granted"` to the script tag and recording starts at once.
+
+What is recorded: page views (address without the part after `?`, and the page title) and product views. A product is read from the page's schema.org `Product` data, which most shop systems add by themselves, or you can send it: `inboxmill.push(["product", { id: "sku-1", name: "Sencha", price: 12.5 }])`. On a site that changes pages without reloading, call `inboxmill.push(["page"])` after each change. Activity is kept for 180 days and shows on each contact's page.
+
+A visitor becomes a known contact when they sign up through a form, or when they click a link in one of your emails that leads to a site running the script.
 
 ## Let an AI agent work in Inboxmill
 

@@ -292,6 +292,9 @@ const BODY = String.raw`
     function thanks() {
       box.removeChild(f);
       words.textContent = "";
+      // The heading that named the dialog is gone, so name it directly.
+      box.removeAttribute("aria-labelledby");
+      box.setAttribute("aria-label", c.heading || "Signup");
       var ok = el("p", "ok", c.success || "Thank you.");
       ok.setAttribute("role", "status");
       words.appendChild(ok);

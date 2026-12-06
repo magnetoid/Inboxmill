@@ -8,6 +8,12 @@ import { subscribe, resetSignupLimits } from "@/lib/site/subscribe";
 import { contactActivity, formStats, identifyByToken, identifyToken, pruneSiteEvents, recordEvent, siteSeen, withIdentity } from "@/lib/site/events";
 import { signToken } from "@/lib/crypto";
 import { stopBoss } from "@/lib/queue";
+import { startFakeSmtp } from "./helpers/smtp";
+import { saveProvider } from "@/lib/providers";
+import { createCampaign, updateCampaign } from "@/lib/campaigns/service";
+import { runCampaign, startCampaign } from "@/lib/campaigns/send";
+import { recordClick } from "@/lib/campaigns/events";
+import { verifyToken } from "@/lib/crypto";
 
 const V = "11111111-1111-4111-8111-111111111111";
 const V2 = "22222222-2222-4222-8222-222222222222";
@@ -86,5 +92,29 @@ describe("website activity", () => {
     await recordEvent({ visitorId: V, kind: "page_view", url: "https://shop.example.com/new" });
     expect(await pruneSiteEvents()).toBe(1);
     expect((await db.select().from(siteEvents)).map((r) => r.url)).toEqual(["https://shop.example.com/new"]);
+  });
+
+  it("a click in an email carries the reader's identity to a shop that runs the script, and nowhere else", async () => {
+    const smtp = await startFakeSmtp();
+    try {
+      await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+      const p = await makeContact({ email: "reader@example.com" });
+      await recordEvent({ visitorId: V, kind: "page_view", url: "https://shop.example.com/" });
+      const c = await updateCampaign((await createCampaign("Links")).id, {
+        subject: "Hi",
+        blocks: [{ id: "a", type: "button", label: "Shop", href: "https://shop.example.com/teas" }, { id: "b", type: "button", label: "News", href: "https://news.example.org/story" }],
+      });
+      await startCampaign(c.id);
+      await runCampaign(c.id, { sleep: async () => {} });
+      const tokens = [...smtp.messages[0].html.matchAll(/\/t\/c\/([^"]+)"/g)].map((m) => verifyToken(m[1])!);
+      const urls = await Promise.all(tokens.map((t) => recordClick(t.s, t.l!)));
+      const shop = new URL(urls.find((u) => u!.includes("shop.example.com"))!);
+      expect(shop.pathname).toBe("/teas");
+      expect(await identifyByToken(V2, shop.searchParams.get("_im")!)).toBe(true);
+      expect((await db.select().from(visitors)).find((v) => v.id === V2)?.contactId).toBe(p.id);
+      expect(urls.find((u) => u!.includes("news.example.org"))).toBe("https://news.example.org/story");
+    } finally {
+      await smtp.stop();
+    }
   });
 });

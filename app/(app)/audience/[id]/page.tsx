@@ -5,6 +5,7 @@ import { Panel } from "@/components/ui";
 import { StatusBadge } from "@/components/status-badge";
 import { requireOwner } from "@/lib/session";
 import { getContact } from "@/lib/contacts/service";
+import { contactActivity } from "@/lib/site/events";
 import { ContactEditor } from "./contact-editor";
 
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
@@ -14,6 +15,17 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   const c = await getContact(id);
   if (!c) notFound();
   const name = [c.firstName, c.lastName].filter(Boolean).join(" ");
+  const activity = await contactActivity(c.id, 30);
+  const what: Record<string, string> = { page_view: "Viewed a page", product_view: "Viewed a product", form_view: "Saw a form", form_submit: "Signed up through a form" };
+  const when = (d: Date) => d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const path = (u: string) => {
+    try {
+      const x = new URL(u);
+      return x.host + (x.pathname === "/" ? "" : x.pathname);
+    } catch {
+      return u;
+    }
+  };
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -29,6 +41,23 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           contact={{ id: c.id, email: c.email, firstName: c.firstName ?? "", lastName: c.lastName ?? "", tags: c.tags, status: c.status, fields: c.fields }}
         />
       </Panel>
+      {c.status === "pending" && <p className="mt-3 text-[13px] text-muted">This person signed up on your site and has not pressed the button in the confirmation email yet. They get no campaigns until they do.</p>}
+      {activity.length > 0 && (
+        <Panel title="On your site" className="mt-5" flush>
+          <ul className="mt-2 divide-y divide-line">
+            {activity.map((a) => (
+              <li key={a.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-5 py-2.5 text-[13px]">
+                <span className="min-w-0">
+                  <span className="font-medium">{what[a.kind]}</span>
+                  {a.kind === "product_view" && a.product?.name ? <span>: {a.product.name}</span> : null}
+                  {a.kind !== "form_submit" && <span className="block truncate text-xs text-muted">{a.title ? `${a.title}, ` : ""}{path(a.url)}</span>}
+                </span>
+                <span className="num shrink-0 text-xs text-muted">{when(a.at)}</span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
       <p className="mt-3 text-xs text-muted">
         Added {c.createdAt.toLocaleDateString("en-IE", { day: "numeric", month: "long", year: "numeric" })}
         {c.source ? `. ${c.source}.` : ""}
