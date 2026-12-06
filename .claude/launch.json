@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "inboxmill", "runtimeExecutable": "pnpm", "runtimeArgs": ["dev", "--port", "3411"], "port": 3411 }
+  ]
+}

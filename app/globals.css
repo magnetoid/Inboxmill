@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #14213d;
+  --color-ink-soft: #2a3858;
+  --color-mist: #eef1f5;
+  --color-surface: #ffffff;
+  --color-line: #dce2ea;
+  --color-muted: #5e6b82;
+  --color-blue: #2347e6;
+  --color-blue-soft: #e6ebff;
+  --color-wheat: #e9a93a;
+  --color-wheat-soft: #fcf1da;
+  --color-stamp: #d8452f;
+  --color-stamp-soft: #fbe6e2;
+  --color-leaf: #1f8a5b;
+  --color-leaf-soft: #dff3e9;
+
+  --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-display-face), ui-sans-serif, system-ui, sans-serif;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--color-mist);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Dotted canvas for the flow builder */
+.canvas-dots {
+  background-color: #f6f8fb;
+  background-image: radial-gradient(#cfd7e3 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
