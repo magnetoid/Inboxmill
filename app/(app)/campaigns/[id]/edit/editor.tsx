@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, ArrowUp, Braces, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Trash2, Type } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowDown, ArrowLeft, ArrowUp, Braces, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Trash2, Type, X } from "lucide-react";
 import type { Block } from "@/lib/email/blocks";
 import type { Filter } from "@/lib/contacts/filter-types";
 import { emptyFilter } from "@/lib/contacts/filter-types";
 import { FilterBuilder } from "@/components/filter-builder";
 import { previewCount } from "@/app/(app)/audience/actions";
-import { saveDraftAction, sendTestAction, type DraftPatch } from "../../actions";
+import { saveDraftAction, sendInfoAction, sendTestAction, startCampaignAction, type DraftPatch } from "../../actions";
 import { Preview } from "./preview";
 
 type Draft = { id: string; name: string; subject: string; previewText: string; mode: "blocks" | "html"; blocks: Block[]; html: string; filter: Filter | null };
@@ -47,6 +48,7 @@ export function Editor({ campaign, savedFilters, fields }: { campaign: Draft; sa
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | { error: string }>("saved");
   const [test, setTest] = useState<{ ok: string } | { error: string } | null>(null);
   const [testing, startTest] = useTransition();
+  const [sending, setSending] = useState(false);
   const target = useRef<Target>(null);
   const first = useRef(true);
 
@@ -136,15 +138,23 @@ export function Editor({ campaign, savedFilters, fields }: { campaign: Draft; sa
           >
             {testing ? "Sending" : "Send a test"}
           </button>
-          <button
-            disabled
-            title="Sending arrives with the next part of this release."
-            className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white disabled:opacity-50"
-          >
+          <button onClick={() => setSending(true)} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4]">
             Continue to send
           </button>
         </div>
       </div>
+
+      {sending && (
+        <SendDialog
+          id={d.id}
+          onClose={() => setSending(false)}
+          save={async () => {
+            if (!d.blocks.every(validBlock)) return "Give every image and button a link that starts with https:// first.";
+            const r = await saveDraftAction(d.id, { name: d.name, subject: d.subject, previewText: d.previewText, mode: d.mode, blocks: d.blocks, html: d.html, filter: d.filter });
+            return "error" in r ? r.error : null;
+          }}
+        />
+      )}
 
       <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)_minmax(0,1fr)]">
         {/* Left: envelope and audience */}
@@ -258,6 +268,106 @@ export function Editor({ campaign, savedFilters, fields }: { campaign: Draft; sa
         <section aria-label="Preview">
           <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} />
         </section>
+      </div>
+    </div>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+function SendDialog({ id, onClose, save }: { id: string; onClose: () => void; save: () => Promise<string | null> }) {
+  const router = useRouter();
+  const [info, setInfo] = useState<{ recipients: number; from: string | null } | null>(null);
+  const [when, setWhen] = useState<"now" | "later">("now");
+  const [at, setAt] = useState(() => localInput(new Date(Date.now() + 3600_000)));
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  useEffect(() => {
+    let stale = false;
+    // Save first, so the count matches what is on screen.
+    save().then(async (err) => {
+      if (stale) return;
+      if (err) setError(err);
+      const i = await sendInfoAction(id);
+      if (!stale) setInfo(i);
+    });
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", esc);
+    return () => {
+      stale = true;
+      window.removeEventListener("keydown", esc);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+
+  const n = info?.recipients ?? 0;
+  const people = `${n.toLocaleString("en-IE")} ${n === 1 ? "person" : "people"}`;
+  const blocked = !info ? null : !info.from ? "Connect a mail provider in Settings first." : n === 0 ? "Nobody matches. Choose who gets this campaign." : null;
+
+  return (
+    <div className="fixed inset-0 z-20 grid place-items-center bg-ink/40 p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Send campaign" onClick={(e) => e.stopPropagation()} className="w-full max-w-md space-y-4 rounded-2xl bg-surface p-6 shadow-xl">
+        <div className="flex items-center justify-between">
+          <h2 className="font-display text-xl font-semibold">Send campaign</h2>
+          <button type="button" aria-label="Close" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
+            <X size={17} />
+          </button>
+        </div>
+
+        {!info ? (
+          <p className="text-[13px] text-muted">Counting recipients</p>
+        ) : (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl bg-mist p-4 text-[13px]">
+            <dt className="text-muted">To</dt>
+            <dd className="num font-semibold">{people}</dd>
+            <dt className="text-muted">From</dt>
+            <dd className="truncate font-medium">{info.from ?? "No mail provider connected"}</dd>
+          </dl>
+        )}
+
+        <fieldset className="space-y-2">
+          <legend className="sr-only">When</legend>
+          {(["now", "later"] as const).map((k) => (
+            <label key={k} className="flex items-center gap-2 text-[13px] font-medium">
+              <input type="radio" name="when" checked={when === k} onChange={() => setWhen(k)} className="accent-blue" />
+              {k === "now" ? "Send now" : "Schedule"}
+            </label>
+          ))}
+          {when === "later" && (
+            <label className="block pl-6">
+              <span className="sr-only">Date and time</span>
+              <input type="datetime-local" value={at} min={localInput(new Date())} onChange={(e) => setAt(e.target.value)} className={input} />
+              <span className="mt-1 block text-xs text-muted">Your time zone: {zone}. Anyone who subscribes before then is included.</span>
+            </label>
+          )}
+        </fieldset>
+
+        {(error ?? blocked) && <p role="alert" className="text-[13px] text-stamp">{error ?? blocked}</p>}
+
+        <div className="flex gap-2">
+          <button
+            disabled={pending || !info || !!blocked}
+            onClick={() =>
+              start(async () => {
+                setError(null);
+                const err = await save();
+                if (err) return setError(err);
+                const r = await startCampaignAction(id, when === "later" ? new Date(at).toISOString() : undefined);
+                if ("error" in r) setError(r.error);
+                else router.push(r.scheduled ? "/campaigns?status=scheduled" : `/campaigns/${id}`);
+              })
+            }
+            className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50"
+          >
+            {pending ? "Starting" : when === "later" ? `Schedule for ${people}` : `Send to ${people}`}
+          </button>
+          <button onClick={onClose} className="inline-flex h-9 items-center rounded-lg border border-line px-3.5 text-[13px] font-semibold hover:bg-mist">
+            Not yet
+          </button>
+        </div>
       </div>
     </div>
   );

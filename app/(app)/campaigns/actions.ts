@@ -6,6 +6,10 @@ import { requireOwner } from "@/lib/session";
 import { createCampaign, deleteCampaign, duplicateCampaign, sendTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { applyMerge } from "@/lib/email/merge";
+import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign } from "@/lib/campaigns/send";
+import { getCampaign } from "@/lib/campaigns/service";
+import { countRecipients, parseFilter } from "@/lib/contacts/filter";
+import { getActiveProviderRow } from "@/lib/providers";
 
 const msg = (e: unknown) =>
   e instanceof z.ZodError ? (e.issues[0]?.message ?? "Check the content.") : e instanceof Error ? e.message : "Something went wrong.";
@@ -70,6 +74,46 @@ export async function deleteAction(id: string): Promise<{ ok: true } | { error: 
   try {
     await deleteCampaign(id);
     revalidatePath("/campaigns");
+    return { ok: true };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+
+/** What the send dialog shows before the owner confirms. */
+export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null }> {
+  await requireOwner();
+  const c = await getCampaign(id);
+  const p = await getActiveProviderRow();
+  return {
+    recipients: c ? await countRecipients(c.filter == null ? null : parseFilter(c.filter)) : 0,
+    from: p ? `${p.fromName} <${p.fromEmail}>` : null,
+  };
+}
+
+export async function startCampaignAction(id: string, at?: string): Promise<{ ok: true; recipients: number; scheduled: boolean } | { error: string }> {
+  await requireOwner();
+  const when = at ? new Date(at) : undefined;
+  if (when && Number.isNaN(when.getTime())) return { error: "Choose a date and time." };
+  try {
+    const r = await startCampaign(id, { at: when });
+    if (!r.ok) return { error: r.error };
+    revalidatePath("/campaigns");
+    return { ok: true, recipients: r.recipients, scheduled: !!when && when.getTime() > Date.now() };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+
+export async function campaignControlAction(id: string, what: "pause" | "resume" | "cancel" | "resend"): Promise<{ ok: true } | { error: string }> {
+  await requireOwner();
+  try {
+    if (what === "pause") await pauseCampaign(id);
+    else if (what === "resume") await resumeCampaign(id);
+    else if (what === "cancel") await cancelCampaign(id);
+    else await resendUnconfirmed(id);
+    revalidatePath("/campaigns");
+    revalidatePath(`/campaigns/${id}`);
     return { ok: true };
   } catch (e) {
     return { error: msg(e) };
