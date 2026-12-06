@@ -3,11 +3,9 @@ import { z } from "zod";
 import { db } from "@/db";
 import { contacts } from "@/db/schema";
 
-export type Condition =
-  | { type: "field"; field: string; op: "equals" | "not_equals" | "contains"; value: string }
-  | { type: "field"; field: string; op: "is_set" | "is_not_set" }
-  | { type: "tag"; op: "has" | "has_not"; tag: string };
-export type Filter = { version: 1; match: "all" | "any"; conditions: (Condition | Filter)[] };
+import type { Condition, Filter } from "./filter-types";
+export type { Condition, Filter } from "./filter-types";
+export { emptyFilter } from "./filter-types";
 
 const MAX_DEPTH = 3;
 
@@ -36,7 +34,6 @@ export function parseFilter(input: unknown): Filter {
   return f;
 }
 
-export const emptyFilter = (): Filter => ({ version: 1, match: "all", conditions: [] });
 
 const BUILT_IN: Record<string, SQL> = {
   email: sql`${contacts.email}`,

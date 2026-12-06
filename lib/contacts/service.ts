@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike, inArray, or, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, contactTags, tags } from "@/db/schema";
 import { filterToSql, type Filter } from "./filter";
@@ -145,4 +145,16 @@ export async function listContacts(opts: { search?: string; filter?: Filter | nu
     total: n,
     rows: rows.map((r) => ({ ...r, tags: tagRows.filter((t) => t.contactId === r.id).map((t) => t.name).sort() })),
   };
+}
+
+/** Names of extra fields used by any contact, for pickers. */
+export async function listFieldNames(): Promise<string[]> {
+  const r = await db.execute<{ k: string }>(sql`select distinct jsonb_object_keys(fields) as k from contacts order by 1 limit 200`);
+  return r.rows.map((x) => x.k);
+}
+
+export async function audienceCounts() {
+  const r = await db.execute<{ status: string; n: number }>(sql`select status, count(*)::int as n from contacts group by status`);
+  const by = Object.fromEntries(r.rows.map((x) => [x.status, x.n])) as Record<string, number>;
+  return { total: Object.values(by).reduce((a, b) => a + b, 0), subscribed: by.subscribed ?? 0, unsubscribed: by.unsubscribed ?? 0, bounced: by.bounced ?? 0, complained: by.complained ?? 0 };
 }

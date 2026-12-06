@@ -29,19 +29,19 @@ const groups = [
   {
     label: "Messages",
     items: [
-      { href: "/campaigns", label: "Campaigns", icon: Send, count: "2 scheduled" },
-      { href: "/flows", label: "Flows", icon: Workflow, count: "4 live" },
+      { href: "/campaigns", label: "Campaigns", icon: Send },
+      { href: "/flows", label: "Flows", icon: Workflow },
       { href: "/forms", label: "Forms", icon: PanelsTopLeft },
     ],
   },
   {
     label: "Customers",
     items: [
-      { href: "/audience", label: "Audience", icon: Users, count: "24,860" },
+      { href: "/audience", label: "Audience", icon: Users },
       { href: "/reports", label: "Reports", icon: ChartNoAxesCombined },
     ],
   },
-  { label: "Assistant", items: [{ href: "/copilot", label: "Copilot", icon: Sparkles, count: "3 ideas" }] },
+  { label: "Assistant", items: [{ href: "/copilot", label: "Copilot", icon: Sparkles }] },
 ] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string }[] }[];
 const nav = [...groups.flatMap((g) => g.items), { href: "/settings", label: "Settings", icon: Settings }];
 
