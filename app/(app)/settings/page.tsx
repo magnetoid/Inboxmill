@@ -6,6 +6,8 @@ import { env } from "@/lib/env";
 import { requireOwner } from "@/lib/session";
 import { getActiveProviderRow } from "@/lib/providers";
 import { ProviderPanel, type SavedProvider } from "./provider-form";
+import { AgentAccessPanel, type KeyRow } from "./agent-access";
+import { listKeys } from "@/lib/mcp/keys";
 
 const domains = [
   { name: "mail.fernandkettle.shop", use: "Campaigns and flows", checks: ["SPF", "DKIM", "DMARC"] },
@@ -25,6 +27,16 @@ export default async function Settings() {
         lastNotificationAt: row.lastNotificationAt?.toISOString() ?? null,
       }
     : null;
+  const keys: KeyRow[] = (await listKeys()).map((k) => ({
+    id: k.id,
+    name: k.name,
+    prefix: k.prefix,
+    access: k.access,
+    createdAt: k.createdAt.toISOString(),
+    lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
+    revoked: k.revokedAt !== null,
+  }));
+  const active = keys.filter((k) => !k.revoked).length;
   const kinds = [...new Set(integrations.map((i) => i.kind))];
   return (
     <>
@@ -32,6 +44,10 @@ export default async function Settings() {
 
       <Panel title="Mail provider" aside={row ? <Badge tone="leaf">Connected</Badge> : <Badge tone="wheat">Not connected</Badge>} className="mb-5" flush>
         <ProviderPanel saved={saved} webhookUrl={`${env.APP_URL}/api/webhooks/ses`} />
+      </Panel>
+
+      <Panel title="Agent access" aside={active ? <Badge tone="leaf">{active === 1 ? "1 key" : `${active} keys`}</Badge> : <Badge tone="grey">No keys</Badge>} className="mb-5" flush>
+        <AgentAccessPanel keys={keys} address={`${env.APP_URL}/api/mcp`} />
       </Panel>
 
       <Panel title="Sending domains" aside={<PreviewMark />} className="mb-5" flush>

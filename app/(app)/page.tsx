@@ -20,6 +20,7 @@ const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   paused: ["Paused", "wheat"],
   sent: ["Sent", "leaf"],
   cancelled: ["Cancelled", "grey"],
+  awaiting_approval: ["Waiting for approval", "wheat"],
 };
 const int = (n: number) => n.toLocaleString("en-IE");
 const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "–");

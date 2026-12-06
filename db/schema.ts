@@ -9,12 +9,40 @@ export const contactStatus = pgEnum("contact_status", ["subscribed", "unsubscrib
 export const suppressionReason = pgEnum("suppression_reason", ["unsubscribed", "bounced", "complained"]);
 export const providerKind = pgEnum("provider_kind", ["smtp", "ses"]);
 export const campaignMode = pgEnum("campaign_mode", ["blocks", "html"]);
-export const campaignStatus = pgEnum("campaign_status", ["draft", "scheduled", "sending", "paused", "sent", "cancelled"]);
+export const campaignStatus = pgEnum("campaign_status", ["draft", "scheduled", "sending", "paused", "sent", "cancelled", "awaiting_approval"]);
 export const sendStatus = pgEnum("send_status", [
   "queued", "sending", "handing", "sent", "failed", "unconfirmed", "skipped", "bounced", "complained",
 ]);
 export const eventKind = pgEnum("event_kind", ["open", "click", "unsubscribe", "bounce", "complaint"]);
 export const importStatus = pgEnum("import_status", ["queued", "running", "done", "failed"]);
+export const agentAccess = pgEnum("agent_access", ["read", "prepare"]);
+
+/** Access keys for AI agents (MCP). Only the hash of a key is kept. */
+export const agentKeys = pgTable("agent_keys", {
+  id: id(),
+  name: text("name").notNull(),
+  /** First characters of the key, to tell keys apart on screen. */
+  prefix: text("prefix").notNull(),
+  hash: text("hash").notNull().unique(),
+  access: agentAccess("access").notNull(),
+  createdAt: createdAt(),
+  lastUsedAt: ts("last_used_at"),
+  revokedAt: ts("revoked_at"),
+});
+
+export const agentActions = pgTable(
+  "agent_actions",
+  {
+    id: id(),
+    keyId: uuid("key_id").notNull().references(() => agentKeys.id, { onDelete: "cascade" }),
+    tool: text("tool").notNull(),
+    summary: text("summary").notNull().default(""),
+    ok: boolean("ok").notNull(),
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("agent_actions_created").on(t.createdAt)],
+);
 
 export const contacts = pgTable("contacts", {
   id: id(),
@@ -24,6 +52,8 @@ export const contacts = pgTable("contacts", {
   fields: jsonb("fields").$type<Record<string, string>>().notNull().default({}),
   status: contactStatus("status").notNull().default("subscribed"),
   statusChangedAt: ts("status_changed_at"),
+  /** Where the contact came from when it was not added by the owner, for example an agent key. */
+  source: text("source"),
   createdAt: createdAt(),
 });
 
@@ -53,6 +83,15 @@ export const campaigns = pgTable("campaigns", {
   finishedAt: ts("finished_at"),
   /** Why sending stopped by itself (provider trouble). Empty when the owner paused it. */
   pauseReason: text("pause_reason"),
+  // A send an agent asked for, waiting for the owner.
+  requestedSendAt: ts("requested_send_at"),
+  requestNote: text("request_note"),
+  requestedByKeyId: uuid("requested_by_key_id").references(() => agentKeys.id, { onDelete: "set null" }),
+  requestedAt: ts("requested_at"),
+  requestedRecipients: integer("requested_recipients"),
+  declineReason: text("decline_reason"),
+  /** Set when the recipient list was fixed ahead of the send time (an approved request). */
+  recipientsFixedAt: ts("recipients_fixed_at"),
   createdAt: createdAt(),
 });
 

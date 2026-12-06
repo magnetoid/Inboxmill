@@ -14,6 +14,7 @@ const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   paused: ["Paused", "wheat"],
   sent: ["Sent", "leaf"],
   cancelled: ["Cancelled", "grey"],
+  awaiting_approval: ["Waiting for approval", "wheat"],
 };
 const outcomeLabel: Record<Outcome, string> = { all: "Everyone", sent: "Delivered", opened: "Opened", clicked: "Clicked", bounced: "Bounced", failed: "Failed", skipped: "Skipped", unconfirmed: "Unconfirmed", queued: "Waiting" };
 const rowLabel: Record<string, [string, Tone]> = {

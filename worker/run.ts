@@ -1,6 +1,7 @@
 import { getBoss, JOBS, stopBoss } from "@/lib/queue";
 import { runImport } from "@/lib/contacts/import";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
+import { pruneActions } from "@/lib/mcp/activity";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
 
@@ -9,7 +10,12 @@ export const handlers: Handlers = {
   [JOBS.importContacts]: async (d) => runImport(d.importId),
   // Works for a few minutes, then queues itself again, so a long campaign never outlives one job's time limit.
   [JOBS.sendCampaign]: async (d) => runCampaign(d.campaignId, { maxMs: 8 * 60_000 }),
-  [JOBS.recover]: async () => void (await recoverStuckSends()),
+  [JOBS.recover]: async () => {
+    await recoverStuckSends();
+    // Once a night is plenty for tidying the agent activity record.
+    const now = new Date();
+    if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) await pruneActions();
+  },
 };
 
 /** Starts processing jobs. Returns a function that stops cleanly. */

@@ -20,6 +20,7 @@ const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   paused: ["Paused", "wheat"],
   sent: ["Sent", "leaf"],
   cancelled: ["Cancelled", "grey"],
+  awaiting_approval: ["Waiting for approval", "wheat"],
 };
 
 const when = (d: Date | null) => (d ? d.toLocaleDateString("en-IE", { day: "numeric", month: "short" }) : null);
