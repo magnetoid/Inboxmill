@@ -1,19 +1,40 @@
 import { Check } from "lucide-react";
 import { Badge, Button, PageHeader, Panel } from "@/components/ui";
 import { integrations } from "@/lib/data";
+import { PreviewMark } from "@/components/preview-mark";
+import { env } from "@/lib/env";
+import { requireOwner } from "@/lib/session";
+import { getActiveProviderRow } from "@/lib/providers";
+import { ProviderPanel, type SavedProvider } from "./provider-form";
 
 const domains = [
   { name: "mail.fernandkettle.shop", use: "Campaigns and flows", checks: ["SPF", "DKIM", "DMARC"] },
   { name: "orders.fernandkettle.shop", use: "Order and shipping emails", checks: ["SPF", "DKIM", "DMARC"] },
 ];
 
-export default function Settings() {
+export default async function Settings() {
+  await requireOwner();
+  const row = await getActiveProviderRow();
+  const saved: SavedProvider = row
+    ? {
+        kind: row.kind,
+        config: row.config as Record<string, string | number | boolean>,
+        fromName: row.fromName,
+        fromEmail: row.fromEmail,
+        ratePerSecond: row.ratePerSecond,
+        lastNotificationAt: row.lastNotificationAt?.toISOString() ?? null,
+      }
+    : null;
   const kinds = [...new Set(integrations.map((i) => i.kind))];
   return (
     <>
       <PageHeader title="Settings" lead="Connect your shop, choose who delivers your messages, and manage sending domains." />
 
-      <Panel title="Sending domains" className="mb-5" flush>
+      <Panel title="Mail provider" aside={row ? <Badge tone="leaf">Connected</Badge> : <Badge tone="wheat">Not connected</Badge>} className="mb-5" flush>
+        <ProviderPanel saved={saved} webhookUrl={`${env.APP_URL}/api/webhooks/ses`} />
+      </Panel>
+
+      <Panel title="Sending domains" aside={<PreviewMark />} className="mb-5" flush>
         <ul className="mt-2 divide-y divide-line">
           {domains.map((d) => (
             <li key={d.name} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
@@ -34,7 +55,7 @@ export default function Settings() {
         </ul>
       </Panel>
 
-      <Panel title="Connections" flush>
+      <Panel title="Connections" aside={<PreviewMark />} flush>
         <div className="mt-2">
           {kinds.map((kind) => (
             <div key={kind} className="border-t border-line first:border-t-0">
