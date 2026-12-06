@@ -1,0 +1,90 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Dialog, field, primary, quiet } from "../../forms/forms-client";
+import { saveChannels } from "../actions";
+
+type View = { id: string; phone: string | null; sms: string | null; whatsapp: string | null; browsers: number };
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric" });
+
+/** The person's phone number and what they agreed to besides email. */
+export function ContactChannels({ contact }: { contact: View }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [phone, setPhone] = useState(contact.phone ?? "");
+  const [sms, setSms] = useState(!!contact.sms);
+  const [whatsapp, setWhatsapp] = useState(!!contact.whatsapp);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const line = (label: string, at: string | null) => (
+    <div className="flex justify-between gap-4 py-1.5">
+      <dt className="text-muted">{label}</dt>
+      <dd className="font-medium">{at ? `Agreed ${day(at)}` : "Not agreed"}</dd>
+    </div>
+  );
+  return (
+    <>
+      <div className="flex flex-wrap items-start justify-between gap-3 px-5 pb-4 pt-2">
+        <dl className="min-w-[260px] flex-1 text-[13px]">
+          <div className="flex justify-between gap-4 py-1.5">
+            <dt className="text-muted">Phone</dt>
+            <dd className="num font-medium">{contact.phone ?? "None"}</dd>
+          </div>
+          {line("SMS", contact.sms)}
+          {line("WhatsApp", contact.whatsapp)}
+          <div className="flex justify-between gap-4 py-1.5">
+            <dt className="text-muted">Browser notifications</dt>
+            <dd className="font-medium">{contact.browsers ? (contact.browsers === 1 ? "1 browser agreed" : `${contact.browsers} browsers agreed`) : "No browser agreed"}</dd>
+          </div>
+        </dl>
+        <button type="button" className={quiet} onClick={() => setOpen(true)}>
+          Change
+        </button>
+      </div>
+      {open && (
+        <Dialog label="Phone and consent" title="Phone and consent" onClose={() => setOpen(false)}>
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              start(async () => {
+                const r = await saveChannels({ id: contact.id, phone, sms, whatsapp });
+                if (r && "error" in r) return setError(r.error);
+                router.refresh();
+                setOpen(false);
+              });
+            }}
+          >
+            <label className="block text-[13px] font-medium">
+              Phone number, with country code
+              <input className={`${field} num mt-1`} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+353 86 123 4567" inputMode="tel" />
+            </label>
+            <label className="flex items-start gap-2 text-[13px]">
+              <input type="checkbox" className="mt-0.5" checked={sms} onChange={(e) => setSms(e.target.checked)} />
+              <span>This person agreed to get SMS from you on this number.</span>
+            </label>
+            <label className="flex items-start gap-2 text-[13px]">
+              <input type="checkbox" className="mt-0.5" checked={whatsapp} onChange={(e) => setWhatsapp(e.target.checked)} />
+              <span>This person agreed to get WhatsApp messages from you on this number.</span>
+            </label>
+            <p className="text-xs text-muted">Tick a box only if they really agreed: agreeing to email is not agreeing to texts. If you change the number, tick the boxes again only if they agreed for the new one. Someone who replies STOP is unticked by Inboxmill.</p>
+            {error && (
+              <p role="alert" className="text-[13px] text-stamp">
+                {error}
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button type="button" className={quiet} onClick={() => setOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className={primary} disabled={pending}>
+                {pending ? "Saving" : "Save"}
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </>
+  );
+}

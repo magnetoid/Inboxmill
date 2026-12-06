@@ -139,6 +139,9 @@ export function Importer() {
                     <option value="firstName">First name</option>
                     <option value="lastName">Last name</option>
                     <option value="tags">Tags</option>
+                    <option value="phone">Phone number</option>
+                    <option value="smsConsent">Agreed to SMS (yes or no)</option>
+                    <option value="whatsappConsent">Agreed to WhatsApp (yes or no)</option>
                     <option value="field">Extra field “{c}”</option>
                     <option value="ignore">Do not import</option>
                   </select>

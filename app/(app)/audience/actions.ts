@@ -18,6 +18,8 @@ import {
   type ContactStatus,
 } from "@/lib/contacts/service";
 
+import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+
 export type ActionResult = { ok: true; id?: string } | { error: string } | undefined;
 
 const splitTags = (s: string) => s.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
@@ -94,4 +96,22 @@ export async function productOptions(): Promise<{ id: string; name: string }[]> 
   await requireOwner();
   const rows = await db.select({ id: products.externalId, name: products.name }).from(products).orderBy(desc(products.updatedAt)).limit(2000);
   return rows.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+
+/** The owner states what the person agreed to. A changed number clears both first, so only what is ticked now holds. */
+export async function saveChannels(input: { id: string; phone: string; sms: boolean; whatsapp: boolean }): Promise<ActionResult> {
+  await requireOwner();
+  const id = String(input?.id ?? "");
+  const phone = String(input?.phone ?? "").trim();
+  if (phone && !normalizePhone(phone)) return { error: "Enter the number with its country code, for example +353 86 123 4567." };
+  if (!phone && (input.sms || input.whatsapp)) return { error: "Add a phone number first." };
+  const r = await setPhone(id, phone);
+  if (!r.ok) return { error: r.error };
+  if (phone) {
+    await setChannelConsent(id, "sms", !!input.sms);
+    await setChannelConsent(id, "whatsapp", !!input.whatsapp);
+  }
+  revalidatePath(`/audience/${id}`);
+  return { ok: true, id };
 }

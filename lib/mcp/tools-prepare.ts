@@ -12,6 +12,7 @@ import { parseBlocks } from "@/lib/email/blocks";
 import { personalFields } from "@/lib/email/merge";
 import { idArg, tool, ToolError } from "./tool";
 import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
+import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
 
 /** Messages the app's own functions raise that are written for people, so an agent may see them as they are. */
 const PLAIN = new Set([FLOW_EMAIL_OWNER_ONLY, INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, "This campaign no longer exists.", "Contact not found."]);
@@ -84,13 +85,31 @@ async function mustGetContact(id: string) {
   return c;
 }
 
+const channelArgs = {
+  phone: z.string().trim().max(40).optional().describe("With country code, for example +353861234567. An empty text removes the number."),
+  sms_consent: z.boolean().optional().describe("true only if this person agreed to get SMS on this number. false takes it back."),
+  whatsapp_consent: z.boolean().optional().describe("true only if this person agreed to get WhatsApp messages on this number. false takes it back."),
+};
+type ChannelArgs = { phone?: string; sms_consent?: boolean; whatsapp_consent?: boolean };
+/** Refuses before anything is written: a number that is not one, or consent with no number to hold it. */
+function checkChannels(a: ChannelArgs, currentPhone: string | null) {
+  if (a.phone !== undefined && a.phone !== "" && !normalizePhone(a.phone)) throw new ToolError("Give the phone number with its country code, for example +353861234567.");
+  const willHavePhone = a.phone !== undefined ? a.phone !== "" : !!currentPhone;
+  if ((a.sms_consent === true || a.whatsapp_consent === true) && !willHavePhone) throw new ToolError("Consent for SMS or WhatsApp needs a phone number. Add phone as well.");
+}
+async function applyChannels(contactId: string, a: ChannelArgs) {
+  if (a.phone !== undefined) await setPhone(contactId, a.phone);
+  if (a.sms_consent !== undefined) await setChannelConsent(contactId, "sms", a.sms_consent);
+  if (a.whatsapp_consent !== undefined) await setChannelConsent(contactId, "whatsapp", a.whatsapp_consent);
+}
+
 export const prepareTools = [
   tool({
     name: "add_contact",
     title: "Add a contact",
     description:
       "Adds one person, or updates name, fields and tags (tags are added) if the address exists. A new person needs consent: true, which states that they agreed to get email from this shop. " +
-      "Never changes whether an existing person is subscribed.",
+      "Never changes whether an existing person is subscribed. A phone number needs its country code (+353…); sms_consent and whatsapp_consent state that the person agreed to that channel on that number.",
     access: "prepare",
     input: {
       email: z.string().trim().max(320),
@@ -99,6 +118,7 @@ export const prepareTools = [
       tags: tagsArg.optional(),
       fields: fieldsArg.optional(),
       consent: z.boolean().optional().describe("true only if this person agreed to get email."),
+      ...channelArgs,
     },
     summary: (a) => a.email.slice(0, 120),
     async run(a, key) {
@@ -107,24 +127,30 @@ export const prepareTools = [
       const [existing] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, email));
       if (!existing && a.consent !== true) throw new ToolError("Add consent: true to confirm this person agreed to get email.");
       if (existing) await refuseIfListed(existing.id);
+      checkChannels(a, existing ? ((await mustGetContact(existing.id)) as { phone?: string | null }).phone ?? null : null);
       const r = await plain(() =>
         upsertContact({ email, firstName: a.first_name, lastName: a.last_name, tags: a.tags, fields: a.fields, source: `Agent key: ${key.name}, consent stated` }),
       );
+      await applyChannels(r.contact.id, a);
       return { outcome: r.outcome, contact: contactOut(await mustGetContact(r.contact.id)) };
     },
   }),
   tool({
     name: "update_contact",
     title: "Update a contact",
-    description: "Changes a contact's name, or sets extra fields (fields you do not name stay as they are). Does not change the email address or status.",
+    description:
+      "Changes a contact's name, phone number or channel consent, or sets extra fields (fields you do not name stay as they are). Does not change the email address or email status. " +
+      "A new phone number clears SMS and WhatsApp consent: state it again only if the person agreed on the new number.",
     access: "prepare",
-    input: { id: idArg("contact"), first_name: z.string().trim().max(200).optional(), last_name: z.string().trim().max(200).optional(), fields: fieldsArg.optional() },
+    input: { id: idArg("contact"), first_name: z.string().trim().max(200).optional(), last_name: z.string().trim().max(200).optional(), fields: fieldsArg.optional(), ...channelArgs },
     summary: (a) => `contact ${a.id}`,
     async run(a) {
       const c = await mustGetContact(a.id);
       await refuseIfListed(c.id);
       const fields = { ...(c.fields as Record<string, string>), ...(a.fields ?? {}) };
       if (Object.keys(fields).length > 50) throw new ToolError("A contact can have at most 50 extra fields.");
+      checkChannels(a, (c as { phone?: string | null }).phone ?? null);
+      await applyChannels(c.id, a);
       await updateContactDetails(c.id, { firstName: a.first_name ?? c.firstName, lastName: a.last_name ?? c.lastName, fields });
       return contactOut(await mustGetContact(c.id));
     },

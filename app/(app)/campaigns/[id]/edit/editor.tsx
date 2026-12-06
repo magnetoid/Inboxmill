@@ -43,7 +43,7 @@ const validBlock = (b: Block) =>
 /** Where "Insert personal field" puts the tag: the last text box the owner typed in. */
 type Target = { el: HTMLInputElement | HTMLTextAreaElement; set: (v: string) => void } | null;
 
-export function Editor({ campaign, savedFilters, fields }: { campaign: Draft; savedFilters: Saved[]; fields: string[] }) {
+export function Editor({ campaign, savedFilters, fields, flow = null }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; flow?: { id: string; name: string } | null }) {
   const [d, setD] = useState<Draft>(campaign);
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | { error: string }>("saved");
   const [test, setTest] = useState<{ ok: string } | { error: string } | null>(null);
@@ -116,7 +116,7 @@ export function Editor({ campaign, savedFilters, fields }: { campaign: Draft; sa
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Link href="/campaigns" aria-label="Back to campaigns" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
+          <Link href={flow ? `/flows/${flow.id}` : "/campaigns"} aria-label={flow ? "Back to the flow" : "Back to campaigns"} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
             <ArrowLeft size={17} />
           </Link>
           <input
@@ -138,9 +138,15 @@ export function Editor({ campaign, savedFilters, fields }: { campaign: Draft; sa
           >
             {testing ? "Sending" : "Send a test"}
           </button>
-          <button onClick={() => setSending(true)} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4]">
-            Continue to send
-          </button>
+          {flow ? (
+            <Link href={`/flows/${flow.id}`} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4]">
+              Back to the flow
+            </Link>
+          ) : (
+            <button onClick={() => setSending(true)} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4]">
+              Continue to send
+            </button>
+          )}
         </div>
       </div>
 
@@ -168,6 +174,11 @@ export function Editor({ campaign, savedFilters, fields }: { campaign: Draft; sa
             <input value={d.previewText} onChange={(e) => set("previewText", e.target.value)} {...track((v) => set("previewText", v))} className={input} />
             <span className="mt-1 block text-xs text-muted">Shown after the subject in most inboxes.</span>
           </label>
+          {flow ? (
+            <p className="rounded-xl bg-mist px-3 py-2.5 text-[13px] text-muted">
+              This email belongs to the flow <span className="font-medium text-ink">{flow.name}</span>. It goes to each person when they reach its step, so it has no audience of its own.
+            </p>
+          ) : (
           <div>
             <label className="block">
               <span className="mb-1 block text-[13px] font-medium">Send to</span>
@@ -193,6 +204,7 @@ export function Editor({ campaign, savedFilters, fields }: { campaign: Draft; sa
               <AudienceCount filter={d.filter} />
             )}
           </div>
+          )}
         </section>
 
         {/* Middle: content */}

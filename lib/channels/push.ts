@@ -94,6 +94,12 @@ export async function pushCounts(): Promise<{ browsers: number; known: number }>
   return r ?? { browsers: 0, known: 0 };
 }
 
+/** How many browsers of this contact agreed to notifications. */
+export async function contactBrowsers(contactId: string): Promise<number> {
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(pushSubscriptions).innerJoin(visitors, eq(visitors.id, pushSubscriptions.visitorId)).where(eq(visitors.contactId, contactId));
+  return r?.n ?? 0;
+}
+
 /** Sends one notification to every browser of this contact that agreed. A person without such a browser is skipped. */
 export async function sendPushTo(input: { runId: string; stepId: string; contactId: string; title: string; text: string; url: string }): Promise<Delivery> {
   const subs = await db

@@ -144,9 +144,9 @@ export default async function CampaignReport({ params, searchParams }: { params:
 
   return (
     <>
-      {live && <AutoRefresh />}
-      <Link href="/campaigns" className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink">
-        <ArrowLeft size={15} /> Campaigns
+      {live && !c.flowId && <AutoRefresh />}
+      <Link href={c.flowId ? `/flows/${c.flowId}` : "/campaigns"} className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink">
+        <ArrowLeft size={15} /> {c.flowId ? "The flow" : "Campaigns"}
       </Link>
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
@@ -164,7 +164,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
       {(live || c.status === "paused") && (
         <Panel className="mb-5">
           <div className="mb-2 flex items-baseline justify-between text-[13.5px]">
-            <p className="font-semibold">{live ? "Sending now" : "Paused. Nothing goes out until you resume."}</p>
+            <p className="font-semibold">{live ? (c.flowId ? "Part of a live flow. It goes to each person when they reach its step." : "Sending now") : "Paused. Nothing goes out until you resume."}</p>
             <p className="num text-muted">
               {int(done)} of {int(s.recipients)}
             </p>

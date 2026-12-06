@@ -10,6 +10,11 @@ import { AgentAccessPanel, type KeyRow } from "./agent-access";
 import { listKeys } from "@/lib/mcp/keys";
 import { shopOverview } from "@/lib/shop/stats";
 import { ShopPanel } from "./shop-panel";
+import { ChannelsPanel } from "./channels-panel";
+import { getTextSettings, quietZone } from "@/lib/channels/settings";
+import { twilioHookUrl } from "@/lib/channels/twilio";
+import { pushCounts } from "@/lib/channels/push";
+import { pushWorkerLine } from "@/lib/site/push-worker";
 
 const domains = [
   { name: "mail.fernandkettle.shop", use: "Campaigns and flows", checks: ["SPF", "DKIM", "DMARC"] },
@@ -39,6 +44,8 @@ export default async function Settings() {
     revoked: k.revokedAt !== null,
   }));
   const shop = await shopOverview();
+  const [text, push, timeZone] = await Promise.all([getTextSettings(), pushCounts(), quietZone()]);
+  const zones = [...new Set(["UTC", timeZone, ...Intl.supportedValuesOf("timeZone")])];
   const active = keys.filter((k) => !k.revoked).length;
   const kinds = [...new Set(integrations.map((i) => i.kind))];
   return (
@@ -51,6 +58,10 @@ export default async function Settings() {
 
       <Panel title="Shop" aside={shop.connected ? shop.lastError ? <Badge tone="wheat">Needs a look</Badge> : <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
         <ShopPanel shop={shop.connected ? { url: shop.url!, currency: shop.currency, webhooks: shop.webhooks, lastSyncAt: shop.lastSyncAt?.toISOString() ?? null, lastError: shop.lastError, products: shop.products, orders: shop.allOrders } : null} />
+      </Panel>
+
+      <Panel title="Text messages and notifications" aside={text ? <Badge tone="leaf">Twilio connected</Badge> : <Badge tone="grey">Twilio not connected</Badge>} className="mb-5" flush>
+        <ChannelsPanel view={{ text, hookUrl: twilioHookUrl(), push, workerLine: pushWorkerLine(env.APP_URL), timeZone, zones }} />
       </Panel>
 
       <Panel title="Agent access" aside={active ? <Badge tone="leaf">{active === 1 ? "1 key" : `${active} keys`}</Badge> : <Badge tone="grey">No keys</Badge>} className="mb-5" flush>

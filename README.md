@@ -18,13 +18,16 @@ Your contacts and your sending reputation stay with you: Inboxmill sends through
 - **Visitor tracking**: pages and products a visitor looks at, joined to the contact once they sign up or click through from an email.
 - **Shop connection (WooCommerce)**: products and orders are copied from your shop and kept up to date. Each contact's page shows what they bought, and campaign reports show what a campaign earned.
 - **Segments**: saved filters can ask about orders, money spent, products bought, visits to your site, email activity and when someone was added.
+- **Flows**: messages that send themselves. A flow starts when someone subscribes, gets a tag, places an order or has not ordered for a while, and then walks through your steps: wait, email, SMS, WhatsApp, browser notification, or a condition.
+- **SMS and WhatsApp** through your own Twilio account, only to people who agreed to that channel, with quiet hours at night.
+- **Browser notifications** (web push) for visitors who agree on your site.
 - **AI agents (MCP server)**: an agent with an access key can read your audience and reports and prepare campaigns. It can never send: you approve each send.
 
 ## What is a preview
 
-Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: Flows, Reports, Copilot, SMS, push, WhatsApp, sending domains and connections other than WooCommerce.
+Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: Reports, Copilot, sending domains and connections other than WooCommerce.
 
-Next on the list: flows and more channels, then predictions and Copilot.
+Next on the list: predictions and Copilot.
 
 ## Self-hosting with Docker
 
@@ -81,6 +84,50 @@ What you should know:
 
 **Segments.** A saved filter is a segment. Under Audience → **New filter** you can combine tags and fields with: number of orders, money spent, bought (or did not buy) a product, visited the site, viewed a product, opened or clicked an email, and added in the last days. Most take "in the last N days". Use a saved filter as a campaign's audience.
 
+## Flows
+
+Flows → **New flow**. Give it a name and choose what starts it:
+
+- **Someone subscribes**: through a form, added by hand or by an agent. People you import from a file do not start it.
+- **Someone gets a tag.**
+- **Someone places an order**: a paid order your connected shop reports, placed in the last 7 days, from a subscribed contact.
+- **Someone has not ordered for a while**: checked once a night.
+
+Then add steps. They run from top to bottom:
+
+- **Wait** minutes, hours or days.
+- **Email**: written in the same editor as a campaign. It goes to each person when they reach the step.
+- **SMS**, **WhatsApp**, **Notification**: see the next section. A person who did not agree to that channel skips the step and goes on.
+- **Condition**: a filter, looked at when the person reaches it. People who match go on, the others leave the flow.
+
+**Turn on** makes the flow live. A live flow cannot be changed: **Pause** it first. While paused, people wait where they are and go on when you turn it on again. What you should know:
+
+- A person goes through a flow once.
+- Someone who unsubscribes, bounces or reports spam gets no further email from it.
+- Each step shows how many messages it sent. An email step opens its full report.
+- The worker moves people along once a minute, so a step can be up to a minute late.
+- Agents can read flows but not change them or their emails.
+
+## SMS, WhatsApp and browser notifications
+
+Settings → **Text messages and notifications**.
+
+**SMS and WhatsApp** go through your own [Twilio](https://www.twilio.com) account. Press **Connect Twilio**, enter the Account SID, the auth token and a sender number for each channel you use, and send yourself a test. In Twilio, set the address shown in that dialog (`https://your-address/api/webhooks/twilio`) for incoming messages and status callbacks: then a person who answers STOP is no longer texted, and failed messages are marked.
+
+- **Consent is per channel.** Agreeing to email is not agreeing to texts. A contact's page has **Other channels** → **Change** for the phone number and one box each for SMS and WhatsApp. A CSV import can carry a phone column and "agreed to SMS/WhatsApp" columns (yes, true or 1). An import never removes consent.
+- Phone numbers need the country code, for example `+353861234567`. A changed number clears both consents.
+- WhatsApp delivers a message you start only if its text is a template approved in your Twilio account.
+- You pay Twilio per message. One SMS holds 160 characters.
+
+**Browser notifications.** Two additions to your shop's site, both shown under **Add to your site** in the same panel:
+
+1. Save the one line shown there as the file `/inboxmill-sw.js` at the top level of your site.
+2. Call `inboxmill.push(["push"])` when a visitor presses your own "Notify me" button. The browser then asks the visitor.
+
+This needs an https site and the visitor's agreement to cookies (see below). A notification reaches a browser once Inboxmill knows whose it is: after the visitor signed up through a form or clicked a link in one of your emails.
+
+**Quiet hours.** Text messages and notifications are held between 21:00 and 08:00 and go out at 08:00. Choose your customers' time zone under **Change time zone**. Email is not held.
+
 ## Forms and tracking on your shop's site
 
 Forms → **Add to your site** gives you one script tag. Paste it into every page of your shop, just before the closing `body` tag:
@@ -118,8 +165,8 @@ Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI
 
 **What an agent can do**
 
-- Read: contacts, tags, saved filters, campaigns, previews and reports, and from a connected shop its numbers, products and orders (never the shop's keys, and never the address of a buyer who is not a contact).
-- Prepare (if the key allows it): add or update one contact at a time, set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, and cancel a schedule.
+- Read: contacts, tags, saved filters, flows, campaigns, previews and reports, and from a connected shop its numbers, products and orders (never the shop's keys, and never the address of a buyer who is not a contact).
+- Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, and cancel a schedule.
 - Ask for a send. The campaign then waits under **Campaigns → Waiting for approval** and cannot be changed by anyone until you answer.
 
 **What an agent cannot do**
@@ -172,7 +219,7 @@ pnpm exec tsx scripts/make-contacts-csv.ts 1000 > contacts.csv
 createdb inboxmill_test
 pnpm test                               # unit and database tests
 pnpm exec playwright install chromium   # once
-pnpm e2e                                # full run in a browser: set up, import, send, track, unsubscribe, agent approval, website popup, shop
+pnpm e2e                                # full run in a browser: set up, import, send, track, unsubscribe, agent approval, website popup, shop, flows
 ```
 
 The tests use the `inboxmill_test` database and empty it. They send mail only to a fake SMTP server inside the test.

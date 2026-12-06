@@ -3,6 +3,7 @@ import { requireOwner } from "@/lib/session";
 import { getCampaign } from "@/lib/campaigns/service";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
 import { listFieldNames } from "@/lib/contacts/service";
+import { getFlow } from "@/lib/flows/service";
 import { Editor } from "./editor";
 
 export default async function EditCampaign({ params }: { params: Promise<{ id: string }> }) {
@@ -12,6 +13,7 @@ export default async function EditCampaign({ params }: { params: Promise<{ id: s
   if (!c) notFound();
   if (c.status !== "draft" && c.status !== "scheduled") redirect(`/campaigns/${c.id}`);
   const [saved, fields] = await Promise.all([listSavedFilters(), listFieldNames()]);
+  const flow = c.flowId ? await getFlow(c.flowId) : null;
   return (
     <>
       {c.declineReason && (
@@ -23,6 +25,7 @@ export default async function EditCampaign({ params }: { params: Promise<{ id: s
       campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, filter: (c.filter as never) ?? null }}
       savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
       fields={fields}
+      flow={flow ? { id: flow.id, name: flow.name } : null}
     />
     </>
   );

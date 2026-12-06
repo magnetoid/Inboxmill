@@ -124,3 +124,38 @@ export async function listFlows(): Promise<FlowRow[]> {
   const by = new Map(counts.rows.map((c) => [c.flow_id, c]));
   return rows.map((f) => ({ ...f, entered: by.get(f.id)?.entered ?? 0, waiting: by.get(f.id)?.waiting ?? 0, done: by.get(f.id)?.done ?? 0, left: by.get(f.id)?.left ?? 0 }));
 }
+
+export type StepStat = { subject?: string; sent: number; failed: number };
+/** What each sending step of a flow did so far, by step id. Waits and checks have no numbers. */
+export async function flowStepStats(id: string): Promise<Record<string, StepStat>> {
+  const f = await getFlow(id);
+  if (!f) return {};
+  const out: Record<string, StepStat> = {};
+  const mails = await db.execute<{ id: string; subject: string; sent: number; failed: number }>(
+    sql`select c.id, c.subject, count(s.id) filter (where s.status in ('sent', 'bounced', 'complained'))::int as sent, count(s.id) filter (where s.status = 'failed')::int as failed
+        from campaigns c left join sends s on s.campaign_id = c.id where c.flow_id = ${id} group by c.id`,
+  );
+  const texts = await db.execute<{ step_id: string; sent: number; failed: number }>(
+    sql`select m.step_id, count(*) filter (where m.status = 'sent')::int as sent, count(*) filter (where m.status = 'failed')::int as failed
+        from messages m join flow_runs r on r.id = m.run_id where r.flow_id = ${id} group by m.step_id`,
+  );
+  for (const s of f.steps) {
+    if (s.type === "email") {
+      const m = mails.rows.find((r) => r.id === s.campaignId);
+      out[s.id] = { subject: m?.subject ?? "", sent: m?.sent ?? 0, failed: m?.failed ?? 0 };
+    } else if (s.type === "sms" || s.type === "whatsapp" || s.type === "push") {
+      const t = texts.rows.find((r) => r.step_id === s.id);
+      out[s.id] = { sent: t?.sent ?? 0, failed: t?.failed ?? 0 };
+    }
+  }
+  return out;
+}
+
+/** The flows one person entered, newest first. */
+export async function contactFlows(contactId: string): Promise<{ flowId: string; name: string; status: string; reason: string | null; enteredAt: Date }[]> {
+  if (!isId(contactId)) return [];
+  const r = await db.execute<{ flow_id: string; name: string; status: string; reason: string | null; entered_at: string }>(
+    sql`select r.flow_id, f.name, r.status, r.reason, r.entered_at from flow_runs r join flows f on f.id = r.flow_id where r.contact_id = ${contactId} order by r.entered_at desc limit 50`,
+  );
+  return r.rows.map((x) => ({ flowId: x.flow_id, name: x.name, status: x.status, reason: x.reason, enteredAt: new Date(x.entered_at) }));
+}

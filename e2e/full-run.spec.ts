@@ -347,3 +347,109 @@ test("the owner connects a shop, sees a contact's orders and filters on them", a
     await woo.stop();
   }
 });
+
+test("the owner builds a flow, a tagged person gets its email, and phone consent is recorded", async ({ page }) => {
+  test.setTimeout(5 * 60_000);
+  const shots = process.env.E2E_SHOTS;
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  // A flow that starts on a tag
+  await page.goto("/flows");
+  await page.getByRole("button", { name: "New flow" }).first().click();
+  const create = page.getByRole("dialog", { name: "New flow" });
+  await create.getByLabel("Name").fill("Welcome");
+  await create.getByLabel("Starts when").selectOption("tag_added");
+  await create.getByLabel("Tag").fill("welcome");
+  await create.getByRole("button", { name: "Create flow" }).click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  const flowUrl = page.url();
+
+  // It cannot go live empty
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Add at least one step.");
+
+  // One email step, written in the email editor
+  await page.getByRole("button", { name: "Add a step" }).click();
+  const step = page.getByRole("dialog", { name: "Add a step" });
+  await step.getByText("Email", { exact: true }).click();
+  await step.getByRole("button", { name: "Add step" }).click();
+  await expect(step).toHaveCount(0);
+  await page.getByRole("link", { name: "Write the email" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  await expect(page.getByText(/belongs to the flow/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Continue to send" })).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Subject", exact: true }).fill("Welcome aboard");
+  const add = page.getByText("Add a block").locator("..");
+  await add.getByRole("button", { name: "Text", exact: true }).click();
+  await page.getByLabel("Text", { exact: true }).last().fill("Good to have you with us.");
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+  await page.getByRole("link", { name: "Back to the flow", exact: true }).last().click();
+  await page.waitForURL(flowUrl);
+  await expect(page.getByText("Welcome aboard")).toBeVisible();
+
+  // A text step too: nobody agreed to SMS, so it is skipped without harm
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await step.getByText("SMS", { exact: true }).click();
+  await step.getByLabel("Message").fill("Welcome! Reply STOP to opt out.");
+  await expect(step.getByText(/No SMS sender is set up/)).toBeVisible();
+  await step.getByRole("button", { name: "Add step" }).click();
+  await expect(step).toHaveCount(0);
+  if (shots) await page.screenshot({ path: `${shots}/flow-editor.png`, fullPage: true });
+
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add a step" })).toHaveCount(0);
+
+  // The visitor from the popup gets the tag, and with it the flow's email
+  const before = smtp.messages.length;
+  await page.goto("/audience?q=visitor%40example.com");
+  await page.getByRole("link", { name: "visitor@example.com" }).first().click();
+  await page.locator('input[name="tags"]').fill("popup, welcome");
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect.poll(() => smtp.messages.slice(before).filter((m) => m.subject === "Welcome aboard").map((m) => m.to), { timeout: 3 * 60_000, intervals: [2000] }).toEqual(["visitor@example.com"]);
+
+  // Phone and consent, in a dialog
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Welcome", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Change", exact: true }).click();
+  const phone = page.getByRole("dialog", { name: "Phone and consent" });
+  await phone.getByLabel("Phone number, with country code").fill("086 123");
+  await phone.getByRole("button", { name: "Save" }).click();
+  await expect(phone.getByRole("alert")).toContainText("country code");
+  await phone.getByLabel("Phone number, with country code").fill("+353 86 123 4567");
+  await phone.getByLabel(/agreed to get SMS/).check();
+  await phone.getByRole("button", { name: "Save" }).click();
+  await expect(phone).toHaveCount(0);
+  await expect(page.getByText("+353861234567")).toBeVisible();
+  await expect(page.getByText(/^Agreed /)).toHaveCount(1);
+  if (shots) await page.screenshot({ path: `${shots}/contact-channels.png`, fullPage: true });
+
+  // The flow shows what it did
+  await page.goto(flowUrl);
+  await expect(page.getByText("1 sent")).toBeVisible();
+  await page.goto("/flows");
+  await expect(page.getByRole("row", { name: /Welcome/ })).toContainText("1 email, 1 SMS");
+  if (shots) await page.screenshot({ path: `${shots}/flows-list.png`, fullPage: true });
+
+  // Settings: the channels panel and its dialogs
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Connect Twilio" }).click();
+  const tw = page.getByRole("dialog", { name: "Text messages" });
+  await tw.getByLabel("Account SID").fill("nope");
+  await tw.getByLabel("Auth token").fill("x");
+  await tw.getByRole("button", { name: "Save" }).click();
+  await expect(tw.getByRole("alert")).toContainText("starts with AC");
+  if (shots) await page.screenshot({ path: `${shots}/settings-twilio.png` });
+  await tw.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Change time zone" }).click();
+  const quiet = page.getByRole("dialog", { name: "Quiet hours" });
+  await quiet.getByLabel("Time zone").selectOption("Europe/Dublin");
+  await quiet.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText(/Europe\/Dublin time/)).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/settings-channels.png`, fullPage: true });
+});

@@ -13,6 +13,9 @@ import { createFlow, setFlowStatus, updateFlow } from "@/lib/flows/service";
 import { advanceFlows } from "@/lib/flows/engine";
 import { POST as twilioHook } from "@/app/api/webhooks/twilio/route";
 import { stopBoss } from "@/lib/queue";
+import { createImport, guessMapping, parseCsvHeader, runImport } from "@/lib/contacts/import";
+import { createKey } from "@/lib/mcp/keys";
+import { call, connect } from "./helpers/mcp";
 
 type Twilio = Awaited<ReturnType<typeof startFakeTwilio>>;
 const NOON = new Date("2026-12-07T12:00:00Z");
@@ -156,5 +159,34 @@ describe("text messages and consent", () => {
     expect((await getContact(c.id))!).toMatchObject({ phone: "+353869999999", smsConsentAt: null });
     await setPhone(c.id, "");
     expect((await getContact(c.id))!.phone).toBeNull();
+  });
+  it("imports phone numbers and stated consent from a file, and never takes consent away", async () => {
+    const kept = await makeContact({ email: "kept@example.com" });
+    await setPhone(kept.id, "+353861110000");
+    await setChannelConsent(kept.id, "sms", true);
+    const csv = ["Email,Phone,SMS consent,WhatsApp consent", "a@example.com,+353 86 123 4567,yes,", "b@example.com,0861234567,yes,yes", "c@example.com,+353861234569,,TRUE", "kept@example.com,+353861110000,no,"].join("\n");
+    const mapping = guessMapping(parseCsvHeader(csv).columns);
+    expect(mapping).toMatchObject({ Phone: "phone", "SMS consent": "smsConsent", "WhatsApp consent": "whatsappConsent" });
+    await runImport(await createImport({ fileName: "phones.csv", csv, mapping }));
+    const by = async (email: string) => (await db.select().from(contacts).where(eq(contacts.email, email)))[0];
+    expect(await by("a@example.com")).toMatchObject({ phone: "+353861234567", smsConsentAt: expect.any(Date), whatsappConsentAt: null });
+    expect(await by("b@example.com")).toMatchObject({ phone: null, smsConsentAt: null, whatsappConsentAt: null }); // no country code: no number, so no consent
+    expect(await by("c@example.com")).toMatchObject({ phone: "+353861234569", smsConsentAt: null, whatsappConsentAt: expect.any(Date) });
+    expect(await by("kept@example.com")).toMatchObject({ phone: "+353861110000", smsConsentAt: expect.any(Date) });
+  });
+
+  it("an agent can add a phone number and must state consent per channel", async () => {
+    const agent = await connect((await createKey({ name: "Writer", access: "prepare" })).secret);
+    const added = await call(agent, "add_contact", { email: "p@example.com", consent: true, phone: "+353 86 123 4567", sms_consent: true });
+    expect(added.data.contact).toMatchObject({ phone: "+353861234567", sms_consent: true, whatsapp_consent: false });
+    const id = added.data.contact.id;
+    expect((await call(agent, "update_contact", { id, phone: "12345" })).ok).toBe(false);
+    const moved = await call(agent, "update_contact", { id, phone: "+353861234999" });
+    expect(moved.data).toMatchObject({ phone: "+353861234999", sms_consent: false }); // a new number is a new phone
+    expect((await call(agent, "update_contact", { id, whatsapp_consent: true })).data).toMatchObject({ whatsapp_consent: true });
+    expect((await call(agent, "update_contact", { id, whatsapp_consent: false })).data).toMatchObject({ whatsapp_consent: false });
+    const bare = await call(agent, "add_contact", { email: "q@example.com", consent: true, sms_consent: true });
+    expect(bare.ok).toBe(false); // consent without a number means nothing
+    expect((await call(agent, "get_contact", { id })).data).toMatchObject({ phone: "+353861234999" });
   });
 });

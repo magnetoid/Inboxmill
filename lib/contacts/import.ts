@@ -3,8 +3,9 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { imports } from "@/db/schema";
 import { normalizeEmail, upsertContact } from "./service";
+import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
 
-export type Target = "email" | "firstName" | "lastName" | "tags" | { field: string } | "ignore";
+export type Target = "email" | "firstName" | "lastName" | "tags" | "phone" | "smsConsent" | "whatsappConsent" | { field: string } | "ignore";
 export type Mapping = Record<string, Target>;
 
 export const MAX_BYTES = 20 * 1024 * 1024;
@@ -12,6 +13,8 @@ export const MAX_ROWS = 200_000;
 export const TOO_LARGE = "This file is too large. Split it and import in parts.";
 export const NO_EMAIL = "Choose which column holds the email address.";
 const CHUNK = 500;
+/** What counts as "agreed" in a consent column. Anything else, also an empty cell, changes nothing. */
+const YES = /^(yes|y|true|1|x)$/i;
 /** A running import that showed life this recently is not started again. */
 const ALIVE_MS = 5 * 60_000;
 
@@ -39,6 +42,9 @@ export function guessMapping(columns: string[]): Mapping {
     else if (k === "firstname" || k === "givenname") m[c] = "firstName";
     else if (k === "lastname" || k === "surname" || k === "familyname") m[c] = "lastName";
     else if (k === "tags" || k === "tag") m[c] = "tags";
+    else if (k === "phone" || k === "phonenumber" || k === "mobile" || k === "mobilephone" || k === "cell") m[c] = "phone";
+    else if (k === "smsconsent" || k === "acceptssms" || k === "smsoptin") m[c] = "smsConsent";
+    else if (k === "whatsappconsent" || k === "acceptswhatsapp" || k === "whatsappoptin") m[c] = "whatsappConsent";
     else m[c] = { field: c };
   }
   return m;
@@ -86,11 +92,16 @@ export async function runImport(importId: string): Promise<void> {
         let firstName: string | undefined, lastName: string | undefined;
         const tags: string[] = [];
         const fields: Record<string, string> = {};
+        let phone = "";
+        const agreed = { sms: false, whatsapp: false };
         targetAt.forEach((t, i) => {
           const v = (cells[i] ?? "").trim();
           if (t === "email") email = v;
           else if (t === "firstName") firstName = v || undefined;
           else if (t === "lastName") lastName = v || undefined;
+          else if (t === "phone") phone = v;
+          else if (t === "smsConsent") agreed.sms = YES.test(v);
+          else if (t === "whatsappConsent") agreed.whatsapp = YES.test(v);
           else if (t === "tags") tags.push(...v.split(/[,;]/).map((x) => x.trim()).filter(Boolean));
           else if (typeof t === "object" && v) fields[t.field] = v;
         });
@@ -101,6 +112,11 @@ export async function runImport(importId: string): Promise<void> {
         const r = await upsertContact({ email, firstName, lastName, fields, tags, fromImport: true });
         if (r.outcome === "added") added++;
         else updated++;
+        // A number that is not a full international one is left out, and with it the consent: the file only ever adds.
+        if (phone && normalizePhone(phone) && (await setPhone(r.contact.id, phone)).ok) {
+          if (agreed.sms) await setChannelConsent(r.contact.id, "sms", true);
+          if (agreed.whatsapp) await setChannelConsent(r.contact.id, "whatsapp", true);
+        }
       }
       await db.update(imports).set({ added, updated, skipped, skipReasons: reasons, heartbeatAt: new Date() }).where(eq(imports.id, importId));
     }

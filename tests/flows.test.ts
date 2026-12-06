@@ -8,7 +8,7 @@ import { startFakeSmtp } from "./helpers/smtp";
 import { wooOrder } from "./helpers/woo";
 import { saveProvider } from "@/lib/providers";
 import { setStatus, setTags, upsertContact } from "@/lib/contacts/service";
-import { createFlow, deleteFlow, getFlow, listFlows, setFlowStatus, updateFlow, type StepInput } from "@/lib/flows/service";
+import { contactFlows, createFlow, deleteFlow, flowStepStats, getFlow, listFlows, setFlowStatus, updateFlow, type StepInput } from "@/lib/flows/service";
 import { advanceFlows, enterWinback } from "@/lib/flows/engine";
 import { deleteCampaign, listCampaigns, updateCampaign } from "@/lib/campaigns/service";
 import { runCampaign, startCampaign } from "@/lib/campaigns/send";
@@ -180,6 +180,20 @@ describe("flows", () => {
     expect(smtp.messages).toHaveLength(1);
     expect(await db.select().from(sends)).toHaveLength(1);
     expect(await runOf(contact.id)).toMatchObject({ status: "done" });
+  });
+
+  it("reports what each step did, and which flows a person is in", async () => {
+    const f = await welcome();
+    const { contact } = await upsertContact({ email: "new@example.com" });
+    await upsertContact({ email: "second@example.com" });
+    await advanceFlows(later(1)); // a minute on: the database clock is finer than this one, and "now" can fall just before the second person was added
+    await advanceFlows(later(24 * 60 + 2));
+    await deliver(f.campaignId);
+    const steps = (await getFlow(f.id))!.steps;
+    const stats = await flowStepStats(f.id);
+    expect(stats[steps[1].id]).toEqual({ subject: "Welcome, {{first_name|friend}}", sent: 2, failed: 0 });
+    expect(stats[steps[0].id]).toBeUndefined();
+    expect(await contactFlows(contact.id)).toMatchObject([{ flowId: f.id, name: "Welcome", status: "done" }]);
   });
 
   it("will not go live without steps, a subject, or a mail provider", async () => {
