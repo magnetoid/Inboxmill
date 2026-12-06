@@ -103,3 +103,12 @@ describe("stats", () => {
     expect((await overviewStats(2)).sent).toBe(6);
   });
 });
+
+describe("report speed", () => {
+  it("events can be looked up by send without reading the whole table", async () => {
+    const { db } = await import("@/db");
+    const { sql } = await import("drizzle-orm");
+    const r = await db.execute(sql`select indexname from pg_indexes where tablename = 'events' and indexdef like '%(send_id%'`);
+    expect(r.rows.length).toBeGreaterThan(0);
+  });
+});

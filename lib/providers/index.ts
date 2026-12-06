@@ -50,7 +50,8 @@ export async function getActiveProviderRow() {
   return row ?? null;
 }
 
-export async function getActiveProvider(): Promise<{ provider: MailProvider; fromName: string; fromEmail: string; ratePerSecond: number; kind: "smtp" | "ses" } | null> {
+/** `keepOpen` reuses one SMTP connection between sends; the caller must call `provider.close()` when done. */
+export async function getActiveProvider(opts: { keepOpen?: boolean } = {}): Promise<{ provider: MailProvider; fromName: string; fromEmail: string; ratePerSecond: number; kind: "smtp" | "ses" } | null> {
   const row = await getActiveProviderRow();
   if (!row) return null;
   const c = row.config as Record<string, never>;
@@ -58,7 +59,7 @@ export async function getActiveProvider(): Promise<{ provider: MailProvider; fro
   const secret = decryptSecret(row.secret);
   const provider =
     row.kind === "smtp"
-      ? createSmtpProvider({ kind: "smtp", host: c.host, port: c.port, secure: c.secure, user: c.user, password: secret }, sender)
+      ? createSmtpProvider({ kind: "smtp", host: c.host, port: c.port, secure: c.secure, user: c.user, password: secret }, sender, opts)
       : createSesProvider({ kind: "ses", region: c.region, accessKeyId: c.accessKeyId, secretAccessKey: secret, configurationSet: c.configurationSet }, sender);
   return { provider, kind: row.kind, fromName: row.fromName, fromEmail: row.fromEmail, ratePerSecond: row.ratePerSecond };
 }

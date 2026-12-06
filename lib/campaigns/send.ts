@@ -4,7 +4,7 @@ import { campaigns, contacts, links, sends, suppressions } from "@/db/schema";
 import { countRecipients, parseFilter, recipientsWhere } from "@/lib/contacts/filter";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
-import { enqueue, JOBS } from "@/lib/queue";
+import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
 import { ALREADY_SENT, campaignHtml, getCampaign, NO_PROVIDER, type Campaign } from "./service";
 
 const BATCH = 50;
@@ -12,12 +12,19 @@ const MAX_ATTEMPTS = 5;
 /** Minutes to wait before attempt 2, 3, 4 and 5. */
 const RETRY_MINUTES = [1, 5, 30, 120];
 const STUCK_MS = 5 * 60_000;
+/** This many failures in a row means the provider is in trouble, not the recipients. */
+const MAX_FAILURES_IN_A_ROW = 10;
 
 const filterOf = (c: Campaign) => (c.filter == null ? null : parseFilter(c.filter));
 
-/** Queues the campaign job. One job per campaign; a failed enqueue is picked up by recovery within a minute. */
+/**
+ * Queues the campaign job. One job per campaign; a failed enqueue is picked up by recovery within a minute.
+ * The queue keeps only one waiting job per campaign, so an older one (a cancelled schedule, a retry
+ * wait) is removed first; otherwise the new job would be dropped and the campaign would sit until the old time.
+ */
 async function enqueueSend(campaignId: string, startAfter?: Date) {
   try {
+    await dropWaiting(JOBS.sendCampaign, campaignId);
     await enqueue(JOBS.sendCampaign, { campaignId }, { singletonKey: campaignId, startAfter });
   } catch (e) {
     console.error("[send] could not queue campaign", campaignId, e);
@@ -52,7 +59,8 @@ export async function startCampaign(id: string, opts: { at?: Date } = {}): Promi
   const recipients = await countRecipients(filterOf(c));
   if (recipients === 0) return { ok: false, error: "Nobody matches. Choose who gets this campaign." };
 
-  if (opts.at && opts.at.getTime() > Date.now()) {
+  if (opts.at && opts.at.getTime() <= Date.now()) return { ok: false, error: "Choose a time in the future." };
+  if (opts.at) {
     // Recipients are fixed when the job fires, so people who join before then are included.
     await db.update(campaigns).set({ status: "scheduled", scheduledAt: opts.at }).where(eq(campaigns.id, id));
     await enqueueSend(id, opts.at);
@@ -65,17 +73,19 @@ export async function startCampaign(id: string, opts: { at?: Date } = {}): Promi
   return { ok: true, recipients: frozen };
 }
 
-export async function pauseCampaign(id: string): Promise<void> {
-  await db.update(campaigns).set({ status: "paused" }).where(and(eq(campaigns.id, id), eq(campaigns.status, "sending")));
+/** `reason` is set when sending stops by itself, so the owner can see why. */
+export async function pauseCampaign(id: string, reason: string | null = null): Promise<void> {
+  await db.update(campaigns).set({ status: "paused", pauseReason: reason }).where(and(eq(campaigns.id, id), eq(campaigns.status, "sending")));
 }
 
 export async function resumeCampaign(id: string): Promise<void> {
-  const [row] = await db.update(campaigns).set({ status: "sending" }).where(and(eq(campaigns.id, id), eq(campaigns.status, "paused"))).returning({ id: campaigns.id });
+  const [row] = await db.update(campaigns).set({ status: "sending", pauseReason: null }).where(and(eq(campaigns.id, id), eq(campaigns.status, "paused"))).returning({ id: campaigns.id });
   if (row) await enqueueSend(id);
 }
 
 export async function cancelCampaign(id: string): Promise<void> {
   await db.update(campaigns).set({ status: "draft", scheduledAt: null }).where(and(eq(campaigns.id, id), eq(campaigns.status, "scheduled")));
+  await dropWaiting(JOBS.sendCampaign, id).catch((e) => console.error("[send] could not remove the scheduled job", id, e));
 }
 
 type Claimed = { id: string; contact_id: string | null; email: string; attempts: number };
@@ -130,11 +140,31 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
   }
   if (c.status !== "sending") return;
 
-  const active = await getActiveProvider();
+  const active = await getActiveProvider({ keepOpen: true });
   if (!active) {
     // Nothing can go out. Pause, so the owner sees it and can resume after connecting a provider.
-    return pauseCampaign(id);
+    return pauseCampaign(id, "No mail provider is connected.");
   }
+  try {
+    await sendLoop(c, active, opts, sleep);
+  } finally {
+    active.provider.close?.();
+  }
+}
+
+async function sendLoop(
+  c: Campaign,
+  active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>,
+  opts: { maxBatches?: number; maxMs?: number },
+  sleep: (ms: number) => Promise<void>,
+): Promise<void> {
+  const id = c.id;
+  let failuresInARow = 0;
+  /** Stops the run because the provider is in trouble: rows claimed but not sent go back in the queue. */
+  const stop = async (reason: string, unsent: Claimed[]) => {
+    if (unsent.length) await db.update(sends).set({ status: "queued", claimedAt: null }).where(and(inArray(sends.id, unsent.map((r) => r.id)), eq(sends.status, "sending")));
+    await pauseCampaign(id, reason);
+  };
   const html = await campaignHtml(c);
   const linkIds = new Map((await db.select().from(links).where(eq(links.campaignId, id))).map((l) => [l.url, l.id]));
   const gap = 1000 / Math.max(1, active.ratePerSecond);
@@ -149,7 +179,8 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
     const rows = await claimBatch(id);
     if (rows.length === 0) return finishOrWait(id);
 
-    for (const row of rows) {
+    for (const [at, row] of rows.entries()) {
+      const began = Date.now();
       const mine = and(eq(sends.id, row.id), eq(sends.status, "sending"));
       const [contact] = row.contact_id
         ? await db
@@ -180,12 +211,21 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
       try {
         result = await active.provider.send({ to: row.email, subject: email.subject, html: email.html, text: email.text, headers: email.headers });
       } catch (e) {
-        result = { ok: false as const, permanent: false, error: e instanceof Error ? e.message : String(e) };
+        // The provider driver itself broke; we cannot tell whether the email left.
+        result = { ok: false as const, permanent: false, scope: "unknown" as const, error: e instanceof Error ? e.message : String(e) };
       }
 
       const handed = and(eq(sends.id, row.id), eq(sends.status, "handing"));
+      failuresInARow = result.ok ? 0 : failuresInARow + 1;
       if (result.ok) {
         await db.update(sends).set({ status: "sent", sentAt: new Date(), providerMessageId: result.messageId, error: null }).where(handed);
+      } else if (result.scope === "unknown") {
+        // It may have gone out. Never send again without the owner asking.
+        await db.update(sends).set({ status: "unconfirmed", error: result.error }).where(handed);
+      } else if (result.scope === "account") {
+        // Not this person's fault: put them back untouched and stop until the owner has fixed the provider.
+        await db.update(sends).set({ status: "queued", error: result.error, claimedAt: null, handedAt: null }).where(handed);
+        return stop(`Your mail provider refused to send: ${result.error}`, rows.slice(at + 1));
       } else if (result.permanent) {
         await db.update(sends).set({ status: "failed", error: result.error }).where(handed);
       } else {
@@ -197,7 +237,11 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
             .set({ status: "queued", attempts, error: result.error, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
             .where(handed);
       }
-      await sleep(gap);
+      if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+        return stop(`Stopped after ${MAX_FAILURES_IN_A_ROW} failures in a row. Last error: ${!result.ok ? result.error : ""}`, rows.slice(at + 1));
+      }
+      // "Emails per second" is a ceiling: wait only for what is left of this email's slot.
+      await sleep(Math.max(0, gap - (Date.now() - began)));
     }
   }
 }

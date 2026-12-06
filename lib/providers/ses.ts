@@ -1,18 +1,27 @@
 import { SESv2Client, SendEmailCommand, GetAccountCommand } from "@aws-sdk/client-sesv2";
 import MailComposer from "nodemailer/lib/mail-composer";
-import type { MailProvider, Sender, SesInput } from "./types";
+import type { MailProvider, Sender, SendResult, SesInput } from "./types";
 import { errorText } from "./types";
 
 type Client = { send(cmd: unknown): Promise<unknown> };
 type AwsError = Error & { $metadata?: { httpStatusCode?: number } };
 
-const PERMANENT = new Set(["MessageRejected", "MailFromDomainNotVerifiedException", "AccountSuspendedException", "SendingPausedException", "BadRequestException", "NotFoundException"]);
+const PERMANENT = new Set(["MessageRejected", "BadRequestException", "NotFoundException"]);
 
-/** Throttling and server errors are temporary; a rejected message or unverified address is not. */
-function isPermanent(e: AwsError) {
-  if (PERMANENT.has(e.name)) return true;
-  if (/not verified/i.test(e.message)) return true;
-  return false;
+/** Amazon refuses us as a sender: retrying, or going on to the next person, cannot help. */
+const ACCOUNT = new Set([
+  "AccountSuspendedException", "SendingPausedException", "MailFromDomainNotVerifiedException", "LimitExceededException",
+  "AccessDeniedException", "UnrecognizedClientException", "InvalidClientTokenId", "SignatureDoesNotMatch", "InvalidSignatureException",
+]);
+/** The request may have reached Amazon before the line died. */
+const UNKNOWN = new Set(["TimeoutError", "RequestTimeout", "ECONNRESET", "EPIPE"]);
+
+/** Throttling and server errors are temporary; a rejected message is not. */
+function classify(e: AwsError & { code?: string }): Extract<SendResult, { ok: false }> {
+  const error = errorText(e);
+  if (ACCOUNT.has(e.name) || /not verified/i.test(e.message)) return { ok: false, permanent: false, error, scope: "account" };
+  if (UNKNOWN.has(e.name) || UNKNOWN.has(e.code ?? "") || /socket hang up|timed? ?out/i.test(e.message)) return { ok: false, permanent: false, error, scope: "unknown" };
+  return { ok: false, permanent: PERMANENT.has(e.name), error };
 }
 
 export function createSesProvider(cfg: SesInput, sender: Sender, client?: Client): MailProvider {
@@ -41,7 +50,7 @@ export function createSesProvider(cfg: SesInput, sender: Sender, client?: Client
         )) as { MessageId?: string };
         return { ok: true, messageId: out.MessageId ?? "" };
       } catch (e) {
-        return { ok: false, permanent: isPermanent(e as AwsError), error: errorText(e) };
+        return classify(e as AwsError);
       }
     },
     async verify() {

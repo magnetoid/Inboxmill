@@ -130,3 +130,36 @@ describe("saveProvider", () => {
     expect(await getActiveProvider()).toBeNull();
   });
 });
+
+describe("failures that are not about the recipient", () => {
+  it("SMTP: a rejected login is an account problem, not a failed recipient", async () => {
+    const smtp = await startFakeSmtp({ rejectLogin: true });
+    try {
+      const p = createSmtpProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "shop", password: "wrong-one" }, from);
+      expect(await p.send(mail("ana@example.com"))).toMatchObject({ ok: false, permanent: false, scope: "account" });
+    } finally {
+      await smtp.stop();
+    }
+  });
+
+  it("SMTP: a connection lost after the message was transmitted has an unknown outcome", async () => {
+    const smtp = await startFakeSmtp({ dropOnData: 1 });
+    try {
+      const p = createSmtpProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "" }, from);
+      expect(await p.send(mail("ana@example.com"))).toMatchObject({ ok: false, permanent: false, scope: "unknown" });
+    } finally {
+      await smtp.stop();
+    }
+  });
+
+  it("SES: a suspended account is an account problem; a timeout has an unknown outcome", async () => {
+    const failing = (name: string) => ({
+      send: async () => {
+        throw Object.assign(new Error(name), { name });
+      },
+    });
+    const cfg = { kind: "ses" as const, region: "eu-west-1", accessKeyId: "AKIAEXAMPLE", secretAccessKey: "s" };
+    expect(await createSesProvider(cfg, from, failing("AccountSuspendedException")).send(mail("ana@example.com"))).toMatchObject({ ok: false, permanent: false, scope: "account" });
+    expect(await createSesProvider(cfg, from, failing("TimeoutError")).send(mail("ana@example.com"))).toMatchObject({ ok: false, permanent: false, scope: "unknown" });
+  });
+});

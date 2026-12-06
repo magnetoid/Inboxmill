@@ -78,6 +78,11 @@ export default async function CampaignReport({ params, searchParams }: { params:
             </p>
           </div>
           <Meter value={s.recipients ? (done / s.recipients) * 100 : 0} tone={live ? "blue" : "wheat"} />
+          {!live && c.pauseReason && (
+            <p role="alert" className="mt-3 text-[13px] text-stamp">
+              {c.pauseReason} Check the mail provider in Settings, then resume.
+            </p>
+          )}
         </Panel>
       )}
 

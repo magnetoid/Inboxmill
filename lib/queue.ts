@@ -30,9 +30,20 @@ export function getBoss(): Promise<PgBoss> {
   return g.__inboxmillBoss;
 }
 
+/** How long a job may run before the queue calls it lost and starts it again. A big import takes a while. */
+const EXPIRE_SECONDS: Partial<Record<JobName, number>> = { [JOBS.importContacts]: 2 * 3600 };
+
 export async function enqueue(name: JobName, data: object, opts: { startAfter?: Date | number; singletonKey?: string } = {}) {
   const boss = await getBoss();
-  return boss.send(name, data, { ...opts, retryLimit: 3, retryDelay: 30, retryBackoff: true });
+  const expireInSeconds = EXPIRE_SECONDS[name];
+  return boss.send(name, data, { ...opts, ...(expireInSeconds ? { expireInSeconds } : {}), retryLimit: 3, retryDelay: 30, retryBackoff: true });
+}
+
+/** Removes jobs that are waiting (not running) under this key, for example a schedule that was cancelled. */
+export async function dropWaiting(name: JobName, singletonKey: string) {
+  const boss = await getBoss();
+  const waiting = await boss.findJobs(name, { key: singletonKey, queued: true });
+  if (waiting.length) await boss.deleteJob(name, waiting.map((j) => j.id));
 }
 
 export async function stopBoss() {

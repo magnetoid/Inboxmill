@@ -11,6 +11,7 @@ RUN DATABASE_URL=postgres://build:build@localhost:5432/build \
     APP_SECRET=build-only-placeholder-build-only-placeholder \
     pnpm build \
  && cp -r .next/static .next/standalone/.next/static \
+ && mkdir -p public \
  && cp -r public .next/standalone/public
 
 FROM node:22-alpine

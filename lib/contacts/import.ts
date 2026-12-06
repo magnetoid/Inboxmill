@@ -12,6 +12,8 @@ export const MAX_ROWS = 200_000;
 export const TOO_LARGE = "This file is too large. Split it and import in parts.";
 export const NO_EMAIL = "Choose which column holds the email address.";
 const CHUNK = 500;
+/** A running import that showed life this recently is not started again. */
+const ALIVE_MS = 5 * 60_000;
 
 const stripBom = (s: string) => s.replace(/^﻿/, "");
 
@@ -56,7 +58,9 @@ export async function createImport(input: { fileName: string; csv: string; mappi
 export async function runImport(importId: string): Promise<void> {
   const [imp] = await db.select().from(imports).where(eq(imports.id, importId));
   if (!imp || imp.status === "done") return;
-  await db.update(imports).set({ status: "running", added: 0, updated: 0, skipped: 0, skipReasons: {} }).where(eq(imports.id, importId));
+  // The queue may start a job again while a slow first run is still going. Leave a live run alone.
+  if (imp.status === "running" && imp.heartbeatAt && Date.now() - imp.heartbeatAt.getTime() < ALIVE_MS) return;
+  await db.update(imports).set({ status: "running", added: 0, updated: 0, skipped: 0, skipReasons: {}, heartbeatAt: new Date() }).where(eq(imports.id, importId));
 
   try {
     const [header = [], ...rows] = parseAll(imp.csv);
@@ -98,7 +102,7 @@ export async function runImport(importId: string): Promise<void> {
         if (r.outcome === "added") added++;
         else updated++;
       }
-      await db.update(imports).set({ added, updated, skipped, skipReasons: reasons }).where(eq(imports.id, importId));
+      await db.update(imports).set({ added, updated, skipped, skipReasons: reasons, heartbeatAt: new Date() }).where(eq(imports.id, importId));
     }
     // the file is no longer needed once imported
     await db.update(imports).set({ status: "done", csv: "" }).where(eq(imports.id, importId));

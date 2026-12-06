@@ -5,13 +5,24 @@ import type { AddressInfo } from "node:net";
 export type ReceivedMail = { to: string; subject: string; html: string; headers: Record<string, string> };
 
 /** A local SMTP server for tests. Accepts any login. */
-export async function startFakeSmtp(opts: { rejectRecipients?: string[]; failNext?: number } = {}) {
+export async function startFakeSmtp(opts: { rejectRecipients?: string[]; failNext?: number; rejectLogin?: boolean; dropOnData?: number } = {}) {
+  let dropOnData = opts.dropOnData ?? 0;
+  const counts = { connections: 0 };
   const messages: ReceivedMail[] = [];
   let failNext = opts.failNext ?? 0;
   const server = new SMTPServer({
     authOptional: true,
     disabledCommands: ["STARTTLS"],
     logger: false,
+    allowInsecureAuth: true,
+    onConnect(_session, cb) {
+      counts.connections++;
+      cb();
+    },
+    onAuth(auth, _session, cb) {
+      if (opts.rejectLogin) return cb(new Error("Invalid login"));
+      cb(null, { user: auth.username ?? "anyone" });
+    },
     onRcptTo(address, _session, cb) {
       if (opts.rejectRecipients?.includes(address.address.toLowerCase())) {
         const err = new Error("Mailbox unavailable") as Error & { responseCode: number };
@@ -21,6 +32,14 @@ export async function startFakeSmtp(opts: { rejectRecipients?: string[]; failNex
       cb();
     },
     onData(stream, session, cb) {
+      if (dropOnData > 0) {
+        // The line goes dead after the message was transmitted: nobody knows if it was accepted.
+        dropOnData--;
+        stream.resume();
+        return stream.on("end", () => {
+          for (const c of server.connections) (c as unknown as { _socket: { destroy(): void } })._socket.destroy();
+        });
+      }
       if (failNext > 0) {
         failNext--;
         stream.resume();
@@ -39,5 +58,5 @@ export async function startFakeSmtp(opts: { rejectRecipients?: string[]; failNex
   });
   await new Promise<void>((res) => server.listen(0, "127.0.0.1", res));
   const port = (server.server.address() as AddressInfo).port;
-  return { port, messages, stop: () => new Promise<void>((res) => server.close(() => res())) };
+  return { port, messages, counts, stop: () => new Promise<void>((res) => server.close(() => res())) };
 }

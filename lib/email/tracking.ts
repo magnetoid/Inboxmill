@@ -7,12 +7,12 @@ export type { MergeContact };
 
 const HREF = /(<a\b[^>]*?\bhref\s*=\s*)(["'])(.*?)\2/gi;
 
-/** Unique http(s) hrefs in the order they appear. */
+/** Unique http(s) hrefs in the order they appear. Links holding a personal field differ per person and are not tracked. */
 export function extractLinks(html: string): string[] {
   const seen = new Set<string>();
   for (const m of html.matchAll(HREF)) {
     const href = m[3].trim();
-    if (/^https?:\/\//i.test(href)) seen.add(href);
+    if (/^https?:\/\//i.test(href) && !href.includes("{{")) seen.add(href);
   }
   return [...seen];
 }

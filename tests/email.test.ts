@@ -130,3 +130,20 @@ describe("blocks", () => {
     expect(html).not.toContain("javascript:");
   });
 });
+
+describe("links with personal fields", () => {
+  it("are left untracked and filled in for each person", async () => {
+    const { extractLinks, prepareForRecipient } = await import("@/lib/email/tracking");
+    const html = `<a href="https://shop.example.com/cart?e={{email}}">Cart</a> <a href="https://shop.example.com/teas">Teas</a>`;
+    expect(extractLinks(html)).toEqual(["https://shop.example.com/teas"]);
+    const out = prepareForRecipient({
+      html,
+      subject: "Hi",
+      contact: { email: "ana@example.com", firstName: "Ana", lastName: null, fields: {} },
+      sendId: "11111111-1111-4111-8111-111111111111",
+      linkIds: new Map([["https://shop.example.com/teas", "22222222-2222-4222-8222-222222222222"]]),
+    });
+    expect(out.html).toContain('href="https://shop.example.com/cart?e=ana@example.com"');
+    expect(out.html).not.toContain("{{email}}");
+  });
+});

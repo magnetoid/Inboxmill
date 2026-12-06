@@ -137,7 +137,7 @@ function ProviderDialog({ saved, webhookUrl, onClose }: { saved: SavedProvider; 
       <div className="grid gap-4 border-t border-line pt-5 sm:grid-cols-3">
         <Field label="From name"><input name="fromName" defaultValue={saved?.fromName ?? ""} className={field} /></Field>
         <Field label="From address"><input name="fromEmail" type="email" defaultValue={saved?.fromEmail ?? ""} className={field} /></Field>
-        <Field label="Emails per second" hint="Check your provider's limit.">
+        <Field label="Emails per second" hint="The most that goes out each second. Check your provider's limit.">
           <input name="ratePerSecond" type="number" min={1} max={1000} defaultValue={saved?.ratePerSecond ?? 10} className={field} />
         </Field>
       </div>

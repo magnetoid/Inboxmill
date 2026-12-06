@@ -1,5 +1,13 @@
 import { verifyToken } from "@/lib/crypto";
+import { getEnv } from "@/lib/env";
 import { recordUnsubscribe } from "@/lib/campaigns/events";
+
+/** Some mail apps open this address in a browser instead. Show the page; opening it changes nothing. */
+export async function GET(req: Request, { params }: { params: Promise<{ token: string }> }) {
+  const { token } = await params;
+  if (verifyToken(token)?.k !== "u") return new Response("", { status: 404 });
+  return Response.redirect(new URL(`/u/${token}`, getEnv().APP_URL || req.url), 302);
+}
 
 /** One-click unsubscribe (RFC 8058): mail apps POST here from their own "Unsubscribe" button. */
 export async function POST(_req: Request, { params }: { params: Promise<{ token: string }> }) {

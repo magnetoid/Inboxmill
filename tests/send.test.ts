@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, sends } from "@/db/schema";
 import { resetDb } from "./helpers/db";
@@ -230,5 +230,80 @@ describe("send engine", () => {
     expect(back).toMatchObject({ status: "draft", scheduledAt: null });
     await run(c.id);
     expect(smtp.messages).toHaveLength(0);
+  });
+
+  const dueJobs = async (id: string) =>
+    (await db.execute<{ n: string }>(sql`select count(*) as n from pgboss.job where name = 'campaign.send' and singleton_key = ${id} and state = 'created' and start_after <= now() + interval '5 seconds'`)).rows[0].n;
+
+  it("send now after a cancelled schedule queues a job that is due now", async () => {
+    await setup();
+    await makeContact();
+    const c = await draft();
+    await startCampaign(c.id, { at: new Date(Date.now() + 24 * 3600_000) });
+    await cancelCampaign(c.id);
+    expect(await startCampaign(c.id)).toMatchObject({ ok: true });
+    expect(Number(await dueJobs(c.id))).toBe(1);
+  });
+
+  it("refuses a schedule in the past instead of sending at once", async () => {
+    await setup();
+    await makeContact();
+    const c = await draft();
+    expect(await startCampaign(c.id, { at: minutesAgo(60 * 24) })).toEqual({ ok: false, error: "Choose a time in the future." });
+    expect((await getCampaign(c.id))?.status).toBe("draft");
+    expect(await rows(c.id)).toHaveLength(0);
+  });
+
+  it("a rejected login pauses the campaign and fails nobody", async () => {
+    smtp = await startFakeSmtp({ rejectLogin: true });
+    await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "shop", password: "wrong-one", fromName: "Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+    await makeContacts(3);
+    const c = await draft();
+    await startCampaign(c.id);
+    await run(c.id);
+    const after = await getCampaign(c.id);
+    expect(after?.status).toBe("paused");
+    expect(after?.pauseReason).toMatch(/login|auth/i);
+    expect(await rows(c.id, "queued")).toHaveLength(3);
+    expect(await rows(c.id, "failed")).toHaveLength(0);
+    expect((await rows(c.id)).every((r) => r.attempts === 0)).toBe(true);
+  });
+
+  it("ten failures in a row pause the campaign instead of working through the list", async () => {
+    await setup({ failNext: 100 });
+    await makeContacts(15);
+    const c = await draft();
+    await startCampaign(c.id);
+    await run(c.id);
+    const after = await getCampaign(c.id);
+    expect(after?.status).toBe("paused");
+    expect(after?.pauseReason).toContain("Try again later");
+    const all = await rows(c.id);
+    expect(all.filter((r) => r.status === "queued")).toHaveLength(15);
+    expect(all.filter((r) => r.attempts === 1)).toHaveLength(10);
+    await resumeCampaign(c.id);
+    expect((await getCampaign(c.id))?.pauseReason).toBeNull();
+  });
+
+  it("a connection lost after the message was transmitted is unconfirmed, not retried", async () => {
+    await setup({ dropOnData: 1 });
+    await makeContact();
+    const c = await draft();
+    await startCampaign(c.id);
+    await run(c.id);
+    const [row] = await rows(c.id);
+    expect(row.status).toBe("unconfirmed");
+    await run(c.id);
+    expect(smtp.messages).toHaveLength(0);
+  });
+
+  it("a campaign run reuses one SMTP connection", async () => {
+    await setup();
+    await makeContacts(5);
+    const c = await draft();
+    await startCampaign(c.id);
+    await run(c.id);
+    expect(smtp.messages).toHaveLength(5);
+    expect(smtp.counts.connections).toBe(1);
   });
 });

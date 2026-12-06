@@ -77,3 +77,33 @@ test("the worker runs a queued import job", async () => {
     await stop();
   }
 });
+
+test("a running import is not started a second time while the first run is alive", async () => {
+    const { db } = await import("@/db");
+    const { imports, contacts } = await import("@/db/schema");
+    const { eq } = await import("drizzle-orm");
+    const { createImport, runImport } = await import("@/lib/contacts/import");
+    const id = await createImport({ fileName: "a.csv", csv: "email\nrunning-twice@example.com\n", mapping: { email: "email" } });
+    await db.update(imports).set({ status: "running", added: 7, heartbeatAt: new Date() }).where(eq(imports.id, id));
+    await runImport(id);
+    const [imp] = await db.select().from(imports).where(eq(imports.id, id));
+    expect(imp).toMatchObject({ status: "running", added: 7 });
+    expect(await db.select().from(contacts).where(eq(contacts.email, "running-twice@example.com"))).toHaveLength(0);
+
+    // The first run died: its last sign of life is old, so the retry takes over.
+    await db.update(imports).set({ heartbeatAt: new Date(Date.now() - 10 * 60_000) }).where(eq(imports.id, id));
+    await runImport(id);
+    const [done] = await db.select().from(imports).where(eq(imports.id, id));
+    expect(done).toMatchObject({ status: "done", added: 1 });
+  });
+
+test("import jobs are given two hours before the queue calls them lost", async () => {
+    const { db } = await import("@/db");
+    const { sql } = await import("drizzle-orm");
+    const { enqueue, JOBS, stopBoss } = await import("@/lib/queue");
+    const jobId = await enqueue(JOBS.importContacts, { importId: "00000000-0000-4000-8000-000000000000" });
+    const r = await db.execute<{ expire_seconds: number }>(sql`select expire_seconds from pgboss.job where id = ${jobId}::uuid`);
+    expect(Number(r.rows[0].expire_seconds)).toBe(7200);
+    await db.execute(sql`delete from pgboss.job where id = ${jobId}::uuid`);
+    await stopBoss();
+  });

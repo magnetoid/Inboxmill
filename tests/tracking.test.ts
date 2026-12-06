@@ -217,3 +217,16 @@ describe("SES notifications", () => {
     expect(fetched).toEqual([good]);
   });
 });
+
+describe("one-click unsubscribe address opened in a browser", () => {
+  it("sends the person to the unsubscribe page and changes nothing", async () => {
+    const { GET } = await import("@/app/api/unsubscribe/[token]/route");
+    const token = signToken({ k: "u", s: "11111111-1111-4111-8111-111111111111" });
+    const res = await GET(new Request(`http://localhost:3999/api/unsubscribe/${token}`), { params: Promise.resolve({ token }) });
+    expect([302, 303, 307]).toContain(res.status);
+    expect(res.headers.get("location")).toMatch(new RegExp(`/u/${token}$`));
+    expect(await db.select().from(suppressions)).toHaveLength(0);
+    const bad = await GET(new Request("http://localhost:3999/api/unsubscribe/nope"), { params: Promise.resolve({ token: "nope" }) });
+    expect(bad.status).toBe(404);
+  });
+});

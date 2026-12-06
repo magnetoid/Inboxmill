@@ -51,6 +51,8 @@ export const campaigns = pgTable("campaigns", {
   scheduledAt: ts("scheduled_at"),
   startedAt: ts("started_at"),
   finishedAt: ts("finished_at"),
+  /** Why sending stopped by itself (provider trouble). Empty when the owner paused it. */
+  pauseReason: text("pause_reason"),
   createdAt: createdAt(),
 });
 
@@ -133,7 +135,7 @@ export const events = pgTable(
     meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: createdAt(),
   },
-  (t) => [index("events_campaign_kind").on(t.campaignId, t.kind)],
+  (t) => [index("events_campaign_kind").on(t.campaignId, t.kind), index("events_send").on(t.sendId)],
 );
 
 export const imports = pgTable("imports", {
@@ -148,6 +150,8 @@ export const imports = pgTable("imports", {
   skipped: integer("skipped").notNull().default(0),
   skipReasons: jsonb("skip_reasons").$type<Record<string, number>>().notNull().default({}),
   error: text("error"),
+  /** Last sign of life from the job working on this import. */
+  heartbeatAt: ts("heartbeat_at"),
   createdAt: createdAt(),
 });
 

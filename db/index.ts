@@ -30,6 +30,9 @@ const lazyPool = new Proxy({} as Pool, {
   set(_, key, value) {
     return Reflect.set(pool(), key, value);
   },
+  // Drizzle asks "is this a Pool?" before a transaction. Only then does it hold one
+  // connection for the whole transaction; otherwise each statement could land on a different one.
+  getPrototypeOf: () => Pool.prototype,
 });
 
 export const db = drizzle({ client: lazyPool, schema });

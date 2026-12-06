@@ -30,7 +30,7 @@ export async function listStats(ids: string[]): Promise<Map<string, CampaignStat
           count(*) filter (where s.first_opened_at is not null) as opened,
           count(*) filter (where s.first_clicked_at is not null) as clicked,
           count(*) filter (where s.status = 'bounced') as bounced,
-          count(*) filter (where exists (select 1 from events e where e.send_id = s.id and e.kind = 'unsubscribe')) as unsubscribed,
+          count(*) filter (where exists (select 1 from events e where e.send_id = s.id and e.campaign_id = s.campaign_id and e.kind = 'unsubscribe')) as unsubscribed,
           count(*) filter (where s.status = 'failed') as failed,
           count(*) filter (where s.status = 'unconfirmed') as unconfirmed,
           count(*) filter (where s.status = 'skipped') as skipped,
