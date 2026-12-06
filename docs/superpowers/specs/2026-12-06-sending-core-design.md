@@ -65,7 +65,7 @@ The owner handed the technical choices over; A is the builder's pick for the rea
 1. On "Send", the recipient list is frozen: one send row per subscribed contact matching the filter. A unique rule on (campaign, contact) makes duplicates impossible.
 2. The worker takes send rows in small batches, renders the email for that contact, hands it to the provider, and marks the row sent or failed. Rate is limited by a per-provider "emails per second" setting. Temporary failures retry with growing delays, up to a limit; permanent failures are marked and not retried.
 3. Contact status is checked again at the moment of sending, so an unsubscribe during a long send is respected.
-4. A crash leaves rows as queued or in progress; on restart, in-progress rows older than a timeout go back to queued. A row marked sent is never sent again.
+4. A crash leaves rows as queued or in progress; on restart, in-progress rows that were never handed to the provider go back to queued, and rows whose hand-over may have happened become "unconfirmed" (see the builder's calls). A row marked sent is never sent again.
 5. Scheduled campaigns are a job that fires at the chosen time and starts at step 1. A campaign can be cancelled while it is scheduled or paused while it is sending.
 
 **Tracking.** Links are rewritten to pass through `/t/c/<token>`, which records the click and redirects. A tiny image at `/t/o/<token>` records opens. Tokens are signed so they cannot be guessed or altered, and redirects only go to links that were in the email. Tracking needs a public address for the app, set as `APP_URL`.
@@ -85,10 +85,18 @@ The owner handed the technical choices over; A is the builder's pick for the rea
 - Open tracking counts an open once per recipient; no attempt to filter Apple Mail's automatic opens in step 1 (noted on the report).
 - Licence: AGPL-3.0, the usual choice for open-source apps that compete with hosted services. **The owner should confirm this; it is hard to change later.**
 
+Added after a builder's read of this document:
+
+- **When a send's outcome is unknown, never risk a duplicate.** If the worker dies after handing an email to the provider but before recording it, nobody can tell whether it went out. Such rows are not re-sent automatically. They move to an "unconfirmed" state, the campaign report shows the count, and the owner can re-send to them with one button. Rows that were only picked up and never handed over go back to queued as described above. The kill test therefore asserts: nobody is emailed twice, and every recipient is either sent or listed as unconfirmed.
+- **SES setup is done by hand, with a guide.** The app talks to SES through its API (not SES SMTP). The owner creates the Amazon notification topic themselves and pastes Inboxmill's webhook address into it; the settings screen gives step-by-step instructions and shows whether notifications are arriving. The app does not create Amazon resources.
+- **Suppression outlives deletion.** Contacts can be deleted. Unsubscribes, bounces and complaints are also kept in a separate list keyed by email address, so deleting and re-importing someone never makes them mailable again. The owner can manually set an unsubscribed or bounced contact back to subscribed, after a confirmation that the person asked for it. A contact who complained can never be re-subscribed from the app.
+- **Saved filters:** groups joined by "all of" or "any of"; conditions are: field equals, does not equal, contains, is set, is not set; has tag, does not have tag. Number and date comparisons come in step 2. The stored format must be one step 2's segment builder can extend rather than replace.
+- **Settings screen:** SMTP and SES become real. The "Sending domains" checks (SPF, DKIM, DMARC) and every other connection stay as they are with a "Preview" mark; real DNS checking is not part of step 1.
+
 ## Left to the builder
 
 Exact table columns and indexes, library versions, file layout, batch sizes and retry timings, the look of the new screens within the existing style, and wording of error messages.
 
 ## Done means
 
-On a fresh machine: `docker compose up`, create the owner account, connect Mailpit as SMTP, import a CSV of 1,000 made-up contacts, write a campaign in the block editor, send it, and see 1,000 emails in Mailpit; opening one and clicking its link shows up in the campaign report; clicking unsubscribe changes that contact's status, and a second campaign skips them. Killing the worker mid-send and restarting it ends with every recipient emailed exactly once. Automated tests cover these.
+On a fresh machine: `docker compose up`, create the owner account, connect Mailpit as SMTP, import a CSV of 1,000 made-up contacts, write a campaign in the block editor, send it, and see 1,000 emails in Mailpit; opening one and clicking its link shows up in the campaign report; clicking unsubscribe changes that contact's status, and a second campaign skips them. Killing the worker mid-send and restarting it ends with nobody emailed twice and every recipient either sent or listed as unconfirmed. Automated tests cover these.
