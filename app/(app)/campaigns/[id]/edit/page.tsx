@@ -13,10 +13,17 @@ export default async function EditCampaign({ params }: { params: Promise<{ id: s
   if (c.status !== "draft" && c.status !== "scheduled") redirect(`/campaigns/${c.id}`);
   const [saved, fields] = await Promise.all([listSavedFilters(), listFieldNames()]);
   return (
+    <>
+      {c.declineReason && (
+        <p role="status" className="mb-4 rounded-xl bg-wheat-soft px-4 py-3 text-[13px]">
+          <span className="font-semibold">You declined a send request for this campaign.</span> {c.declineReason}
+        </p>
+      )}
     <Editor
       campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, filter: (c.filter as never) ?? null }}
       savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
       fields={fields}
     />
+    </>
   );
 }

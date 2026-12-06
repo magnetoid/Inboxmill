@@ -1,4 +1,4 @@
-import { desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
@@ -17,6 +17,9 @@ const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
 
 const starter = (): Block[] => [{ id: crypto.randomUUID().slice(0, 8), type: "text", text: "Hi {{first_name|there}},\n\nWrite your message here." }];
 const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[] });
+
+/** Said to anyone, agent or owner, who tries to change a campaign that waits for approval. */
+export const WAITING = "This campaign waits for the owner's approval and cannot be changed. Withdraw the request first.";
 
 export async function getCampaign(id: string): Promise<Campaign | null> {
   const [row] = await db.select().from(campaigns).where(eq(campaigns.id, id));
@@ -39,6 +42,7 @@ export async function createCampaign(name: string): Promise<Campaign> {
 
 export async function updateCampaign(id: string, patch: Patch): Promise<Campaign> {
   const c = await mustGet(id);
+  if (c.status === "awaiting_approval") throw new Error(WAITING);
   if (!EDITABLE.includes(c.status)) throw new Error(ALREADY_SENT);
   const set: Partial<typeof campaigns.$inferInsert> = {};
   if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 200) || "Untitled campaign";
@@ -49,7 +53,9 @@ export async function updateCampaign(id: string, patch: Patch): Promise<Campaign
   if (patch.html !== undefined) set.html = patch.html.slice(0, 1_000_000);
   if (patch.filter !== undefined) set.filter = patch.filter === null ? null : parseFilter(patch.filter);
   if (!Object.keys(set).length) return c;
-  const [row] = await db.update(campaigns).set(set).where(eq(campaigns.id, id)).returning();
+  // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
+  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, EDITABLE))).returning();
+  if (!row) throw new Error(WAITING);
   return toCampaign(row);
 }
 
@@ -64,6 +70,7 @@ export async function duplicateCampaign(id: string): Promise<Campaign> {
 
 export async function deleteCampaign(id: string): Promise<void> {
   const c = await mustGet(id);
+  if (c.status === "awaiting_approval") throw new Error(WAITING);
   if (c.status !== "draft") throw new Error("Only drafts can be deleted.");
   await db.delete(campaigns).where(eq(campaigns.id, id));
 }

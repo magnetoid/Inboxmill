@@ -1,5 +1,6 @@
 "use server";
 
+import { approveRequest, declineRequest } from "@/lib/campaigns/approval";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireOwner } from "@/lib/session";
@@ -100,6 +101,32 @@ export async function startCampaignAction(id: string, at?: string): Promise<{ ok
     if (!r.ok) return { error: r.error };
     revalidatePath("/campaigns");
     return { ok: true, recipients: r.recipients, scheduled: !!when && when.getTime() > Date.now() };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+
+export async function approveRequestAction(id: string, sendNow: boolean): Promise<{ ok: true; scheduled: boolean } | { error: string }> {
+  await requireOwner();
+  try {
+    const r = await approveRequest(id, { sendNow });
+    revalidatePath("/campaigns");
+    revalidatePath(`/campaigns/${id}`);
+    revalidatePath("/");
+    return r.ok ? { ok: true, scheduled: r.scheduled } : { error: r.error };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+
+export async function declineRequestAction(id: string, reason: string): Promise<{ ok: true } | { error: string }> {
+  await requireOwner();
+  try {
+    const r = await declineRequest(id, reason);
+    revalidatePath("/campaigns");
+    revalidatePath(`/campaigns/${id}`);
+    revalidatePath("/");
+    return r.ok ? { ok: true } : { error: r.error };
   } catch (e) {
     return { error: msg(e) };
   }

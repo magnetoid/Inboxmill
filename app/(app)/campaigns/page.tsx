@@ -10,6 +10,7 @@ const tabs = [
   { key: "all", label: "All", statuses: undefined },
   { key: "sent", label: "Sent", statuses: ["sending", "paused", "sent", "cancelled"] },
   { key: "scheduled", label: "Scheduled", statuses: ["scheduled"] },
+  { key: "approval", label: "Waiting for approval", statuses: ["awaiting_approval"] },
   { key: "draft", label: "Draft", statuses: ["draft"] },
 ] as const satisfies readonly { key: string; label: string; statuses?: readonly CampaignStatus[] }[];
 

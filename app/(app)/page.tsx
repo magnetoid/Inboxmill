@@ -40,6 +40,7 @@ export default async function Home() {
   const top = latest.slice(0, 5);
   const stats = await listStats(top.map((c) => c.id));
   const started = startedCount > 0;
+  const waiting = latest.filter((c) => c.status === "awaiting_approval").length;
 
   const steps = [
     { done: !!provider, title: "Connect a mail provider", body: "SMTP or Amazon SES. Nothing is sent until you do.", href: "/settings", action: "Open Settings" },
@@ -65,6 +66,13 @@ export default async function Home() {
         }
         actions={<NewCampaignButton />}
       />
+
+      {waiting > 0 && (
+        <Link href="/campaigns?status=approval" className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] hover:underline">
+          <span className="font-semibold">{waiting === 1 ? "1 campaign waits for your approval" : `${waiting} campaigns wait for your approval`}</span>
+          <span className="text-muted">An agent asked to send. Nothing goes out until you approve.</span>
+        </Link>
+      )}
 
       {!started && (
         <Panel title="Get started" className="mb-5" flush>

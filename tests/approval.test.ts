@@ -1,0 +1,155 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { campaigns, sends } from "@/db/schema";
+import { resetDb } from "./helpers/db";
+import { makeContact, makeContacts } from "./helpers/factory";
+import { startFakeSmtp } from "./helpers/smtp";
+import { saveProvider } from "@/lib/providers";
+import { setStatus } from "@/lib/contacts/service";
+import { createCampaign, deleteCampaign, getCampaign, updateCampaign } from "@/lib/campaigns/service";
+import { runCampaign } from "@/lib/campaigns/send";
+import { approveRequest, declineRequest, requestSend, WAITING, withdrawRequest } from "@/lib/campaigns/approval";
+import { createKey, revokeKey } from "@/lib/mcp/keys";
+import { stopBoss } from "@/lib/queue";
+
+type Smtp = Awaited<ReturnType<typeof startFakeSmtp>>;
+const run = (id: string) => runCampaign(id, { sleep: async () => {} });
+
+describe("send requests", () => {
+  let smtp: Smtp;
+  let keyId: string;
+  beforeEach(async () => {
+    await resetDb();
+    keyId = (await createKey({ name: "Janus", access: "prepare" })).key.id;
+  });
+  afterEach(() => smtp?.stop());
+  afterAll(stopBoss);
+
+  async function provider() {
+    smtp = await startFakeSmtp();
+    await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+  }
+  async function draft(subject = "Hello") {
+    const c = await createCampaign("Test");
+    return updateCampaign(c.id, { subject, blocks: [{ id: "t", type: "text", text: "Hi {{first_name|there}}" }] });
+  }
+  const rows = (id: string) => db.select().from(sends).where(eq(sends.campaignId, id));
+
+  it("a request waits and sends nothing", async () => {
+    await provider();
+    await makeContacts(2);
+    const c = await draft();
+    expect(await requestSend(c.id, { keyId, note: "Winter letter, as discussed" })).toEqual({ ok: true, recipients: 2 });
+    const after = await getCampaign(c.id);
+    expect(after).toMatchObject({ status: "awaiting_approval", requestNote: "Winter letter, as discussed", requestedByKeyId: keyId, requestedRecipients: 2 });
+    expect(await rows(c.id)).toHaveLength(0);
+    await run(c.id);
+    expect(smtp.messages).toHaveLength(0);
+  });
+
+  it("refuses what the owner's own Send would refuse, and the campaign stays a draft", async () => {
+    await makeContact();
+    const c = await draft();
+    expect(await requestSend(c.id, { keyId })).toMatchObject({ ok: false }); // no provider
+    await provider();
+    const empty = await draft("");
+    expect(await requestSend(empty.id, { keyId })).toEqual({ ok: false, error: "Add a subject line." });
+    expect(await requestSend(c.id, { keyId, at: new Date(Date.now() - 60_000) })).toEqual({ ok: false, error: "Choose a time in the future." });
+    expect(await requestSend("00000000-0000-4000-8000-000000000000", { keyId })).toMatchObject({ ok: false });
+    for (const id of [c.id, empty.id]) expect((await getCampaign(id))?.status).toBe("draft");
+    await db.delete((await import("@/db/schema")).contacts);
+    expect(await requestSend(c.id, { keyId })).toMatchObject({ ok: false, error: expect.stringContaining("Nobody matches") });
+  });
+
+  it("a waiting campaign cannot be changed, deleted or requested again", async () => {
+    await provider();
+    await makeContact();
+    const c = await draft();
+    await requestSend(c.id, { keyId });
+    await expect(updateCampaign(c.id, { subject: "Changed" })).rejects.toThrow(WAITING);
+    await expect(deleteCampaign(c.id)).rejects.toThrow(WAITING);
+    expect(await requestSend(c.id, { keyId })).toMatchObject({ ok: false });
+    expect((await getCampaign(c.id))?.subject).toBe("Hello");
+  });
+
+  it("withdraw and decline turn it back into a draft", async () => {
+    await provider();
+    await makeContact();
+    const c = await draft();
+    await requestSend(c.id, { keyId });
+    expect(await withdrawRequest(c.id)).toEqual({ ok: true });
+    expect((await updateCampaign(c.id, { subject: "Changed" })).subject).toBe("Changed");
+    await requestSend(c.id, { keyId });
+    expect(await declineRequest(c.id, "Wrong list")).toEqual({ ok: true });
+    expect(await getCampaign(c.id)).toMatchObject({ status: "draft", declineReason: "Wrong list", requestedAt: null });
+    expect(await withdrawRequest(c.id)).toMatchObject({ ok: false });
+    expect(await approveRequest(c.id)).toMatchObject({ ok: false });
+    expect(smtp.messages).toHaveLength(0);
+  });
+
+  it("approval sends it", async () => {
+    await provider();
+    await makeContacts(2);
+    const c = await draft();
+    await requestSend(c.id, { keyId });
+    expect(await approveRequest(c.id)).toEqual({ ok: true, recipients: 2, scheduled: false });
+    await run(c.id);
+    expect(smtp.messages).toHaveLength(2);
+    expect((await getCampaign(c.id))?.status).toBe("sent");
+  });
+
+  it("an approved schedule reaches exactly the people the owner approved", async () => {
+    await provider();
+    const [a, b] = await makeContacts(2);
+    const c = await draft();
+    await requestSend(c.id, { keyId, at: new Date(Date.now() + 3600_000) });
+    expect(await approveRequest(c.id)).toEqual({ ok: true, recipients: 2, scheduled: true });
+    const approved = await getCampaign(c.id);
+    expect(approved?.status).toBe("scheduled");
+    expect(approved?.recipientsFixedAt).toBeInstanceOf(Date);
+    expect(await rows(c.id)).toHaveLength(2);
+
+    const late = await makeContact({ email: "late@example.com" });
+    await setStatus(b.id, "unsubscribed");
+    await db.update(campaigns).set({ scheduledAt: new Date(Date.now() - 60_000) }).where(eq(campaigns.id, c.id));
+    await run(c.id);
+    expect(smtp.messages.map((m) => m.to)).toEqual([a.email]);
+    const all = await rows(c.id);
+    expect(all.find((r) => r.email === late.email)).toBeUndefined();
+    expect(all.find((r) => r.email === b.email)?.status).toBe("skipped");
+    expect((await getCampaign(c.id))?.status).toBe("sent");
+  });
+
+  it("cancelling an approved schedule drops its fixed recipient list", async () => {
+    await provider();
+    await makeContacts(2);
+    const c = await draft();
+    await requestSend(c.id, { keyId, at: new Date(Date.now() + 3600_000) });
+    await approveRequest(c.id);
+    const { cancelCampaign } = await import("@/lib/campaigns/send");
+    await cancelCampaign(c.id);
+    expect(await getCampaign(c.id)).toMatchObject({ status: "draft", recipientsFixedAt: null });
+    expect(await rows(c.id)).toHaveLength(0);
+  });
+
+  it("when the requested time has passed, the owner chooses to send now", async () => {
+    await provider();
+    await makeContact();
+    const c = await draft();
+    await requestSend(c.id, { keyId, at: new Date(Date.now() + 3600_000) });
+    await db.update(campaigns).set({ requestedSendAt: new Date(Date.now() - 60_000) }).where(eq(campaigns.id, c.id));
+    expect(await approveRequest(c.id)).toEqual({ ok: false, error: "The requested time has passed. Send now or decline." });
+    expect((await getCampaign(c.id))?.status).toBe("awaiting_approval");
+    expect(await approveRequest(c.id, { sendNow: true })).toMatchObject({ ok: true, scheduled: false });
+  });
+
+  it("revoking the key that asked returns the campaign to draft", async () => {
+    await provider();
+    await makeContact();
+    const c = await draft();
+    await requestSend(c.id, { keyId });
+    await revokeKey(keyId);
+    expect((await getCampaign(c.id))?.status).toBe("draft");
+  });
+});

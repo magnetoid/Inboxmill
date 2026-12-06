@@ -1,4 +1,8 @@
 import Link from "next/link";
+import { ApprovalButtons } from "./approval";
+import { Preview } from "./edit/preview";
+import { countRecipients, parseFilter } from "@/lib/contacts/filter";
+import { listKeys } from "@/lib/mcp/keys";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
@@ -41,6 +45,50 @@ export default async function CampaignReport({ params, searchParams }: { params:
   const c = await getCampaign(id).catch(() => null);
   if (!c) notFound();
   if (c.status === "draft") redirect(`/campaigns/${id}/edit`);
+
+  if (c.status === "awaiting_approval") {
+    const filter = c.filter == null ? null : parseFilter(c.filter);
+    const [now, keys] = await Promise.all([countRecipients(filter), listKeys()]);
+    const asker = keys.find((k) => k.id === c.requestedByKeyId)?.name ?? "An agent";
+    const people = `${int(now)} ${now === 1 ? "person" : "people"}`;
+    const timePassed = !!c.requestedSendAt && c.requestedSendAt.getTime() <= Date.now();
+    return (
+      <>
+        <Link href="/campaigns?status=approval" className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink">
+          <ArrowLeft size={15} /> Campaigns
+        </Link>
+        <h1 className="mb-6 flex flex-wrap items-center gap-3 font-display text-[26px] font-semibold leading-tight tracking-tight">
+          {c.name} <Badge tone="wheat">Waiting for approval</Badge>
+        </h1>
+        <Panel className="mb-5">
+          <p className="font-semibold">{asker} asks to send this campaign.</p>
+          {c.requestNote && <p className="mt-1 text-[13.5px]">“{c.requestNote}”</p>}
+          <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-xl bg-mist p-4 text-[13px]">
+            <dt className="text-muted">Subject</dt>
+            <dd className="font-medium">{c.subject}</dd>
+            <dt className="text-muted">To</dt>
+            <dd className="font-medium">
+              {people} right now ({filter ? "a filter" : "everyone subscribed"})
+              {c.requestedRecipients != null && c.requestedRecipients !== now ? `. It was ${int(c.requestedRecipients)} when the agent asked.` : ""}
+            </dd>
+            <dt className="text-muted">When</dt>
+            <dd className="font-medium">{c.requestedSendAt ? dateTime(c.requestedSendAt) : "As soon as you approve"}</dd>
+            <dt className="text-muted">Asked</dt>
+            <dd className="font-medium">{c.requestedAt ? dateTime(c.requestedAt) : "–"}</dd>
+          </dl>
+          <p className="mt-3 text-[13px] text-muted">Nothing is sent and nothing can be changed until you decide. The people are fixed the moment you approve.</p>
+          <div className="mt-4">
+            <ApprovalButtons id={id} people={people} later={c.requestedSendAt ? dateTime(c.requestedSendAt) : null} timePassed={timePassed} />
+          </div>
+        </Panel>
+        <Panel>
+          <div className="h-[640px]">
+            <Preview mode={c.mode} blocks={c.blocks} html={c.html} previewText={c.previewText} subject={c.subject} />
+          </div>
+        </Panel>
+      </>
+    );
+  }
 
   const outcome = (OUTCOMES as readonly string[]).includes(sp.outcome ?? "") ? (sp.outcome as Outcome) : "all";
   const page = Math.max(1, Number(sp.page) || 1);

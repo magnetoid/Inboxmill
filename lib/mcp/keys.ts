@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { agentKeys } from "@/db/schema";
+import { agentKeys, campaigns } from "@/db/schema";
 
 export type AgentAccess = "read" | "prepare";
 export type AgentKey = { id: string; name: string; prefix: string; access: AgentAccess; createdAt: Date; lastUsedAt: Date | null; revokedAt: Date | null };
@@ -33,8 +33,15 @@ export async function verifyKey(secret: string | null | undefined): Promise<Agen
   return pick(row);
 }
 
+/** The key stops working at once. Sends it asked for and nobody approved yet go back to drafts. */
 export async function revokeKey(id: string): Promise<void> {
-  await db.update(agentKeys).set({ revokedAt: new Date() }).where(and(eq(agentKeys.id, id), isNull(agentKeys.revokedAt)));
+  await db.transaction(async (tx) => {
+    await tx.update(agentKeys).set({ revokedAt: new Date() }).where(and(eq(agentKeys.id, id), isNull(agentKeys.revokedAt)));
+    await tx
+      .update(campaigns)
+      .set({ status: "draft", requestedSendAt: null, requestNote: null, requestedAt: null, requestedRecipients: null, declineReason: "The key that asked for this send was revoked." })
+      .where(and(eq(campaigns.requestedByKeyId, id), eq(campaigns.status, "awaiting_approval")));
+  });
 }
 
 /** Newest first, revoked ones included. */

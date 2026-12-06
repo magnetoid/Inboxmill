@@ -5,7 +5,7 @@ import { countRecipients, parseFilter, recipientsWhere } from "@/lib/contacts/fi
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
-import { ALREADY_SENT, campaignHtml, getCampaign, NO_PROVIDER, type Campaign } from "./service";
+import { ALREADY_SENT, campaignHtml, getCampaign, NO_PROVIDER, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 5;
@@ -31,14 +31,26 @@ async function enqueueSend(campaignId: string, startAfter?: Date) {
   }
 }
 
-/** Fixes who gets the campaign and which links are tracked, and moves it to "sending". */
-async function freeze(tx: Tx, c: Campaign): Promise<number | null> {
+type From = ("draft" | "scheduled" | "awaiting_approval")[];
+const OWNER_START: From = ["draft", "scheduled"];
+
+/** Moves the campaign to "sending" and fixes who gets it, unless that was already fixed at approval. */
+async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START): Promise<number | null> {
   const [claimed] = await tx
     .update(campaigns)
     .set({ status: "sending", startedAt: new Date() })
-    .where(and(eq(campaigns.id, c.id), inArray(campaigns.status, ["draft", "scheduled"])))
+    .where(and(eq(campaigns.id, c.id), inArray(campaigns.status, from)))
     .returning({ id: campaigns.id });
   if (!claimed) return null;
+  if (c.recipientsFixedAt) {
+    const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(sends).where(eq(sends.campaignId, c.id));
+    return n.n;
+  }
+  return fixRecipients(tx, c);
+}
+
+/** Writes the recipient list and the tracked links. After this, nobody new joins the campaign. */
+async function fixRecipients(tx: Tx, c: Campaign): Promise<number> {
   const urls = extractLinks(await campaignHtml(c));
   if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
   const res = await tx.execute(
@@ -50,24 +62,49 @@ async function freeze(tx: Tx, c: Campaign): Promise<number | null> {
   return res.rowCount ?? 0;
 }
 
-export async function startCampaign(id: string, opts: { at?: Date } = {}): Promise<{ ok: true; recipients: number } | { ok: false; error: string }> {
-  const c = await getCampaign(id);
+/** Everything that must be true before a campaign can go out. Returns the recipient count, or why not. */
+export async function checkReady(c: Campaign | null, from: From, at?: Date): Promise<{ ok: true; recipients: number } | { ok: false; error: string }> {
   if (!c) return { ok: false, error: "This campaign no longer exists." };
-  if (c.status !== "draft" && c.status !== "scheduled") return { ok: false, error: ALREADY_SENT };
+  if (!from.includes(c.status as From[number])) return { ok: false, error: c.status === "awaiting_approval" ? WAITING : ALREADY_SENT };
   if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
   if (!c.subject.trim()) return { ok: false, error: "Add a subject line." };
   const recipients = await countRecipients(filterOf(c));
   if (recipients === 0) return { ok: false, error: "Nobody matches. Choose who gets this campaign." };
+  if (at && at.getTime() <= Date.now()) return { ok: false, error: "Choose a time in the future." };
+  return { ok: true, recipients };
+}
 
-  if (opts.at && opts.at.getTime() <= Date.now()) return { ok: false, error: "Choose a time in the future." };
+/**
+ * Starts or schedules a campaign. `from: "awaiting_approval"` is the owner approving an agent's request;
+ * with `fixRecipientsNow` the recipient list of a scheduled send is written at once instead of at send time.
+ */
+export async function startCampaign(
+  id: string,
+  opts: { at?: Date; fixRecipientsNow?: boolean; from?: "awaiting_approval" } = {},
+): Promise<{ ok: true; recipients: number } | { ok: false; error: string }> {
+  const from: From = opts.from ? [opts.from] : OWNER_START;
+  const c = await getCampaign(id);
+  const ready = await checkReady(c, from, opts.at);
+  if (!ready.ok || !c) return ready.ok ? { ok: false, error: ALREADY_SENT } : ready;
+
   if (opts.at) {
-    // Recipients are fixed when the job fires, so people who join before then are included.
-    await db.update(campaigns).set({ status: "scheduled", scheduledAt: opts.at }).where(eq(campaigns.id, id));
-    await enqueueSend(id, opts.at);
+    const at = opts.at;
+    const recipients = await db.transaction(async (tx) => {
+      const [claimed] = await tx
+        .update(campaigns)
+        .set({ status: "scheduled", scheduledAt: at, recipientsFixedAt: opts.fixRecipientsNow ? new Date() : null })
+        .where(and(eq(campaigns.id, id), inArray(campaigns.status, from)))
+        .returning({ id: campaigns.id });
+      if (!claimed) return null;
+      // Without fixRecipientsNow, recipients are fixed when the job fires, so people who join before then are included.
+      return opts.fixRecipientsNow ? fixRecipients(tx, c) : ready.recipients;
+    });
+    if (recipients === null) return { ok: false, error: ALREADY_SENT };
+    await enqueueSend(id, at);
     return { ok: true, recipients };
   }
 
-  const frozen = await db.transaction((tx) => freeze(tx, c));
+  const frozen = await db.transaction((tx) => freeze(tx, c, from));
   if (frozen === null) return { ok: false, error: ALREADY_SENT };
   await enqueueSend(id);
   return { ok: true, recipients: frozen };
@@ -84,7 +121,15 @@ export async function resumeCampaign(id: string): Promise<void> {
 }
 
 export async function cancelCampaign(id: string): Promise<void> {
-  await db.update(campaigns).set({ status: "draft", scheduledAt: null }).where(and(eq(campaigns.id, id), eq(campaigns.status, "scheduled")));
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(campaigns)
+      .set({ status: "draft", scheduledAt: null, recipientsFixedAt: null })
+      .where(and(eq(campaigns.id, id), eq(campaigns.status, "scheduled")))
+      .returning({ id: campaigns.id });
+    // A recipient list fixed at approval belongs to that approval; a later send starts fresh.
+    if (row) await tx.delete(sends).where(eq(sends.campaignId, id));
+  });
   await dropWaiting(JOBS.sendCampaign, id).catch((e) => console.error("[send] could not remove the scheduled job", id, e));
 }
 
