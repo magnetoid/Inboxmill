@@ -126,3 +126,51 @@ export const integrations: { name: string; kind: string; status: "Connected" | "
   { name: "Webhooks and API", kind: "Developers", status: "Connected", detail: "2 keys, 3 webhooks" },
   { name: "MCP server", kind: "Developers", status: "Connected", detail: "Lets AI agents run Inboxmill for you" },
 ];
+
+// ---- Dashboard series: 180 days ending 5 Dec 2026, so every range has a previous period to compare with
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const N = 180;
+const dayDate = (i: number) => new Date(Date.UTC(2026, 11, 5 - (N - 1 - i)));
+export const dayLabels = Array.from({ length: N }, (_, i) => {
+  const d = dayDate(i);
+  return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+});
+const shape = (i: number, base: number, amp: number, k: number, grow: number) => {
+  const weekend = dayDate(i).getUTCDay() % 6 === 0 ? 0.82 : 1;
+  const blackFriday = i >= N - 12 && i <= N - 8 ? 1.9 : 1;
+  return Math.round((base + amp * Math.sin(i / k) + (amp / 2) * Math.sin(i * 1.7) + i * grow) * weekend * blackFriday);
+};
+export const daily = {
+  store: Array.from({ length: N }, (_, i) => shape(i, 2500, 420, 5.1, 4.2)),
+  flows: Array.from({ length: N }, (_, i) => shape(i, 420, 90, 4.3, 1.9)),
+  campaigns: Array.from({ length: N }, (_, i) => shape(i, 260, 190, 2.1, 1.1)),
+  orders: Array.from({ length: N }, (_, i) => shape(i, 26, 7, 3.3, 0.11)),
+  recipients: Array.from({ length: N }, (_, i) => shape(i, 4300, 1900, 2.1, 9)),
+  subscribers: Array.from({ length: N }, (_, i) => 21480 + Math.round(i * 18.9 + 40 * Math.sin(i / 6))),
+};
+
+export const channelsSplit = [
+  { name: "Email flows", share: 0.47, color: "#2347e6" },
+  { name: "Email campaigns", share: 0.31, color: "#6f86f2" },
+  { name: "SMS", share: 0.14, color: "#e9a93a" },
+  { name: "Push", share: 0.05, color: "#1f8a5b" },
+  { name: "WhatsApp", share: 0.03, color: "#9aa6ba" },
+];
+
+export const weeklyGrowth = [
+  { week: "13 Oct", joined: 118, left: 21 },
+  { week: "20 Oct", joined: 131, left: 18 },
+  { week: "27 Oct", joined: 124, left: 26 },
+  { week: "3 Nov", joined: 149, left: 22 },
+  { week: "10 Nov", joined: 162, left: 31 },
+  { week: "17 Nov", joined: 205, left: 28 },
+  { week: "24 Nov", joined: 318, left: 47 },
+  { week: "1 Dec", joined: 241, left: 33 },
+];
+
+export const upcoming = [
+  { when: "Today, 16:00", name: "Gift guide for tea people", detail: "Email, sending now to 21,380", tone: "blue" as Tone },
+  { when: "Mon 8 Dec, 09:00", name: "Matcha restock alert", detail: "Push to 3,260 people", tone: "wheat" as Tone },
+  { when: "Fri 12 Dec", name: "Free shipping weekend", detail: "Email at each person's best time, 1,385 people", tone: "wheat" as Tone },
+  { when: "Every day", name: "Abandoned cart flow", detail: "About 95 people enter a day", tone: "leaf" as Tone },
+];

@@ -5,7 +5,7 @@ export function PageHeader({ title, lead, actions }: { title: string; lead?: str
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="font-display text-[28px] font-semibold leading-tight tracking-tight">{title}</h1>
+        <h1 className="font-display text-[26px] font-semibold leading-tight tracking-tight">{title}</h1>
         {lead && <p className="mt-1 max-w-[62ch] text-muted">{lead}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
@@ -27,7 +27,7 @@ export function Panel({
   flush?: boolean;
 }) {
   return (
-    <section className={`rounded-xl border border-line bg-surface ${className}`}>
+    <section className={`rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(20,33,61,0.04)] ${className}`}>
       {title && (
         <div className="flex items-center justify-between gap-3 px-5 pt-4">
           <h2 className="font-display text-base font-semibold">{title}</h2>

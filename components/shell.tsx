@@ -16,16 +16,26 @@ import {
   ChevronsUpDown,
 } from "lucide-react";
 
-const nav = [
-  { href: "/", label: "Home", icon: LayoutDashboard },
-  { href: "/campaigns", label: "Campaigns", icon: Send },
-  { href: "/flows", label: "Flows", icon: Workflow },
-  { href: "/audience", label: "Audience", icon: Users },
-  { href: "/forms", label: "Forms", icon: PanelsTopLeft },
-  { href: "/reports", label: "Reports", icon: ChartNoAxesCombined },
-  { href: "/copilot", label: "Copilot", icon: Sparkles },
-  { href: "/settings", label: "Settings", icon: Settings },
-];
+const groups = [
+  { label: null, items: [{ href: "/", label: "Home", icon: LayoutDashboard }] },
+  {
+    label: "Messages",
+    items: [
+      { href: "/campaigns", label: "Campaigns", icon: Send, count: "2 scheduled" },
+      { href: "/flows", label: "Flows", icon: Workflow, count: "4 live" },
+      { href: "/forms", label: "Forms", icon: PanelsTopLeft },
+    ],
+  },
+  {
+    label: "Customers",
+    items: [
+      { href: "/audience", label: "Audience", icon: Users, count: "24,860" },
+      { href: "/reports", label: "Reports", icon: ChartNoAxesCombined },
+    ],
+  },
+  { label: "Assistant", items: [{ href: "/copilot", label: "Copilot", icon: Sparkles, count: "3 ideas" }] },
+] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string }[] }[];
+const nav = [...groups.flatMap((g) => g.items), { href: "/settings", label: "Settings", icon: Settings }];
 
 function Logo() {
   return (
@@ -65,28 +75,51 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <ChevronsUpDown size={15} className="text-white/50" />
         </button>
 
-        <nav className="flex flex-1 flex-col gap-0.5" aria-label="Main">
-          {nav.map(({ href, label, icon: Icon }) => {
-            const active = isActive(href);
-            return (
-              <Link
-                key={href}
-                href={href}
-                aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13.5px] font-medium ${
-                  active ? "bg-white text-ink" : "text-white/72 hover:bg-white/8 hover:text-white"
-                }`}
-              >
-                <Icon size={17} strokeWidth={1.9} className={label === "Copilot" && !active ? "text-wheat" : ""} />
-                {label}
-              </Link>
-            );
-          })}
+        <nav className="flex flex-1 flex-col overflow-y-auto" aria-label="Main">
+          {groups.map((g) => (
+            <div key={g.label ?? "top"} className="mb-4">
+              {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/40">{g.label}</p>}
+              <div className="flex flex-col gap-0.5">
+                {g.items.map(({ href, label, icon: Icon, count }) => {
+                  const active = isActive(href);
+                  return (
+                    <Link
+                      key={href}
+                      href={href}
+                      aria-current={active ? "page" : undefined}
+                      className={`flex items-center gap-2.5 rounded-lg px-3 py-[7px] text-[13.5px] font-medium ${
+                        active ? "bg-white text-ink shadow-sm" : "text-white/72 hover:bg-white/8 hover:text-white"
+                      }`}
+                    >
+                      <Icon size={17} strokeWidth={1.9} className={label === "Copilot" && !active ? "text-wheat" : ""} />
+                      {label}
+                      {count && <span className={`num ml-auto text-[11.5px] font-normal ${active ? "text-muted" : "text-white/40"}`}>{count}</span>}
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
-        <div className="rounded-lg border border-white/12 p-3 text-xs text-white/65">
-          <p className="font-medium text-white">Self-hosted</p>
-          <p className="mt-0.5">Sending through your own Amazon SES. No contact limits.</p>
+        <Link
+          href="/settings"
+          aria-current={isActive("/settings") ? "page" : undefined}
+          className={`mb-3 flex items-center gap-2.5 rounded-lg px-3 py-[7px] text-[13.5px] font-medium ${
+            isActive("/settings") ? "bg-white text-ink" : "text-white/72 hover:bg-white/8 hover:text-white"
+          }`}
+        >
+          <Settings size={17} strokeWidth={1.9} /> Settings
+        </Link>
+
+        <div className="flex items-center gap-2.5 border-t border-white/10 px-2 pt-3">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-xs font-semibold text-white">MT</span>
+          <span className="min-w-0">
+            <span className="block truncate text-[13px] font-medium text-white">Marko T.</span>
+            <span className="flex items-center gap-1.5 text-[11.5px] text-white/50">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> Self-hosted, v0.1
+            </span>
+          </span>
         </div>
       </aside>
 
@@ -100,8 +133,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <input
               type="search"
               placeholder="Search contacts, campaigns, flows"
-              className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px] placeholder:text-muted"
+              className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-12 text-[13px] placeholder:text-muted"
             />
+            <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-line bg-surface px-1.5 text-[11px] font-medium text-muted">⌘K</kbd>
           </label>
           <div className="ml-auto flex items-center gap-2">
             <span className="hidden items-center gap-1.5 rounded-full bg-leaf-soft px-2.5 py-1 text-xs font-medium text-leaf lg:flex">
@@ -111,7 +145,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <button aria-label="Notifications" className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-mist">
               <Bell size={17} />
             </button>
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-ink text-xs font-semibold text-white">MT</span>
           </div>
         </header>
 
