@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRight, CalendarClock, Check, Plus, Sparkles } from "lucide-react";
 import { Badge, Button, Delta, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { Spark } from "@/components/charts";
+import { useOwner } from "@/components/shell";
 import { Funnel, GrowthBars, RevenueChart, Ring } from "@/components/dashboard-charts";
 import { campaigns, channelsSplit, daily, dayLabels, eur, flows, int, suggestions, upcoming, weeklyGrowth } from "@/lib/data";
 
@@ -35,6 +36,8 @@ function Kpi({ label, value, delta, trend, note }: { label: string; value: strin
 
 export default function Home() {
   const [days, setDays] = useState<number>(30);
+  const owner = useOwner();
+  const first = owner.name.split(/\s+/)[0];
   const last = <T,>(a: T[]) => a.slice(-days);
   const prev = <T,>(a: T[]) => a.slice(-days * 2, -days);
 
@@ -63,7 +66,7 @@ export default function Home() {
   return (
     <>
       <PageHeader
-        title="Good afternoon, Marko"
+        title={first ? `Hello, ${first}` : "Hello"}
         lead={`Inboxmill brought in ${eur(millNow)} of your ${eur(storeNow)} in sales over the last ${days} days.`}
         actions={
           <>

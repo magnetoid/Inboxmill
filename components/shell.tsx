@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { createContext, use, useState } from "react";
+import { signOutAction } from "@/app/(auth)/actions";
 import {
   LayoutDashboard,
   Send,
@@ -14,7 +16,13 @@ import {
   Search,
   Bell,
   ChevronsUpDown,
+  LogOut,
 } from "lucide-react";
+
+export type OwnerInfo = { name: string; email: string };
+const OwnerContext = createContext<OwnerInfo>({ name: "", email: "" });
+export const useOwner = () => use(OwnerContext);
+const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
 
 const groups = [
   { label: null, items: [{ href: "/", label: "Home", icon: LayoutDashboard }] },
@@ -56,11 +64,13 @@ function Logo() {
   );
 }
 
-export function Shell({ children }: { children: React.ReactNode }) {
+export function Shell({ children, owner }: { children: React.ReactNode; owner: OwnerInfo }) {
   const pathname = usePathname();
+  const [menu, setMenu] = useState(false);
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
   return (
+    <OwnerContext value={owner}>
     <div className="flex h-full">
       <aside className="hidden w-[232px] shrink-0 flex-col bg-ink px-3 py-4 md:flex">
         <div className="px-2 pb-5">
@@ -112,14 +122,28 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <Settings size={17} strokeWidth={1.9} /> Settings
         </Link>
 
-        <div className="flex items-center gap-2.5 border-t border-white/10 px-2 pt-3">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-xs font-semibold text-white">MT</span>
-          <span className="min-w-0">
-            <span className="block truncate text-[13px] font-medium text-white">Marko T.</span>
-            <span className="flex items-center gap-1.5 text-[11.5px] text-white/50">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> Self-hosted, v0.1
+        <div className="relative border-t border-white/10 pt-3">
+          {menu && (
+            <form action={signOutAction} className="absolute bottom-full left-0 right-0 mb-2 rounded-lg bg-white p-1 shadow-lg">
+              <p className="truncate px-3 py-1.5 text-xs text-muted">{owner.email}</p>
+              <button className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium text-ink hover:bg-mist">
+                <LogOut size={15} /> Sign out
+              </button>
+            </form>
+          )}
+          <button
+            onClick={() => setMenu((m) => !m)}
+            aria-expanded={menu}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-white/8"
+          >
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-xs font-semibold text-white">{initials(owner.name)}</span>
+            <span className="min-w-0">
+              <span className="block truncate text-[13px] font-medium text-white">{owner.name}</span>
+              <span className="flex items-center gap-1.5 text-[11.5px] text-white/50">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> Self-hosted, v0.1
+              </span>
             </span>
-          </span>
+          </button>
         </div>
       </aside>
 
@@ -168,5 +192,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
     </div>
+    </OwnerContext>
   );
 }
