@@ -40,6 +40,8 @@ export async function upsertContact(input: {
   tags?: string[];
   /** Where a new contact came from. Kept for good; never changed on an existing contact. */
   source?: string;
+  /** A new contact who still has to confirm by email. Ignored for an address that exists or is suppressed. */
+  pending?: boolean;
 }): Promise<{ contact: Contact; outcome: "added" | "updated" }> {
   const email = normalizeEmail(input.email);
   if (!email) throw new Error(INVALID_EMAIL);
@@ -63,7 +65,7 @@ export async function upsertContact(input: {
         lastName: input.lastName?.trim() || null,
         fields: input.fields ?? {},
         source: input.source?.slice(0, 300) || null,
-        status: sup ? sup.reason : "subscribed",
+        status: sup ? sup.reason : input.pending ? "pending" : "subscribed",
         statusChangedAt: sup ? new Date() : null,
       })
       .returning();
@@ -99,6 +101,8 @@ export async function setStatus(contactId: string, status: ContactStatus, opts: 
     if (c.status === "complained") throw new Error(COMPLAINED_LOCKED);
     if (!opts.byOwner) throw new Error("Only the owner can re-subscribe a contact.");
     await removeSuppression(c.email);
+  } else if (status === "pending") {
+    throw new Error("Only a website signup can put a contact in waiting.");
   } else {
     if (c.status === "complained" && status !== "complained") return; // a complaint is final
     await addSuppression(c.email, status, opts.campaignId);
@@ -159,5 +163,5 @@ export async function listFieldNames(): Promise<string[]> {
 export async function audienceCounts() {
   const r = await db.execute<{ status: string; n: number }>(sql`select status, count(*)::int as n from contacts group by status`);
   const by = Object.fromEntries(r.rows.map((x) => [x.status, x.n])) as Record<string, number>;
-  return { total: Object.values(by).reduce((a, b) => a + b, 0), subscribed: by.subscribed ?? 0, unsubscribed: by.unsubscribed ?? 0, bounced: by.bounced ?? 0, complained: by.complained ?? 0 };
+  return { total: Object.values(by).reduce((a, b) => a + b, 0), subscribed: by.subscribed ?? 0, unsubscribed: by.unsubscribed ?? 0, bounced: by.bounced ?? 0, complained: by.complained ?? 0, pending: by.pending ?? 0 };
 }

@@ -29,6 +29,13 @@
       "when": 1796587287075,
       "tag": "0003_conscious_ikaris",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796592787478,
+      "tag": "0004_last_ricochet",
+      "breakpoints": true
     }
   ]
 }

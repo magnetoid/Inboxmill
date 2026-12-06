@@ -18,7 +18,8 @@ export function decryptSecret(stored: string): string {
   return Buffer.concat([d.update(data), d.final()]).toString("utf8");
 }
 
-export type TokenPayload = { k: "o" | "c" | "u"; s: string; l?: string };
+/** o: open, c: click, u: unsubscribe, s: confirm a website signup (s is the contact), v: name a website visitor (s is the contact). */
+export type TokenPayload = { k: "o" | "c" | "u" | "s" | "v"; s: string; l?: string };
 
 const sign = (body: string) => createHmac("sha256", key("token")).update(body).digest().subarray(0, 16).toString("base64url");
 
@@ -39,7 +40,7 @@ export function verifyToken(token: string): TokenPayload | null {
   if (given.length !== want.length || !timingSafeEqual(given, want)) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
-    if ((p.k === "o" || p.k === "c" || p.k === "u") && typeof p.s === "string" && (p.l === undefined || typeof p.l === "string")) {
+    if ((p.k === "o" || p.k === "c" || p.k === "u" || p.k === "s" || p.k === "v") && typeof p.s === "string" && (p.l === undefined || typeof p.l === "string")) {
       return p.l === undefined ? { k: p.k, s: p.s } : { k: p.k, s: p.s, l: p.l };
     }
   } catch {}

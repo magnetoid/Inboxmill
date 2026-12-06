@@ -1,0 +1,95 @@
+import { desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { forms, type FormContent, type FormTrigger } from "@/db/schema";
+import { getActiveProviderRow } from "@/lib/providers";
+
+export type Form = typeof forms.$inferSelect;
+export type FormKind = Form["kind"];
+export type FormStatus = Form["status"];
+export const FORM_KINDS = ["popup", "slide_in", "bar", "embedded"] as const;
+export const NEEDS_PROVIDER = "Connect a mail provider in Settings first, or switch off “Confirm by email”.";
+
+const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a colour like #1f44d6.");
+const content = z.object({
+  heading: z.string().trim().max(120),
+  text: z.string().trim().max(500),
+  button: z.string().trim().min(1).max(40),
+  success: z.string().trim().min(1).max(300),
+  askFirstName: z.boolean(),
+  background: colour,
+  ink: colour,
+  accent: colour,
+});
+const trigger = z.object({
+  when: z.enum(["delay", "scroll", "exit"]),
+  seconds: z.number().int().min(0).max(600),
+  percent: z.number().int().min(1).max(100),
+  /** Empty means every page. Otherwise the page address must contain this text; * matches anything. */
+  pages: z.string().trim().max(200),
+  againAfterDays: z.number().int().min(0).max(365),
+});
+const tagList = z.array(z.string().trim().min(1).max(50)).max(20);
+
+export const defaultContent = (): FormContent => ({
+  heading: "Join our letter",
+  text: "New arrivals and offers, about twice a month. Unsubscribe any time.",
+  button: "Subscribe",
+  success: "Thank you. Check your inbox to confirm.",
+  askFirstName: false,
+  background: "#ffffff",
+  ink: "#14213d",
+  accent: "#1f44d6",
+});
+export const defaultTrigger = (): FormTrigger => ({ when: "delay", seconds: 5, percent: 50, pages: "", againAfterDays: 14 });
+
+export async function createForm(input: { name: string; kind: FormKind }): Promise<Form> {
+  const kind = z.enum(FORM_KINDS).parse(input.kind);
+  const [row] = await db
+    .insert(forms)
+    .values({ name: input.name.trim().slice(0, 120) || "Untitled form", kind, content: defaultContent(), trigger: defaultTrigger() })
+    .returning();
+  return row;
+}
+
+export async function getForm(id: string): Promise<Form | null> {
+  const [row] = await db.select().from(forms).where(eq(forms.id, id));
+  return row ?? null;
+}
+
+export const listForms = (): Promise<Form[]> => db.select().from(forms).orderBy(desc(forms.createdAt));
+export const listLiveForms = (): Promise<Form[]> => db.select().from(forms).where(eq(forms.status, "live")).orderBy(forms.createdAt);
+
+export type FormPatch = { name?: string; content?: unknown; trigger?: unknown; tags?: unknown; confirm?: boolean };
+
+/** Changes a form. Throws a zod error on values outside what the script can show. */
+export async function updateForm(id: string, patch: FormPatch): Promise<Form> {
+  const current = await getForm(id);
+  if (!current) throw new Error("This form no longer exists.");
+  const set: Partial<typeof forms.$inferInsert> = {};
+  if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 120) || "Untitled form";
+  if (patch.content !== undefined) set.content = content.parse(patch.content);
+  if (patch.trigger !== undefined) set.trigger = trigger.parse(patch.trigger);
+  if (patch.tags !== undefined) set.tags = [...new Set(tagList.parse(patch.tags))];
+  if (patch.confirm !== undefined) set.confirm = !!patch.confirm;
+  if (set.confirm === true && current.status === "live" && !(await getActiveProviderRow())) throw new Error(NEEDS_PROVIDER);
+  if (!Object.keys(set).length) return current;
+  const [row] = await db.update(forms).set(set).where(eq(forms.id, id)).returning();
+  return row;
+}
+
+export async function setFormStatus(id: string, status: "live" | "paused"): Promise<{ ok: true } | { ok: false; error: string }> {
+  const f = await getForm(id);
+  if (!f) return { ok: false, error: "This form no longer exists." };
+  // A live form that needs a confirmation email nobody can send would leave every signup waiting for good.
+  if (status === "live" && f.confirm && !(await getActiveProviderRow())) return { ok: false, error: NEEDS_PROVIDER };
+  await db.update(forms).set({ status }).where(eq(forms.id, id));
+  return { ok: true };
+}
+
+export async function deleteForm(id: string): Promise<void> {
+  await db.delete(forms).where(eq(forms.id, id));
+}
+
+/** What the script needs to show a form. Nothing else about the form leaves the app. */
+export const publicForm = (f: Form) => ({ id: f.id, kind: f.kind, content: f.content, trigger: f.trigger });

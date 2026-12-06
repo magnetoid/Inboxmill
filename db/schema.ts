@@ -5,7 +5,10 @@ const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 
-export const contactStatus = pgEnum("contact_status", ["subscribed", "unsubscribed", "bounced", "complained"]);
+export const contactStatus = pgEnum("contact_status", ["subscribed", "unsubscribed", "bounced", "complained", "pending"]);
+export const formKind = pgEnum("form_kind", ["popup", "slide_in", "bar", "embedded"]);
+export const formStatus = pgEnum("form_status", ["draft", "live", "paused"]);
+export const siteEventKind = pgEnum("site_event_kind", ["page_view", "product_view", "form_view", "form_submit"]);
 export const suppressionReason = pgEnum("suppression_reason", ["unsubscribed", "bounced", "complained"]);
 export const providerKind = pgEnum("provider_kind", ["smtp", "ses"]);
 export const campaignMode = pgEnum("campaign_mode", ["blocks", "html"]);
@@ -54,6 +57,8 @@ export const contacts = pgTable("contacts", {
   statusChangedAt: ts("status_changed_at"),
   /** Where the contact came from when it was not added by the owner, for example an agent key. */
   source: text("source"),
+  /** When the last "confirm your subscription" email went out, so the same address is not mailed again and again. */
+  confirmSentAt: ts("confirm_sent_at"),
   createdAt: createdAt(),
 });
 
@@ -175,6 +180,48 @@ export const events = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("events_campaign_kind").on(t.campaignId, t.kind), index("events_send").on(t.sendId)],
+);
+
+export type FormContent = { heading: string; text: string; button: string; success: string; askFirstName: boolean; background: string; ink: string; accent: string };
+export type FormTrigger = { when: "delay" | "scroll" | "exit"; seconds: number; percent: number; pages: string; againAfterDays: number };
+
+/** A signup form shown on the shop's website by the script. */
+export const forms = pgTable("forms", {
+  id: id(),
+  name: text("name").notNull(),
+  kind: formKind("kind").notNull(),
+  status: formStatus("status").notNull().default("draft"),
+  content: jsonb("content").$type<FormContent>().notNull(),
+  trigger: jsonb("trigger").$type<FormTrigger>().notNull(),
+  tags: jsonb("tags").$type<string[]>().notNull().default([]),
+  /** New people must click a link in an email before they are subscribed. */
+  confirm: boolean("confirm").notNull().default(true),
+  createdAt: createdAt(),
+});
+
+/** A browser on the shop's site. The id is made by the script and kept in a first-party cookie. */
+export const visitors = pgTable("visitors", {
+  id: uuid("id").primaryKey(),
+  contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "set null" }),
+  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type SiteProduct = { id?: string; name?: string; price?: number; url?: string; image?: string };
+export const siteEvents = pgTable(
+  "site_events",
+  {
+    id: id(),
+    visitorId: uuid("visitor_id").notNull().references(() => visitors.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "cascade" }),
+    kind: siteEventKind("kind").notNull(),
+    url: text("url").notNull(),
+    title: text("title"),
+    product: jsonb("product").$type<SiteProduct>(),
+    formId: uuid("form_id").references(() => forms.id, { onDelete: "set null" }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("site_events_contact").on(t.contactId, t.createdAt), index("site_events_visitor").on(t.visitorId), index("site_events_form").on(t.formId, t.kind), index("site_events_created").on(t.createdAt)],
 );
 
 export const imports = pgTable("imports", {
