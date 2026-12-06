@@ -118,9 +118,9 @@ Not offered: resume (it puts email back in motion, so the owner does it), delete
 - `contacts`: new column for where the contact came from (for example "Agent key: Janus, consent stated"), kept for good.
 - `campaigns`: new status `awaiting_approval`; new columns for requested time, request note, requesting key, requested at, decline reason.
 
-## Open question for the owner
+## Which agents can connect
 
-Access is by key in a request header. That works for Claude Code, Janus and any client built on the MCP SDKs. Claude on the web and its app connectors accept only OAuth sign-in or no sign-in for custom servers, as far as the reviewer and I know (not verified), so they could not connect with a key. If those must work, OAuth has to move from "non-goal" into this design, which is a noticeably bigger build.
+Decided by the owner: keys are enough. Access is by key in a request header, which works for Claude Code, Janus and any client built on the MCP SDKs. Clients that accept only OAuth sign-in for custom servers (Claude on the web, as far as known) are not served; OAuth stays a non-goal.
 
 ## Testing
 
