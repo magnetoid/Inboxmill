@@ -45,6 +45,7 @@ export default function Forms() {
   return (
     <>
       <PageHeader
+        preview
         title="Forms"
         lead="Popups, wheels, quizzes and signup boxes that turn shop visitors into contacts."
         actions={

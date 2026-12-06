@@ -113,9 +113,10 @@ export function Funnel({ steps }: { steps: { label: string; value: number; displ
   const H = 84;
   const mid = H / 2;
   const max = steps[0].value;
-  const half = (v: number) => Math.max(3, (Math.sqrt(v / max) * H) / 2);
+  const half = (v: number) => Math.max(3, (Math.sqrt(max ? v / max : 0) * H) / 2);
   const seg = W / steps.length;
   const tints = ["#2347e6", "#4a67ec", "#7389f1", "#9dadf5", "#e9a93a"];
+  const tint = (i: number) => (i === steps.length - 1 ? tints[4] : tints[i]);
 
   return (
     <div>
@@ -125,7 +126,7 @@ export function Funnel({ steps }: { steps: { label: string; value: number; displ
             <p className="text-xs text-muted">{s.label}</p>
             <p className="num mt-0.5 font-display text-[22px] font-semibold leading-tight tracking-tight">{s.display}</p>
             <p className="num mt-0.5 text-xs text-muted">
-              {i === 0 ? s.hint : <><span className="font-semibold text-ink">{((s.value / steps[i - 1].value) * 100).toFixed(1)}%</span> {s.hint}</>}
+              {i === 0 ? s.hint : <><span className="font-semibold text-ink">{steps[i - 1].value ? `${((s.value / steps[i - 1].value) * 100).toFixed(1)}%` : "–"}</span> {s.hint}</>}
             </p>
           </div>
         ))}
@@ -140,7 +141,7 @@ export function Funnel({ steps }: { steps: { label: string; value: number; displ
           return (
             <path
               key={s.label}
-              fill={tints[i]}
+              fill={tint(i)}
               d={`M${x0},${mid - a} C${x0 + c},${mid - a} ${x1 - c},${mid - b} ${x1},${mid - b} L${x1},${mid + b} C${x1 - c},${mid + b} ${x0 + c},${mid + a} ${x0},${mid + a} Z`}
             />
           );

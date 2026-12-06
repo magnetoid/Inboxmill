@@ -14,8 +14,6 @@ import {
   Sparkles,
   Settings,
   Search,
-  Bell,
-  ChevronsUpDown,
   LogOut,
 } from "lucide-react";
 
@@ -64,7 +62,7 @@ function Logo() {
   );
 }
 
-export function Shell({ children, owner }: { children: React.ReactNode; owner: OwnerInfo }) {
+export function Shell({ children, owner, sending }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean }) {
   const pathname = usePathname();
   const [menu, setMenu] = useState(false);
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
@@ -76,14 +74,6 @@ export function Shell({ children, owner }: { children: React.ReactNode; owner: O
         <div className="px-2 pb-5">
           <Logo />
         </div>
-
-        <button className="mb-4 flex items-center justify-between rounded-lg bg-white/7 px-3 py-2 text-left hover:bg-white/12">
-          <span>
-            <span className="block text-[13px] font-medium text-white">Fern &amp; Kettle</span>
-            <span className="block text-xs text-white/55">fernandkettle.shop</span>
-          </span>
-          <ChevronsUpDown size={15} className="text-white/50" />
-        </button>
 
         <nav className="flex flex-1 flex-col overflow-y-auto" aria-label="Main">
           {groups.map((g) => (
@@ -152,23 +142,28 @@ export function Shell({ children, owner }: { children: React.ReactNode; owner: O
           <div className="md:hidden">
             <span className="font-display text-lg font-semibold">Inboxmill</span>
           </div>
-          <label className="relative ml-auto hidden w-full max-w-sm sm:block md:ml-0">
+          <form action="/audience" className="relative ml-auto hidden w-full max-w-sm sm:block md:ml-0" role="search">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
               type="search"
-              placeholder="Search contacts, campaigns, flows"
-              className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-12 text-[13px] placeholder:text-muted"
+              name="q"
+              aria-label="Search contacts"
+              placeholder="Search contacts by name or email"
+              className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px] placeholder:text-muted"
             />
-            <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-line bg-surface px-1.5 text-[11px] font-medium text-muted">⌘K</kbd>
-          </label>
+          </form>
           <div className="ml-auto flex items-center gap-2">
-            <span className="hidden items-center gap-1.5 rounded-full bg-leaf-soft px-2.5 py-1 text-xs font-medium text-leaf lg:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-leaf" />
-              Sending healthy
-            </span>
-            <button aria-label="Notifications" className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-mist">
-              <Bell size={17} />
-            </button>
+            {sending ? (
+              <span className="hidden items-center gap-1.5 rounded-full bg-leaf-soft px-2.5 py-1 text-xs font-medium text-leaf lg:flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-leaf" />
+                Mail provider connected
+              </span>
+            ) : (
+              <Link href="/settings" className="hidden items-center gap-1.5 rounded-full bg-wheat-soft px-2.5 py-1 text-xs font-medium text-ink hover:underline lg:flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-wheat" />
+                Connect a mail provider
+              </Link>
+            )}
           </div>
         </header>
 

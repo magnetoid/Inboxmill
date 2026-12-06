@@ -128,6 +128,7 @@ export default function Flows() {
   return (
     <>
       <PageHeader
+        preview
         title="Flows"
         lead="Messages that send themselves when a shopper does something, or when Inboxmill predicts they will."
         actions={

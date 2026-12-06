@@ -89,6 +89,7 @@ export default function Copilot() {
   return (
     <div className="mx-auto flex max-w-[760px] flex-col">
       <PageHeader
+        preview
         title="Copilot"
         lead="Ask about your numbers, or hand over a job. Copilot drafts; you approve before anything is sent."
       />

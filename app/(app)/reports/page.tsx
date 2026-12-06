@@ -46,6 +46,7 @@ export default function Reports() {
   return (
     <>
       <PageHeader
+        preview
         title="Reports"
         lead="Who your customers are, and whether your messages reach them."
         actions={<Button kind="quiet">Export CSV</Button>}

@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 
-export function PageHeader({ title, lead, actions }: { title: string; lead?: string; actions?: ReactNode }) {
+export function PageHeader({ title, lead, actions, preview = false }: { title: string; lead?: string; actions?: ReactNode; preview?: boolean }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="font-display text-[26px] font-semibold leading-tight tracking-tight">{title}</h1>
+        <h1 className="flex flex-wrap items-center gap-2.5 font-display text-[26px] font-semibold leading-tight tracking-tight">
+          {title}
+          {preview && <PreviewMark />}
+        </h1>
         {lead && <p className="mt-1 max-w-[62ch] text-muted">{lead}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
@@ -19,8 +22,10 @@ export function Panel({
   children,
   className = "",
   flush = false,
+  preview = false,
 }: {
   title?: string;
+  preview?: boolean;
   aside?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -30,7 +35,10 @@ export function Panel({
     <section className={`rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(20,33,61,0.04)] ${className}`}>
       {title && (
         <div className="flex items-center justify-between gap-3 px-5 pt-4">
-          <h2 className="font-display text-base font-semibold">{title}</h2>
+          <h2 className="flex items-center gap-2 font-display text-base font-semibold">
+            {title}
+            {preview && <PreviewMark />}
+          </h2>
           {aside}
         </div>
       )}
@@ -112,3 +120,12 @@ export function Meter({ value, tone = "blue" }: { value: number; tone?: "blue" |
 
 export const th = "px-5 py-2.5 text-left text-xs font-medium text-muted";
 export const td = "px-5 py-3 align-middle";
+
+/** Marks example numbers on parts of the app that are not built yet. */
+export function PreviewMark() {
+  return (
+    <span title="Example numbers. This part is not built yet." className="cursor-help font-sans text-xs font-normal tracking-normal">
+      <Badge tone="wheat">Preview</Badge>
+    </span>
+  );
+}

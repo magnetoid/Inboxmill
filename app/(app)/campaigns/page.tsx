@@ -3,6 +3,7 @@ import { Mail } from "lucide-react";
 import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { requireOwner } from "@/lib/session";
 import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
+import { listStats } from "@/lib/campaigns/stats";
 import { NewCampaignButton, RowActions } from "./list-client";
 
 const tabs = [
@@ -28,6 +29,8 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
   const { status } = await searchParams;
   const tab = tabs.find((t) => t.key === status) ?? tabs[0];
   const rows = await listCampaigns(tab.statuses ? [...tab.statuses] : undefined);
+  const stats = await listStats(rows.map((r) => r.id));
+  const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "–");
 
   return (
     <>
@@ -70,7 +73,8 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
               <tbody className="divide-y divide-line">
                 {rows.map((c) => {
                   const [label, tone] = statusLabel[c.status];
-                  const editable = c.status === "draft" || c.status === "scheduled";
+                  const editable = c.status === "draft";
+                  const st = stats.get(c.id)!;
                   return (
                     <tr key={c.id} className="hover:bg-mist/50">
                       <td className={td}>
@@ -83,9 +87,9 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
                         </p>
                       </td>
                       <td className={td}><Badge tone={tone}>{label}</Badge></td>
-                      <td className={`${td} num text-right text-muted`}>–</td>
-                      <td className={`${td} num text-right text-muted`}>–</td>
-                      <td className={`${td} num text-right text-muted`}>–</td>
+                      <td className={`${td} num text-right`}>{st.recipients ? st.recipients.toLocaleString("en-IE") : <span className="text-muted">–</span>}</td>
+                      <td className={`${td} num text-right`}>{st.delivered ? pct(st.opened, st.delivered) : <span className="text-muted">–</span>}</td>
+                      <td className={`${td} num text-right`}>{st.delivered ? pct(st.clicked, st.delivered) : <span className="text-muted">–</span>}</td>
                       <td className={`${td} text-right`}><RowActions id={c.id} canDelete={c.status === "draft"} /></td>
                     </tr>
                   );
