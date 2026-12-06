@@ -18,13 +18,15 @@ function publicConfig(input: ProviderInput): Record<string, unknown> {
 
 /**
  * Saves the provider and makes it the active one. An empty password or secret key keeps
- * the one already saved for the same kind of provider.
+ * the one already saved for the same kind of provider; SMTP with no username saves without one.
  */
 export async function saveProvider(input: SaveInput): Promise<void> {
   const plain = input.kind === "smtp" ? input.password : input.secretAccessKey;
   await db.transaction(async (tx) => {
     let secret: string;
     if (plain) secret = encryptSecret(plain);
+    // An SMTP server with no username needs no login (a local relay, Mailpit).
+    else if (input.kind === "smtp" && !input.user) secret = encryptSecret("");
     else {
       const [current] = await tx.select().from(providers).where(eq(providers.active, true));
       if (current?.kind !== input.kind) throw new Error(input.kind === "smtp" ? "Enter the SMTP password." : "Enter the secret access key.");

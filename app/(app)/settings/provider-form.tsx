@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState, useTransition } from "react";
+import { startTransition, useActionState, useEffect, useState, useTransition } from "react";
 import { Pencil, Plug, X } from "lucide-react";
 import { saveProviderAction, sendTestEmailAction, type ProviderFormState } from "./actions";
 
@@ -69,7 +69,12 @@ function ProviderDialog({ saved, webhookUrl, onClose }: { saved: SavedProvider; 
   return (
     <div className="fixed inset-0 z-20 grid place-items-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
     <form
-      action={action}
+      // Submitted by hand, not as a form action: React would empty every field after a failed save.
+      onSubmit={(e) => {
+        e.preventDefault();
+        const data = new FormData(e.currentTarget);
+        startTransition(() => action(data));
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Mail provider"

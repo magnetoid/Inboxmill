@@ -1,0 +1,33 @@
+import { defineConfig } from "@playwright/test";
+
+// The end-to-end run uses its own database and port, so it never touches development data.
+export const E2E = {
+  port: 3998,
+  env: {
+    DATABASE_URL: process.env.E2E_DATABASE_URL ?? "postgres://localhost:5432/inboxmill_test",
+    APP_URL: "http://localhost:3998",
+    APP_SECRET: "e2e-secret-e2e-secret-e2e-secret-0123456789",
+  },
+};
+
+export default defineConfig({
+  testDir: "e2e",
+  timeout: 20 * 60_000,
+  expect: { timeout: 30_000 },
+  workers: 1,
+  fullyParallel: false,
+  reporter: "list",
+  globalSetup: "./e2e/global-setup.ts",
+  use: {
+    baseURL: E2E.env.APP_URL,
+    // Set E2E_CHROMIUM to use a browser that is already installed instead of Playwright's own.
+    launchOptions: { executablePath: process.env.E2E_CHROMIUM || undefined },
+  },
+  webServer: {
+    command: `pnpm exec next dev -p ${E2E.port}`,
+    url: `${E2E.env.APP_URL}/sign-in`,
+    env: E2E.env,
+    timeout: 5 * 60_000,
+    reuseExistingServer: false,
+  },
+});

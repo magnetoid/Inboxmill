@@ -1,0 +1,50 @@
+# Inboxmill with everything it needs. Copy .env.example to .env and fill it in first.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment: &app-env
+      DATABASE_URL: postgres://inboxmill:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/inboxmill
+      APP_URL: ${APP_URL:?Set APP_URL in .env}
+      APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    build: .
+    restart: unless-stopped
+    command: ["./node_modules/.bin/tsx", "worker/index.ts"]
+    environment: *app-env
+    depends_on:
+      app:
+        condition: service_started
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: inboxmill
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: inboxmill
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inboxmill -d inboxmill"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Catches every email so you can try Inboxmill without sending real mail.
+  # In Settings use SMTP server "mailpit", port 1025, no username or password.
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+volumes:
+  postgres-data:

@@ -108,6 +108,24 @@ describe("saveProvider", () => {
     expect(row.config).toMatchObject({ host: "smtp2.example.com" });
   });
 
+  it("saves an SMTP server that needs no login and sends through it", async () => {
+    const smtp = await startFakeSmtp();
+    try {
+      await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", ...from, ratePerSecond: 5 });
+      const active = await getActiveProvider();
+      expect((await active!.provider.send(mail("ana@example.com"))).ok).toBe(true);
+      expect(smtp.messages).toHaveLength(1);
+    } finally {
+      await smtp.stop();
+    }
+  });
+
+  it("asks for the password when a username is given without one", async () => {
+    await expect(
+      saveProvider({ kind: "smtp", host: "smtp.example.com", port: 587, secure: false, user: "u", password: "", ...from, ratePerSecond: 5 }),
+    ).rejects.toThrow("Enter the SMTP password.");
+  });
+
   it("returns null when nothing is connected", async () => {
     expect(await getActiveProvider()).toBeNull();
   });
