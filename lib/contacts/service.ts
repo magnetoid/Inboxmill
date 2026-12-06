@@ -38,6 +38,8 @@ export async function upsertContact(input: {
   lastName?: string | null;
   fields?: Record<string, string>;
   tags?: string[];
+  /** Where a new contact came from. Kept for good; never changed on an existing contact. */
+  source?: string;
 }): Promise<{ contact: Contact; outcome: "added" | "updated" }> {
   const email = normalizeEmail(input.email);
   if (!email) throw new Error(INVALID_EMAIL);
@@ -60,6 +62,7 @@ export async function upsertContact(input: {
         firstName: input.firstName?.trim() || null,
         lastName: input.lastName?.trim() || null,
         fields: input.fields ?? {},
+        source: input.source?.slice(0, 300) || null,
         status: sup ? sup.reason : "subscribed",
         statusChangedAt: sup ? new Date() : null,
       })

@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AgentKey } from "./keys";
 import { register } from "./tool";
+import { prepareTools } from "./tools-prepare";
 import { readTools } from "./tools-read";
 
 /** An MCP server for one request, acting for one key. */
@@ -13,6 +14,6 @@ export function buildServer(key: AgentKey): McpServer {
         "You cannot send to real people: call request_send and the owner approves or declines in Inboxmill. Start with get_overview.",
     },
   );
-  for (const def of readTools) register(server, key, def);
+  for (const def of [...readTools, ...prepareTools]) register(server, key, def);
   return server;
 }

@@ -1,0 +1,269 @@
+import { eq } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { contacts, user } from "@/db/schema";
+import { countRecipients } from "@/lib/contacts/filter";
+import { COMPLAINED_LOCKED, getContact, INVALID_EMAIL, normalizeEmail, setStatus, setTags, updateContactDetails, upsertContact } from "@/lib/contacts/service";
+import { upsertSavedFilter, getSavedFilter } from "@/lib/contacts/saved-filters";
+import { ALREADY_SENT, createCampaign, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
+import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
+import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
+import { parseBlocks } from "@/lib/email/blocks";
+import { idArg, tool, ToolError } from "./tool";
+import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
+
+/** Messages the app's own functions raise that are written for people, so an agent may see them as they are. */
+const PLAIN = new Set([INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, NO_PROVIDER, "This campaign no longer exists.", "Contact not found."]);
+async function plain<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof Error && PLAIN.has(e.message)) throw new ToolError(e.message);
+    throw e;
+  }
+}
+
+const name200 = z.string().trim().min(1).max(200);
+const tagsArg = z.array(z.string().trim().min(1).max(50)).max(50);
+const fieldsArg = z
+  .record(z.string().trim().min(1).max(100), z.string().max(1000))
+  .refine((f) => Object.keys(f).length <= 50, "At most 50 fields.")
+  .describe('Extra fields as text, for example { "country": "IE" }.');
+
+const BLOCKS_HELP =
+  'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center" }, { "type": "text", "text": "..." }, ' +
+  '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://..." }, { "type": "divider" }, ' +
+  '{ "type": "spacer", "size": "s" | "m" | "l" }. Links must start with http:// or https://. Personal fields such as {{first_name|there}} work in text.';
+
+function readBlocks(raw: unknown) {
+  if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCKS_HELP}`);
+  const withIds = raw.map((b, i) => (b && typeof b === "object" && !("id" in b) ? { ...b, id: `b${i + 1}` } : b));
+  try {
+    return parseBlocks(withIds);
+  } catch (e) {
+    const where = e instanceof z.ZodError && typeof e.issues[0]?.path[0] === "number" ? ` Block ${e.issues[0].path[0] + 1} is not valid.` : "";
+    throw new ToolError(`Those blocks are not valid.${where} ${BLOCKS_HELP}`);
+  }
+}
+
+async function mustGetContact(id: string) {
+  const c = await getContact(id);
+  if (!c) throw new ToolError("No contact with that id.");
+  return c;
+}
+
+export const prepareTools = [
+  tool({
+    name: "add_contact",
+    title: "Add a contact",
+    description:
+      "Adds one person, or updates name, fields and tags (tags are added) if the address exists. A new person needs consent: true, which states that they agreed to get email from this shop. " +
+      "Never changes whether an existing person is subscribed.",
+    access: "prepare",
+    input: {
+      email: z.string().trim().max(320),
+      first_name: z.string().trim().max(200).optional(),
+      last_name: z.string().trim().max(200).optional(),
+      tags: tagsArg.optional(),
+      fields: fieldsArg.optional(),
+      consent: z.boolean().optional().describe("true only if this person agreed to get email."),
+    },
+    summary: (a) => a.email.slice(0, 120),
+    async run(a, key) {
+      const email = normalizeEmail(a.email);
+      if (!email) throw new ToolError(INVALID_EMAIL);
+      const [existing] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, email));
+      if (!existing && a.consent !== true) throw new ToolError("Add consent: true to confirm this person agreed to get email.");
+      const r = await plain(() =>
+        upsertContact({ email, firstName: a.first_name, lastName: a.last_name, tags: a.tags, fields: a.fields, source: `Agent key: ${key.name}, consent stated` }),
+      );
+      return { outcome: r.outcome, contact: contactOut(await mustGetContact(r.contact.id)) };
+    },
+  }),
+  tool({
+    name: "update_contact",
+    title: "Update a contact",
+    description: "Changes a contact's name, or sets extra fields (fields you do not name stay as they are). Does not change the email address or status.",
+    access: "prepare",
+    input: { id: idArg("contact"), first_name: z.string().trim().max(200).optional(), last_name: z.string().trim().max(200).optional(), fields: fieldsArg.optional() },
+    summary: (a) => `contact ${a.id}`,
+    async run(a) {
+      const c = await mustGetContact(a.id);
+      const fields = { ...(c.fields as Record<string, string>), ...(a.fields ?? {}) };
+      if (Object.keys(fields).length > 50) throw new ToolError("A contact can have at most 50 extra fields.");
+      await updateContactDetails(c.id, { firstName: a.first_name ?? c.firstName, lastName: a.last_name ?? c.lastName, fields });
+      return contactOut(await mustGetContact(c.id));
+    },
+  }),
+  tool({
+    name: "set_contact_tags",
+    title: "Set a contact's tags",
+    description: "Replaces all tags on a contact with this list. An empty list removes every tag.",
+    access: "prepare",
+    input: { id: idArg("contact"), tags: tagsArg },
+    summary: (a) => `contact ${a.id}, ${a.tags.length} tags`,
+    async run(a) {
+      const c = await mustGetContact(a.id);
+      await setTags(c.id, a.tags);
+      return contactOut(await mustGetContact(c.id));
+    },
+  }),
+  tool({
+    name: "unsubscribe_contact",
+    title: "Unsubscribe a contact",
+    description: "Stops email to this person. This cannot be undone through an agent: only the owner can re-subscribe someone.",
+    access: "prepare",
+    input: { id: idArg("contact") },
+    summary: (a) => `contact ${a.id}`,
+    async run(a) {
+      const c = await mustGetContact(a.id);
+      await plain(() => setStatus(c.id, "unsubscribed"));
+      return contactOut(await mustGetContact(c.id));
+    },
+  }),
+  tool({
+    name: "save_filter",
+    title: "Save a filter",
+    description: "Saves a filter under a name. Give id to change an existing saved filter.",
+    access: "prepare",
+    input: { id: idArg("saved filter").optional(), name: name200, filter: filterArg },
+    summary: (a) => `"${a.name}"`,
+    async run(a) {
+      const filter = readFilter(a.filter);
+      if (a.id && !(await getSavedFilter(a.id))) throw new ToolError("No saved filter with that id.");
+      const id = await upsertSavedFilter({ id: a.id, name: a.name, filter });
+      return { id, name: a.name, filter, people: await countRecipients(filter) };
+    },
+  }),
+  tool({
+    name: "create_campaign",
+    title: "Create a campaign",
+    description: "Makes a new draft with a starter layout. Fill it in with update_campaign. Nothing is sent.",
+    access: "prepare",
+    input: { name: name200 },
+    summary: (a) => `"${a.name}"`,
+    run: async (a) => campaignOut(await createCampaign(a.name)),
+  }),
+  tool({
+    name: "update_campaign",
+    title: "Update a draft campaign",
+    description:
+      "Changes a draft: name, subject, preview text, content and audience. Content is either blocks (mode \"blocks\") or your own HTML (mode \"html\", which must contain {{unsubscribe_url}}). " +
+      "filter: null means everyone subscribed. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
+    access: "prepare",
+    input: {
+      id: idArg("campaign"),
+      name: name200.optional(),
+      subject: z.string().max(300).optional(),
+      preview_text: z.string().max(300).optional(),
+      mode: z.enum(["blocks", "html"]).optional(),
+      blocks: z.unknown().optional().describe(BLOCKS_HELP),
+      html: z.string().max(500_000).optional(),
+      filter: filterArg.nullable().optional(),
+    },
+    summary: (a) => `campaign ${a.id}: ${Object.keys(a).filter((k) => k !== "id" && (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
+    async run(a) {
+      await mustGetCampaign(a.id);
+      const blocks = a.blocks === undefined ? undefined : readBlocks(a.blocks);
+      const filter = a.filter === undefined ? undefined : a.filter === null ? null : readFilter(a.filter);
+      const c = await plain(() => updateCampaign(a.id, { name: a.name, subject: a.subject, previewText: a.preview_text, mode: a.mode, blocks, html: a.html, filter }));
+      return { ...campaignOut(c), people: await countRecipients(c.filter == null ? null : readFilter(c.filter)) };
+    },
+  }),
+  tool({
+    name: "duplicate_campaign",
+    title: "Duplicate a campaign",
+    description: "Makes a new draft with the same content and audience as an existing campaign.",
+    access: "prepare",
+    input: { id: idArg("campaign") },
+    summary: (a) => `campaign ${a.id}`,
+    async run(a) {
+      await mustGetCampaign(a.id);
+      return campaignOut(await duplicateCampaign(a.id));
+    },
+  }),
+  tool({
+    name: "send_test",
+    title: "Send a test to the owner",
+    description: "Sends one test copy of the campaign to the owner's own address, with sample personal fields. It cannot go to anyone else.",
+    access: "prepare",
+    input: { id: idArg("campaign") },
+    summary: (a) => `campaign ${a.id}`,
+    async run(a) {
+      await mustGetCampaign(a.id);
+      const [owner] = await db.select({ email: user.email }).from(user).orderBy(user.createdAt).limit(1);
+      if (!owner) throw new ToolError("Inboxmill has no owner account yet.");
+      const r = await sendTest(a.id, owner.email);
+      if (!r.ok) throw new ToolError(r.error === NO_PROVIDER ? NO_PROVIDER : "The mail provider did not accept the test email. The owner can check the provider in Settings.");
+      return { sent: true, to: "the owner" };
+    },
+  }),
+  tool({
+    name: "request_send",
+    title: "Ask the owner to send a campaign",
+    description:
+      "Asks the owner to send this draft, now or at send_at. Nothing is sent until the owner approves in Inboxmill, and the campaign cannot be changed while it waits. " +
+      "Read the answer later with get_campaign: status scheduled, sending or sent means approved; draft with a decline_reason means declined.",
+    access: "prepare",
+    input: {
+      id: idArg("campaign"),
+      send_at: z.string().max(40).optional().describe("When to send, as an ISO date and time with a time zone, for example 2027-03-01T09:00:00Z. Leave out to send as soon as it is approved."),
+      note: z.string().max(500).optional().describe("A short note for the owner: why this campaign, why now."),
+    },
+    summary: (a) => `campaign ${a.id}${a.send_at ? `, at ${a.send_at}` : ""}`,
+    async run(a, key) {
+      let at: Date | undefined;
+      if (a.send_at !== undefined) {
+        at = new Date(a.send_at);
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(a.send_at) || Number.isNaN(at.getTime()))
+          throw new ToolError("send_at must be a date and time with a time zone, for example 2027-03-01T09:00:00Z.");
+      }
+      await mustGetCampaign(a.id);
+      const r = await requestSend(a.id, { keyId: key.id, at, note: a.note });
+      if (!r.ok) throw new ToolError(r.error);
+      return { id: a.id, status: "awaiting_approval", recipients: r.recipients, requested_send_at: at?.toISOString() ?? null, note: "The owner now approves or declines in Inboxmill. Nothing has been sent." };
+    },
+  }),
+  tool({
+    name: "withdraw_send_request",
+    title: "Withdraw a send request",
+    description: "Takes back a request that still waits for approval. The campaign is a draft again and can be changed.",
+    access: "prepare",
+    input: { id: idArg("campaign") },
+    summary: (a) => `campaign ${a.id}`,
+    async run(a) {
+      await mustGetCampaign(a.id);
+      const r = await withdrawRequest(a.id);
+      if (!r.ok) throw new ToolError("This campaign is not waiting for approval.");
+      return campaignOut(await mustGetCampaign(a.id));
+    },
+  }),
+  tool({
+    name: "pause_campaign",
+    title: "Pause a campaign",
+    description: "Pauses a campaign that is sending. Only the owner can resume it.",
+    access: "prepare",
+    input: { id: idArg("campaign") },
+    summary: (a) => `campaign ${a.id}`,
+    async run(a, key) {
+      const c = await mustGetCampaign(a.id);
+      if (c.status !== "sending") throw new ToolError("Only a campaign that is sending can be paused.");
+      await pauseCampaign(a.id, `Paused by agent key "${key.name}".`);
+      return campaignOut(await mustGetCampaign(a.id));
+    },
+  }),
+  tool({
+    name: "cancel_schedule",
+    title: "Cancel a scheduled campaign",
+    description: "Turns a scheduled campaign back into a draft. To send it later, ask again with request_send.",
+    access: "prepare",
+    input: { id: idArg("campaign") },
+    summary: (a) => `campaign ${a.id}`,
+    async run(a) {
+      const c = await mustGetCampaign(a.id);
+      if (c.status !== "scheduled") throw new ToolError("Only a scheduled campaign can be cancelled.");
+      await cancelCampaign(a.id);
+      return campaignOut(await mustGetCampaign(a.id));
+    },
+  }),
+];

@@ -29,7 +29,10 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           contact={{ id: c.id, email: c.email, firstName: c.firstName ?? "", lastName: c.lastName ?? "", tags: c.tags, status: c.status, fields: c.fields }}
         />
       </Panel>
-      <p className="mt-3 text-xs text-muted">Added {c.createdAt.toLocaleDateString("en-IE", { day: "numeric", month: "long", year: "numeric" })}</p>
+      <p className="mt-3 text-xs text-muted">
+        Added {c.createdAt.toLocaleDateString("en-IE", { day: "numeric", month: "long", year: "numeric" })}
+        {c.source ? `. ${c.source}.` : ""}
+      </p>
     </div>
   );
 }
