@@ -1,0 +1,207 @@
+import { z } from "zod";
+import { countRecipients, parseFilter, type Filter } from "@/lib/contacts/filter";
+import { audienceCounts, getContact, listContacts, listFieldNames, listTagNames } from "@/lib/contacts/service";
+import { listSavedFilters } from "@/lib/contacts/saved-filters";
+import { campaignHtml, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
+import { campaignStats, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
+import { applyMerge } from "@/lib/email/merge";
+import { htmlToText } from "@/lib/email/render";
+import { getActiveProviderRow } from "@/lib/providers";
+import { idArg, PAGE_SIZE, pageArg, tool, ToolError } from "./tool";
+
+const FILTER_HELP =
+  'A filter: { "version": 1, "match": "all" | "any", "conditions": [ ... ] }. A condition is { "type": "tag", "op": "has" | "has_not", "tag": "vip" }, ' +
+  '{ "type": "field", "field": "country", "op": "equals" | "not_equals" | "contains", "value": "IE" }, { "type": "field", "field": "country", "op": "is_set" | "is_not_set" }, or another filter.';
+export const filterArg = z.unknown().describe(FILTER_HELP);
+
+export function readFilter(raw: unknown): Filter {
+  try {
+    return parseFilter(raw);
+  } catch {
+    throw new ToolError("That is not a valid filter.");
+  }
+}
+
+type ContactLike = { id: string; email: string; firstName: string | null; lastName: string | null; status: string; tags: string[]; fields: unknown; source?: string | null; createdAt: Date };
+export const contactOut = (c: ContactLike) => ({
+  id: c.id,
+  email: c.email,
+  first_name: c.firstName,
+  last_name: c.lastName,
+  status: c.status,
+  tags: c.tags,
+  fields: c.fields ?? {},
+  source: c.source ?? null,
+  added: c.createdAt.toISOString(),
+});
+
+const iso = (d: Date | null) => d?.toISOString() ?? null;
+export const campaignOut = (c: Campaign) => ({
+  id: c.id,
+  name: c.name,
+  status: c.status,
+  subject: c.subject,
+  preview_text: c.previewText,
+  mode: c.mode,
+  audience: c.filter == null ? "Everyone subscribed" : "A filter",
+  filter: c.filter ?? null,
+  scheduled_at: iso(c.scheduledAt),
+  started_at: iso(c.startedAt),
+  finished_at: iso(c.finishedAt),
+  pause_reason: c.pauseReason,
+  requested_send_at: iso(c.requestedSendAt),
+  requested_at: iso(c.requestedAt),
+  decline_reason: c.declineReason,
+});
+
+export async function mustGetCampaign(id: string): Promise<Campaign> {
+  const c = await getCampaign(id);
+  if (!c) throw new ToolError("No campaign with that id.");
+  return c;
+}
+
+const STATUSES = ["draft", "awaiting_approval", "scheduled", "sending", "paused", "sent", "cancelled"] as const;
+
+export const readTools = [
+  tool({
+    name: "get_overview",
+    title: "Overview",
+    description: "Start here. Audience counts, whether a mail provider is connected, how many campaigns wait for the owner's approval, and email numbers for the last 30 days.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      const [audience, provider, o, all] = await Promise.all([audienceCounts(), getActiveProviderRow(), overviewStats(30), listCampaigns(["awaiting_approval"])]);
+      return {
+        audience,
+        mail_provider_connected: !!provider,
+        campaigns_waiting_for_approval: all.length,
+        last_30_days: { sent: o.sent, delivered: o.delivered, opened: o.opened, clicked: o.clicked },
+        note: "You can prepare campaigns. Only the owner can send: use request_send and the owner approves in Inboxmill.",
+      };
+    },
+  }),
+  tool({
+    name: "search_contacts",
+    title: "Search contacts",
+    description: "Find contacts by text in name or email, by a filter, or both. Returns 50 per page, newest first.",
+    access: "read",
+    input: { query: z.string().max(200).optional().describe("Text to look for in email or name."), filter: filterArg.optional(), page: pageArg },
+    summary: (a) => [a.query ? `query "${a.query}"` : "", a.filter ? "with a filter" : "", a.page ? `page ${a.page}` : ""].filter(Boolean).join(", "),
+    async run(a) {
+      const r = await listContacts({ search: a.query, filter: a.filter == null ? null : readFilter(a.filter), page: a.page ?? 1, pageSize: PAGE_SIZE });
+      return { total: r.total, page: a.page ?? 1, page_size: PAGE_SIZE, contacts: r.rows.map(contactOut) };
+    },
+  }),
+  tool({
+    name: "get_contact",
+    title: "Get a contact",
+    description: "One contact with tags, extra fields and status (subscribed, unsubscribed, bounced or complained).",
+    access: "read",
+    input: { id: idArg("contact") },
+    summary: (a) => `contact ${a.id}`,
+    async run(a) {
+      const c = await getContact(a.id);
+      if (!c) throw new ToolError("No contact with that id.");
+      return contactOut(c);
+    },
+  }),
+  tool({
+    name: "list_tags",
+    title: "List tags",
+    description: "All tag names in use.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    run: async () => ({ tags: await listTagNames() }),
+  }),
+  tool({
+    name: "list_fields",
+    title: "List extra fields",
+    description: "Names of the extra fields contacts have, for use in filters and personal fields such as {{country}}.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    run: async () => ({ fields: await listFieldNames() }),
+  }),
+  tool({
+    name: "list_filters",
+    title: "List saved filters",
+    description: "Saved filters with how many subscribed people each matches right now.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    run: async () => ({ filters: (await listSavedFilters()).map((f) => ({ id: f.id, name: f.name, filter: f.filter, people: f.count })) }),
+  }),
+  tool({
+    name: "count_filter",
+    title: "Count who a filter matches",
+    description: "How many people would get a campaign with this filter: subscribed, not suppressed, and matching.",
+    access: "read",
+    input: { filter: filterArg },
+    summary: () => "a filter",
+    run: async (a) => ({ people: await countRecipients(readFilter(a.filter)) }),
+  }),
+  tool({
+    name: "list_campaigns",
+    title: "List campaigns",
+    description: "Campaigns, newest first, with status and numbers. Optionally only one status.",
+    access: "read",
+    input: { status: z.enum(STATUSES).optional() },
+    summary: (a) => (a.status ? `status ${a.status}` : ""),
+    async run(a) {
+      const rows = (await listCampaigns(a.status ? [a.status] : undefined)).slice(0, 200);
+      const stats = await listStats(rows.map((r) => r.id));
+      return { campaigns: rows.map((c) => ({ ...campaignOut(c), filter: undefined, numbers: stats.get(c.id) ?? null })) };
+    },
+  }),
+  tool({
+    name: "get_campaign",
+    title: "Get a campaign",
+    description: "One campaign: content (blocks or HTML), audience, status, numbers, and the state of a send request (waiting, or declined with the owner's reason).",
+    access: "read",
+    input: { id: idArg("campaign") },
+    summary: (a) => `campaign ${a.id}`,
+    async run(a) {
+      const c = await mustGetCampaign(a.id);
+      return { ...campaignOut(c), blocks: c.mode === "blocks" ? c.blocks : undefined, html: c.mode === "html" ? c.html : undefined, numbers: await campaignStats(c.id) };
+    },
+  }),
+  tool({
+    name: "preview_campaign",
+    title: "Preview a campaign",
+    description: "The email as a sample person (Alex) would get it: rendered HTML and plain text.",
+    access: "read",
+    input: { id: idArg("campaign") },
+    summary: (a) => `campaign ${a.id}`,
+    async run(a) {
+      const c = await mustGetCampaign(a.id);
+      const sample = { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} };
+      const html = applyMerge((await campaignHtml(c)).replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), sample, "html");
+      return { subject: applyMerge(c.subject, sample, "none"), html, text: htmlToText(html) };
+    },
+  }),
+  tool({
+    name: "get_campaign_report",
+    title: "Campaign report",
+    description: "Numbers for a campaign, the links people clicked, and the recipients with one outcome (50 per page).",
+    access: "read",
+    input: { id: idArg("campaign"), outcome: z.enum(OUTCOMES).optional().describe("Which recipients to list. Default: all."), page: pageArg },
+    summary: (a) => `campaign ${a.id}${a.outcome ? `, ${a.outcome}` : ""}`,
+    async run(a) {
+      const c = await mustGetCampaign(a.id);
+      const [numbers, links, recipients] = await Promise.all([campaignStats(c.id), linkStats(c.id), listRecipients(c.id, a.outcome ?? "all", a.page ?? 1, PAGE_SIZE)]);
+      return {
+        campaign: { id: c.id, name: c.name, status: c.status },
+        numbers,
+        links,
+        recipients: {
+          total: recipients.total,
+          page: a.page ?? 1,
+          page_size: PAGE_SIZE,
+          rows: recipients.rows.map((r) => ({ email: r.email, contact_id: r.contactId, status: r.status, error: r.error, sent_at: iso(r.sentAt), opened: r.opened, clicked: r.clicked })),
+        },
+      };
+    },
+  }),
+];

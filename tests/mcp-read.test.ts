@@ -1,0 +1,135 @@
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/db";
+import { agentActions } from "@/db/schema";
+import { resetDb } from "./helpers/db";
+import { makeContact, makeContacts } from "./helpers/factory";
+import { startFakeSmtp } from "./helpers/smtp";
+import { call, connect, rawPost } from "./helpers/mcp";
+import { createKey, revokeKey } from "@/lib/mcp/keys";
+import { allow, resetRateLimit } from "@/lib/mcp/rate-limit";
+import { saveProvider } from "@/lib/providers";
+import { createCampaign, updateCampaign } from "@/lib/campaigns/service";
+import { runCampaign, startCampaign } from "@/lib/campaigns/send";
+import { stopBoss } from "@/lib/queue";
+
+const READ_TOOLS = ["get_overview", "search_contacts", "get_contact", "list_tags", "list_fields", "list_filters", "count_filter", "list_campaigns", "get_campaign", "preview_campaign", "get_campaign_report"];
+const LEAK = /syntax|relation|drizzle|select |postgres|stack/i;
+
+describe("MCP endpoint", () => {
+  let secret: string;
+  let keyId: string;
+  let smtp: Awaited<ReturnType<typeof startFakeSmtp>> | undefined;
+  beforeEach(async () => {
+    await resetDb();
+    resetRateLimit();
+    const k = await createKey({ name: "Reader", access: "read" });
+    secret = k.secret;
+    keyId = k.key.id;
+  });
+  afterEach(() => smtp?.stop());
+  afterAll(stopBoss);
+
+  it("turns away anyone without a working key, saying nothing more", async () => {
+    const wrong = secret.slice(0, -1) + (secret.at(-1) === "A" ? "B" : "A");
+    const other = await createKey({ name: "Old", access: "read" });
+    await revokeKey(other.key.id);
+    for (const headers of [{} as Record<string, string>, { authorization: `Bearer ${wrong}` }, { authorization: `Bearer ${other.secret}` }, { authorization: secret }, { authorization: "Basic abc" }]) {
+      const res = await rawPost(headers);
+      expect(res.status).toBe(401);
+      expect(await res.text()).toBe('{"error":"Unauthorized"}');
+    }
+    expect((await rawPost({ authorization: `Bearer ${secret}` })).status).toBe(200);
+  });
+
+  it("offers the read tools", async () => {
+    const client = await connect(secret);
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    for (const n of READ_TOOLS) expect(names).toContain(n);
+    for (const t of (await client.listTools()).tools) expect(t.description?.length).toBeGreaterThan(10);
+  });
+
+  it("finds and reads contacts", async () => {
+    const ana = await makeContact({ email: "ana@example.com", firstName: "Ana", tags: ["vip"], fields: { country: "IE" } });
+    await makeContacts(3);
+    const client = await connect(secret);
+    const found = await call(client, "search_contacts", { query: "ana" });
+    expect(found.ok).toBe(true);
+    expect(found.data.total).toBe(1);
+    expect(found.data.contacts[0]).toMatchObject({ id: ana.id, email: "ana@example.com", first_name: "Ana", status: "subscribed", tags: ["vip"], fields: { country: "IE" } });
+    const vips = await call(client, "search_contacts", { filter: { version: 1, match: "all", conditions: [{ type: "tag", op: "has", tag: "vip" }] } });
+    expect(vips.data.total).toBe(1);
+    expect((await call(client, "get_contact", { id: ana.id })).data.email).toBe("ana@example.com");
+    const missing = await call(client, "get_contact", { id: "00000000-0000-4000-8000-000000000000" });
+    expect(missing).toMatchObject({ ok: false, text: "No contact with that id." });
+    expect((await call(client, "list_tags")).data.tags).toEqual(["vip"]);
+    expect((await call(client, "list_fields")).data.fields).toEqual(["country"]);
+    expect((await call(client, "get_overview")).data.audience).toMatchObject({ total: 4, subscribed: 4 });
+    expect((await call(client, "count_filter", { filter: { version: 1, match: "all", conditions: [{ type: "tag", op: "has", tag: "vip" }] } })).data.people).toBe(1);
+  });
+
+  it("answers odd input in plain words", async () => {
+    const client = await connect(secret);
+    for (const [name, args] of [
+      ["get_contact", { id: "x" }],
+      ["search_contacts", { page: -1 }],
+      ["search_contacts", { page: 10_000_000 }],
+      ["search_contacts", { query: "x".repeat(100_000) }],
+      ["count_filter", { filter: { nope: true } }],
+      ["get_campaign", { id: "'; drop table contacts; --" }],
+      ["no_such_tool", {}],
+    ] as const) {
+      const r = await call(client, name, args);
+      expect(r.ok, name).toBe(false);
+      expect(r.text.length, name).toBeGreaterThan(5);
+      expect(r.text, name).not.toMatch(LEAK);
+    }
+    expect((await call(client, "count_filter", { filter: { nope: true } })).text).toBe("That is not a valid filter.");
+  });
+
+  it("reads campaigns and their reports", async () => {
+    smtp = await startFakeSmtp();
+    await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+    await makeContacts(3);
+    const c = await createCampaign("Winter letter");
+    await updateCampaign(c.id, { subject: "Hello {{first_name|there}}", blocks: [{ id: "t", type: "text", text: "Three new teas." }] });
+    const client = await connect(secret);
+    expect((await call(client, "preview_campaign", { id: c.id })).data.html).toContain("Three new teas.");
+    await startCampaign(c.id);
+    await runCampaign(c.id, { sleep: async () => {} });
+
+    const list = await call(client, "list_campaigns", { status: "sent" });
+    expect(list.data.campaigns).toHaveLength(1);
+    expect(list.data.campaigns[0]).toMatchObject({ id: c.id, name: "Winter letter", status: "sent" });
+    const one = await call(client, "get_campaign", { id: c.id });
+    expect(one.data).toMatchObject({ subject: "Hello {{first_name|there}}", audience: "Everyone subscribed", numbers: { delivered: smtp.messages.length } });
+    const report = await call(client, "get_campaign_report", { id: c.id, outcome: "sent" });
+    expect(report.data.numbers.delivered).toBe(3);
+    expect(report.data.recipients.total).toBe(3);
+    expect(report.data.recipients.rows[0]).toHaveProperty("email");
+  });
+
+  it("records every call, also the refused ones", async () => {
+    const client = await connect(secret);
+    await call(client, "list_tags");
+    await call(client, "get_contact", { id: "00000000-0000-4000-8000-000000000000" });
+    const rows = await db.select().from(agentActions);
+    expect(rows.map((r) => [r.tool, r.ok, r.keyId]).sort()).toEqual([
+      ["get_contact", false, keyId],
+      ["list_tags", true, keyId],
+    ]);
+    expect(rows.find((r) => r.tool === "get_contact")?.error).toBe("No contact with that id.");
+  });
+
+  it("slows a key down after 120 requests in a minute", async () => {
+    const t0 = 1_000_000;
+    for (let i = 0; i < 120; i++) expect(allow("k", t0 + i)).toBe(true);
+    expect(allow("k", t0 + 500)).toBe(false);
+    expect(allow("other", t0 + 500)).toBe(true);
+    expect(allow("k", t0 + 60_001)).toBe(true);
+
+    resetRateLimit();
+    for (let i = 0; i < 120; i++) allow(keyId);
+    const res = await rawPost({ authorization: `Bearer ${secret}` });
+    expect(res.status).toBe(429);
+  });
+});

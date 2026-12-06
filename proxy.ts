@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
 
-const PUBLIC = [/^\/sign-in$/, /^\/setup$/, /^\/api\/auth\//, /^\/t\//, /^\/u\//, /^\/api\/unsubscribe\//, /^\/api\/webhooks\//];
+const PUBLIC = [/^\/sign-in$/, /^\/setup$/, /^\/api\/auth\//, /^\/t\//, /^\/u\//, /^\/api\/unsubscribe\//, /^\/api\/webhooks\//, /^\/api\/mcp$/];
 
 // Optimistic check only: is there a session cookie at all? requireOwner() does the real check.
 export function proxy(req: NextRequest) {
