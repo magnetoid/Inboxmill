@@ -26,6 +26,9 @@ const KINDS: [Condition["type"], string, () => Condition][] = [
   ["viewed_product", "Viewed a product", () => ({ type: "viewed_product", op: "has", text: "", days: 30 })],
   ["email", "Email activity", () => ({ type: "email", op: "opened", days: 30 })],
   ["added", "Added", () => ({ type: "added", op: "within", days: 30 })],
+  ["churn_risk", "Risk of losing them", () => ({ type: "churn_risk", risk: "high" })],
+  ["next_order", "Next order expected", () => ({ type: "next_order", days: 14 })],
+  ["expected_spend", "Expected spend", () => ({ type: "expected_spend", min: 100 })],
 ];
 const whole = (v: string, min: number) => Math.max(min, Math.round(Number(v) || 0));
 
@@ -164,6 +167,21 @@ function ConditionRow({ c, onChange, onRemove, fields, products }: { c: Conditio
           {pick("Rule", c.op, [["within", "in the last"], ["before", "more than"]], (op) => onChange({ ...c, op }))}
           <input aria-label="Days" type="number" min={1} max={3650} className={`${input} w-20`} value={c.days} onChange={(e) => onChange({ ...c, days: whole(e.target.value, 1) })} />
           <span className="text-[13px] text-muted">{c.op === "within" ? "days" : "days ago"}</span>
+        </>
+      )}
+      {c.type === "churn_risk" && pick("Risk", c.risk, [["high", "is high"], ["medium", "is medium"], ["low", "is low"]], (risk) => onChange({ ...c, risk }))}
+      {c.type === "next_order" && (
+        <>
+          <span className="text-[13px] text-muted">within</span>
+          <input aria-label="Days" type="number" min={1} max={3650} className={`${input} w-20`} value={c.days} onChange={(e) => onChange({ ...c, days: whole(e.target.value, 1) })} />
+          <span className="text-[13px] text-muted">days, or overdue</span>
+        </>
+      )}
+      {c.type === "expected_spend" && (
+        <>
+          <span className="text-[13px] text-muted">at least</span>
+          <input aria-label="Amount" type="number" min={0} className={`${input} w-24`} value={c.min} onChange={(e) => onChange({ ...c, min: Math.max(0, Number(e.target.value) || 0) })} />
+          <span className="text-[13px] text-muted">in the next 12 months</span>
         </>
       )}
       <button type="button" aria-label="Remove condition" onClick={onRemove} className="grid h-8 w-8 place-items-center rounded-md text-muted hover:bg-mist hover:text-stamp">

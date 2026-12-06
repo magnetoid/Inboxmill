@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 const id = () => uuid("id").primaryKey().defaultRandom();
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
@@ -326,6 +326,26 @@ export const orders = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("orders_contact").on(t.contactId, t.placedAt), index("orders_email").on(t.email), index("orders_placed").on(t.placedAt), index("orders_campaign").on(t.campaignId)],
+);
+
+/** What we expect of a customer, worked out from their paid orders. One row per contact who bought. */
+export const predictions = pgTable(
+  "predictions",
+  {
+    contactId: uuid("contact_id").primaryKey().references(() => contacts.id, { onDelete: "cascade" }),
+    orders: integer("orders").notNull(),
+    avgOrderCents: bigint("avg_order_cents", { mode: "number" }).notNull(),
+    /** Days between orders, the person's own pulled toward the shop's typical one. */
+    gapDays: doublePrecision("gap_days").notNull(),
+    lastOrderAt: timestamp("last_order_at", { withTimezone: true }).notNull(),
+    nextOrderAt: timestamp("next_order_at", { withTimezone: true }).notNull(),
+    /** low, medium or high: how likely they are not to order again */
+    risk: text("risk").notNull(),
+    /** Expected spend in the next 12 months. */
+    expectedCents: bigint("expected_cents", { mode: "number" }).notNull(),
+    computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("predictions_risk").on(t.risk), index("predictions_next").on(t.nextOrderAt)],
 );
 
 /** Small settings kept as one row each: "twilio", "quiet", "vapid". Secrets inside are encrypted. */

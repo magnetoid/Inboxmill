@@ -12,7 +12,13 @@ export type Condition =
   | { type: "visited"; op: "has" | "has_not"; days: number }
   | { type: "viewed_product"; op: "has" | "has_not"; text: string; days: number }
   | { type: "email"; op: "opened" | "clicked" | "not_opened"; days: number }
-  | { type: "added"; op: "within" | "before"; days: number };
+  | { type: "added"; op: "within" | "before"; days: number }
+  /** From the predictions: only people who bought have one. */
+  | { type: "churn_risk"; risk: "low" | "medium" | "high" }
+  /** The next order is expected within `days` from now. Overdue counts. */
+  | { type: "next_order"; days: number }
+  /** Expected spend in the next 12 months, in the shop's currency. */
+  | { type: "expected_spend"; min: number };
 export type Filter = { version: 1; match: "all" | "any"; conditions: (Condition | Filter)[] };
 
 const isGroup = (c: Condition | Filter): c is Filter => "conditions" in c;
@@ -35,6 +41,12 @@ function conditionInWords(c: Condition | Filter): string {
       return `${c.op === "has" ? "viewed" : "did not view"} a product with "${c.text}" in its name${lately(c.days)}`;
     case "email":
       return `${c.op === "opened" ? "opened an email" : c.op === "clicked" ? "clicked in an email" : "opened no email"}${lately(c.days)}`;
+    case "churn_risk":
+      return `are at ${c.risk} risk of not ordering again`;
+    case "next_order":
+      return `are expected to order within ${c.days} ${c.days === 1 ? "day" : "days"}`;
+    case "expected_spend":
+      return `are expected to spend at least ${c.min} in the next 12 months`;
     case "added":
       return c.op === "within" ? `was added${lately(c.days)}` : `was added more than ${c.days} ${c.days === 1 ? "day" : "days"} ago`;
   }

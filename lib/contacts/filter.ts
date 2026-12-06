@@ -25,6 +25,9 @@ const conditionSchema = z.union([
   z.object({ type: z.literal("viewed_product"), op: z.enum(["has", "has_not"]), text: z.string().trim().min(1).max(100), days: daysArg }).strict(),
   z.object({ type: z.literal("email"), op: z.enum(["opened", "clicked", "not_opened"]), days: daysArg }).strict(),
   z.object({ type: z.literal("added"), op: z.enum(["within", "before"]), days: daysArg }).strict(),
+  z.object({ type: z.literal("churn_risk"), risk: z.enum(["low", "medium", "high"]) }).strict(),
+  z.object({ type: z.literal("next_order"), days: daysArg }).strict(),
+  z.object({ type: z.literal("expected_spend"), min: z.number().min(0).max(1_000_000_000_000) }).strict(),
 ]);
 
 const filterSchema: z.ZodType<Filter> = z.lazy(() =>
@@ -82,6 +85,12 @@ function activitySql(c: Exclude<Condition, { type: "field" } | { type: "tag" }>)
       // A click proves the email was opened, even when the open itself was not seen.
       return c.op === "clicked" ? did(sql`'click'`) : not(c.op === "opened", did(sql`'open', 'click'`));
     }
+    case "churn_risk":
+      return sql`exists (select 1 from predictions p where p.contact_id = ${contacts.id} and p.risk = ${c.risk})`;
+    case "next_order":
+      return sql`exists (select 1 from predictions p where p.contact_id = ${contacts.id} and p.next_order_at <= now() + make_interval(days => ${c.days}))`;
+    case "expected_spend":
+      return sql`exists (select 1 from predictions p where p.contact_id = ${contacts.id} and p.expected_cents >= ${Math.round(c.min * 100)})`;
     case "added":
       return c.op === "within" ? sql`${contacts.createdAt} > now() - make_interval(days => ${c.days})` : sql`${contacts.createdAt} <= now() - make_interval(days => ${c.days})`;
   }

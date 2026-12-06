@@ -8,6 +8,7 @@ import { getShop } from "@/lib/shop/connection";
 import { syncShop } from "@/lib/shop/sync";
 import { enqueue } from "@/lib/queue";
 import { advanceFlows, enterWinback } from "@/lib/flows/engine";
+import { computePredictions } from "@/lib/predictions/compute";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
 
@@ -32,6 +33,8 @@ export const handlers: Handlers = {
     const now = new Date();
     // Whatever a webhook missed is picked up every 15 minutes.
     if (now.getUTCMinutes() % 15 === 0 && (await getShop())) await enqueue(JOBS.shopSync, {}).catch(() => {});
+    // Predictions follow the orders: a few minutes after each regular shop check.
+    if (now.getUTCMinutes() % 15 === 5) await computePredictions().catch((e) => console.error("[predictions] failed", e instanceof Error ? e.message : e));
     if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) {
       await pruneActions();
       await pruneSiteEvents();

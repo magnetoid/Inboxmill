@@ -16,6 +16,7 @@ import { applyMerge } from "@/lib/email/merge";
 import { htmlToText } from "@/lib/email/render";
 import { getActiveProviderRow } from "@/lib/providers";
 import { idArg, PAGE_SIZE, pageArg, tool, ToolError } from "./tool";
+import { getPrediction } from "@/lib/predictions/compute";
 
 const FILTER_HELP =
   'A filter: { "version": 1, "match": "all" | "any", "conditions": [ ... ] }. A condition is { "type": "tag", "op": "has" | "has_not", "tag": "vip" }, ' +
@@ -34,7 +35,7 @@ export function readFilter(raw: unknown): Filter {
   }
 }
 
-type ContactLike = { id: string; email: string; firstName: string | null; lastName: string | null; status: string; tags: string[]; fields: unknown; source?: string | null; createdAt: Date };
+type ContactLike = { id: string; email: string; firstName: string | null; lastName: string | null; status: string; tags: string[]; fields: unknown; source?: string | null; createdAt: Date; phone?: string | null; smsConsentAt?: Date | null; whatsappConsentAt?: Date | null };
 export const contactOut = (c: ContactLike) => ({
   id: c.id,
   email: c.email,
@@ -44,6 +45,9 @@ export const contactOut = (c: ContactLike) => ({
   tags: c.tags,
   fields: c.fields ?? {},
   source: c.source ?? null,
+  phone: c.phone ?? null,
+  sms_consent: !!c.smsConsentAt,
+  whatsapp_consent: !!c.whatsappConsentAt,
   added: c.createdAt.toISOString(),
 });
 
@@ -109,15 +113,16 @@ export const readTools = [
   tool({
     name: "get_contact",
     title: "Get a contact",
-    description: "One contact with tags, extra fields, number of paid orders, money spent, and status (subscribed, pending while a website signup waits for confirmation, unsubscribed, bounced or complained).",
+    description: "One contact with tags, extra fields, number of paid orders, money spent, and status (subscribed, pending while a website signup waits for confirmation, unsubscribed, bounced or complained). For people who bought, also a prediction: when the next order is expected, the risk of losing them, and expected spend. It is arithmetic on their order history, rough when based on one or two orders.",
     access: "read",
     input: { id: idArg("contact") },
     summary: (a) => `contact ${a.id}`,
     async run(a) {
       const c = await getContact(a.id);
       if (!c) throw new ToolError("No contact with that id.");
-      const bought = await contactOrders(c.id, 1);
-      return { ...contactOut(c), orders: bought.count, spent: bought.spentCents / 100, currency: bought.currency };
+      const [bought, p] = await Promise.all([contactOrders(c.id, 1), getPrediction(c.id)]);
+      const prediction = p && { next_order_expected: p.nextOrderAt.toISOString(), days_between_orders: Math.round(p.gapDays), risk_of_losing: p.risk, expected_spend_next_12_months: p.expectedCents / 100, based_on_orders: p.orders };
+      return { ...contactOut(c), orders: bought.count, spent: bought.spentCents / 100, currency: bought.currency, prediction };
     },
   }),
   tool({
