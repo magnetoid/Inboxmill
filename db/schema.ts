@@ -1,0 +1,152 @@
+import { sql } from "drizzle-orm";
+import { boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+
+const id = () => uuid("id").primaryKey().defaultRandom();
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const ts = (name: string) => timestamp(name, { withTimezone: true });
+
+export const contactStatus = pgEnum("contact_status", ["subscribed", "unsubscribed", "bounced", "complained"]);
+export const suppressionReason = pgEnum("suppression_reason", ["unsubscribed", "bounced", "complained"]);
+export const providerKind = pgEnum("provider_kind", ["smtp", "ses"]);
+export const campaignMode = pgEnum("campaign_mode", ["blocks", "html"]);
+export const campaignStatus = pgEnum("campaign_status", ["draft", "scheduled", "sending", "paused", "sent", "cancelled"]);
+export const sendStatus = pgEnum("send_status", [
+  "queued", "sending", "handing", "sent", "failed", "unconfirmed", "skipped", "bounced", "complained",
+]);
+export const eventKind = pgEnum("event_kind", ["open", "click", "unsubscribe", "bounce", "complaint"]);
+export const importStatus = pgEnum("import_status", ["queued", "running", "done", "failed"]);
+
+export const contacts = pgTable("contacts", {
+  id: id(),
+  email: text("email").notNull().unique(),
+  firstName: text("first_name"),
+  lastName: text("last_name"),
+  fields: jsonb("fields").$type<Record<string, string>>().notNull().default({}),
+  status: contactStatus("status").notNull().default("subscribed"),
+  statusChangedAt: ts("status_changed_at"),
+  createdAt: createdAt(),
+});
+
+export const tags = pgTable("tags", { id: id(), name: text("name").notNull().unique(), createdAt: createdAt() });
+
+export const contactTags = pgTable(
+  "contact_tags",
+  {
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    tagId: uuid("tag_id").notNull().references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.contactId, t.tagId] })],
+);
+
+export const campaigns = pgTable("campaigns", {
+  id: id(),
+  name: text("name").notNull(),
+  subject: text("subject").notNull().default(""),
+  previewText: text("preview_text").notNull().default(""),
+  mode: campaignMode("mode").notNull().default("blocks"),
+  blocks: jsonb("blocks").$type<unknown[]>().notNull().default([]),
+  html: text("html").notNull().default(""),
+  filter: jsonb("filter").$type<unknown>(),
+  status: campaignStatus("status").notNull().default("draft"),
+  scheduledAt: ts("scheduled_at"),
+  startedAt: ts("started_at"),
+  finishedAt: ts("finished_at"),
+  createdAt: createdAt(),
+});
+
+export const suppressions = pgTable("suppressions", {
+  email: text("email").primaryKey(),
+  reason: suppressionReason("reason").notNull(),
+  campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "set null" }),
+  createdAt: createdAt(),
+});
+
+export const savedFilters = pgTable("saved_filters", {
+  id: id(),
+  name: text("name").notNull(),
+  filter: jsonb("filter").$type<unknown>().notNull(),
+  createdAt: createdAt(),
+});
+
+export const providers = pgTable(
+  "providers",
+  {
+    id: id(),
+    kind: providerKind("kind").notNull(),
+    config: jsonb("config").$type<Record<string, unknown>>().notNull().default({}),
+    secret: text("secret").notNull(),
+    fromName: text("from_name").notNull(),
+    fromEmail: text("from_email").notNull(),
+    ratePerSecond: integer("rate_per_second").notNull().default(10),
+    active: boolean("active").notNull().default(false),
+    lastNotificationAt: ts("last_notification_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("providers_one_active").on(t.active).where(sql`${t.active} = true`)],
+);
+
+export const sends = pgTable(
+  "sends",
+  {
+    id: id(),
+    campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "set null" }),
+    email: text("email").notNull(),
+    status: sendStatus("status").notNull().default("queued"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: ts("next_attempt_at"),
+    claimedAt: ts("claimed_at"),
+    handedAt: ts("handed_at"),
+    sentAt: ts("sent_at"),
+    providerMessageId: text("provider_message_id"),
+    error: text("error"),
+    firstOpenedAt: ts("first_opened_at"),
+    firstClickedAt: ts("first_clicked_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("sends_campaign_email").on(t.campaignId, t.email),
+    index("sends_campaign_status").on(t.campaignId, t.status, t.nextAttemptAt),
+    index("sends_provider_message").on(t.providerMessageId),
+  ],
+);
+
+export const links = pgTable(
+  "links",
+  {
+    id: id(),
+    campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("links_campaign_url").on(t.campaignId, t.url)],
+);
+
+export const events = pgTable(
+  "events",
+  {
+    id: id(),
+    sendId: uuid("send_id").references(() => sends.id, { onDelete: "cascade" }),
+    campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "cascade" }),
+    kind: eventKind("kind").notNull(),
+    linkId: uuid("link_id").references(() => links.id, { onDelete: "set null" }),
+    meta: jsonb("meta").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [index("events_campaign_kind").on(t.campaignId, t.kind)],
+);
+
+export const imports = pgTable("imports", {
+  id: id(),
+  status: importStatus("status").notNull().default("queued"),
+  fileName: text("file_name").notNull(),
+  mapping: jsonb("mapping").$type<Record<string, unknown>>().notNull(),
+  csv: text("csv").notNull(),
+  total: integer("total").notNull().default(0),
+  added: integer("added").notNull().default(0),
+  updated: integer("updated").notNull().default(0),
+  skipped: integer("skipped").notNull().default(0),
+  skipReasons: jsonb("skip_reasons").$type<Record<string, number>>().notNull().default({}),
+  error: text("error"),
+  createdAt: createdAt(),
+});
