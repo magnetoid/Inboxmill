@@ -1,0 +1,95 @@
+import { desc, eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { campaigns } from "@/db/schema";
+import { parseFilter } from "@/lib/contacts/filter";
+import { parseBlocks, type Block } from "@/lib/email/blocks";
+import { renderBlocks } from "@/lib/email/render";
+import { prepareForRecipient } from "@/lib/email/tracking";
+import { getActiveProvider, type SendResult } from "@/lib/providers";
+
+export type CampaignStatus = (typeof campaigns.$inferSelect)["status"];
+export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks"> & { blocks: Block[] };
+type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter">>;
+
+export const ALREADY_SENT = "This campaign has already been sent and cannot be changed.";
+export const NO_PROVIDER = "Connect a mail provider in Settings first.";
+const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
+
+const starter = (): Block[] => [{ id: crypto.randomUUID().slice(0, 8), type: "text", text: "Hi {{first_name|there}},\n\nWrite your message here." }];
+const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[] });
+
+export async function getCampaign(id: string): Promise<Campaign | null> {
+  const [row] = await db.select().from(campaigns).where(eq(campaigns.id, id));
+  return row ? toCampaign(row) : null;
+}
+
+async function mustGet(id: string) {
+  const c = await getCampaign(id);
+  if (!c) throw new Error("This campaign no longer exists.");
+  return c;
+}
+
+export async function createCampaign(name: string): Promise<Campaign> {
+  const [row] = await db
+    .insert(campaigns)
+    .values({ name: name.trim().slice(0, 200) || "Untitled campaign", blocks: starter() })
+    .returning();
+  return toCampaign(row);
+}
+
+export async function updateCampaign(id: string, patch: Patch): Promise<Campaign> {
+  const c = await mustGet(id);
+  if (!EDITABLE.includes(c.status)) throw new Error(ALREADY_SENT);
+  const set: Partial<typeof campaigns.$inferInsert> = {};
+  if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 200) || "Untitled campaign";
+  if (patch.subject !== undefined) set.subject = patch.subject.slice(0, 300);
+  if (patch.previewText !== undefined) set.previewText = patch.previewText.slice(0, 300);
+  if (patch.mode !== undefined) set.mode = patch.mode === "html" ? "html" : "blocks";
+  if (patch.blocks !== undefined) set.blocks = parseBlocks(patch.blocks);
+  if (patch.html !== undefined) set.html = patch.html.slice(0, 1_000_000);
+  if (patch.filter !== undefined) set.filter = patch.filter === null ? null : parseFilter(patch.filter);
+  if (!Object.keys(set).length) return c;
+  const [row] = await db.update(campaigns).set(set).where(eq(campaigns.id, id)).returning();
+  return toCampaign(row);
+}
+
+export async function duplicateCampaign(id: string): Promise<Campaign> {
+  const c = await mustGet(id);
+  const [row] = await db
+    .insert(campaigns)
+    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, filter: c.filter })
+    .returning();
+  return toCampaign(row);
+}
+
+export async function deleteCampaign(id: string): Promise<void> {
+  const c = await mustGet(id);
+  if (c.status !== "draft") throw new Error("Only drafts can be deleted.");
+  await db.delete(campaigns).where(eq(campaigns.id, id));
+}
+
+export async function listCampaigns(status?: CampaignStatus | CampaignStatus[]): Promise<Campaign[]> {
+  const q = db.select().from(campaigns);
+  const rows = await (status ? q.where(inArray(campaigns.status, Array.isArray(status) ? status : [status])) : q).orderBy(desc(campaigns.createdAt));
+  return rows.map(toCampaign);
+}
+
+/** The campaign's HTML before personal fields and tracking are added. */
+export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText">): Promise<string> {
+  return c.mode === "html" ? c.html : renderBlocks(c.blocks, { previewText: c.previewText });
+}
+
+/** Sends one copy to `to` with sample personal fields. Writes nothing to the database. */
+export async function sendTest(campaignId: string, to: string): Promise<SendResult> {
+  const active = await getActiveProvider();
+  if (!active) return { ok: false, permanent: true, error: NO_PROVIDER };
+  const c = await mustGet(campaignId);
+  const email = prepareForRecipient({
+    html: await campaignHtml(c),
+    subject: c.subject || c.name,
+    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {} },
+    sendId: "test",
+    linkIds: new Map(),
+  });
+  return active.provider.send({ to, subject: `[Test] ${email.subject}`, html: email.html, text: email.text, headers: email.headers });
+}

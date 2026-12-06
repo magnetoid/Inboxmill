@@ -1,0 +1,73 @@
+import { and, eq, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { events, links, providers, sends } from "@/db/schema";
+import { setStatus } from "@/lib/contacts/service";
+import { addSuppression } from "@/lib/contacts/suppression";
+
+const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+
+async function findSend(sendId: string) {
+  if (!isUuid(sendId)) return null;
+  const [row] = await db.select().from(sends).where(eq(sends.id, sendId));
+  return row ?? null;
+}
+
+/** Records an open. The first one also stamps the send row. */
+export async function recordOpen(sendId: string): Promise<boolean> {
+  const send = await findSend(sendId);
+  if (!send) return false;
+  await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: "open" });
+  await db.update(sends).set({ firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` }).where(eq(sends.id, sendId));
+  return true;
+}
+
+/** Records a click and returns where to send the person, or null if the link is not part of that send's campaign. */
+export async function recordClick(sendId: string, linkId: string): Promise<string | null> {
+  const send = await findSend(sendId);
+  if (!send || !isUuid(linkId)) return null;
+  const [link] = await db.select().from(links).where(and(eq(links.id, linkId), eq(links.campaignId, send.campaignId)));
+  if (!link) return null;
+  // The address was stored as written in the HTML, where "&" appears as "&amp;".
+  const url = link.url.replace(/&amp;/g, "&");
+  if (!/^https?:\/\//i.test(url)) return null;
+  await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: "click", linkId });
+  await db
+    .update(sends)
+    .set({ firstClickedAt: sql`coalesce(${sends.firstClickedAt}, now())`, firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` })
+    .where(eq(sends.id, sendId));
+  return url;
+}
+
+/** Unsubscribes the person this send went to. Safe to call more than once. */
+export async function recordUnsubscribe(sendId: string): Promise<boolean> {
+  const send = await findSend(sendId);
+  if (!send) return false;
+  if (send.contactId) await setStatus(send.contactId, "unsubscribed", { campaignId: send.campaignId });
+  else await addSuppression(send.email, "unsubscribed", send.campaignId);
+  const [already] = await db.select({ id: events.id }).from(events).where(and(eq(events.sendId, sendId), eq(events.kind, "unsubscribe"))).limit(1);
+  if (!already) await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: "unsubscribe" });
+  return true;
+}
+
+/**
+ * Records a bounce or complaint reported by the provider. Only acts when the provider's message id
+ * and the address match an email we sent, so a made-up notice cannot suppress anyone.
+ * A temporary bounce is recorded but changes nothing.
+ */
+export async function recordBounce(email: string, providerMessageId: string, kind: "bounce" | "complaint", opts: { permanent?: boolean; detail?: string } = {}): Promise<boolean> {
+  const address = email.trim().toLowerCase();
+  const [send] = await db.select().from(sends).where(and(eq(sends.providerMessageId, providerMessageId), eq(sends.email, address)));
+  if (!send) return false;
+  const permanent = kind === "complaint" || opts.permanent !== false;
+  await db.insert(events).values({ sendId: send.id, campaignId: send.campaignId, kind, meta: { permanent, ...(opts.detail ? { detail: opts.detail.slice(0, 300) } : {}) } });
+  if (!permanent) return true;
+  const status = kind === "complaint" ? "complained" : "bounced";
+  await db.update(sends).set({ status }).where(eq(sends.id, send.id));
+  if (send.contactId) await setStatus(send.contactId, status, { campaignId: send.campaignId });
+  else await addSuppression(address, status, send.campaignId);
+  return true;
+}
+
+export async function noteProviderNotification() {
+  await db.update(providers).set({ lastNotificationAt: new Date() }).where(and(eq(providers.active, true), eq(providers.kind, "ses")));
+}

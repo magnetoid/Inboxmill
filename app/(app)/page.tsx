@@ -1,0 +1,158 @@
+import Link from "next/link";
+import { Check } from "lucide-react";
+import { count, eq, inArray } from "drizzle-orm";
+import { db } from "@/db";
+import { campaigns as campaignsTable, contacts } from "@/db/schema";
+import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
+import { LineChart, Legend } from "@/components/charts";
+import { Funnel } from "@/components/dashboard-charts";
+import { requireOwner } from "@/lib/session";
+import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
+import { listStats, overviewStats } from "@/lib/campaigns/stats";
+import { getActiveProviderRow } from "@/lib/providers";
+import { NewCampaignButton } from "./campaigns/list-client";
+import { HomePreview } from "./home-preview";
+
+const statusLabel: Record<CampaignStatus, [string, Tone]> = {
+  draft: ["Draft", "grey"],
+  scheduled: ["Scheduled", "wheat"],
+  sending: ["Sending", "blue"],
+  paused: ["Paused", "wheat"],
+  sent: ["Sent", "leaf"],
+  cancelled: ["Cancelled", "grey"],
+};
+const int = (n: number) => n.toLocaleString("en-IE");
+const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "–");
+const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IE", { day: "numeric", month: "short", timeZone: "UTC" });
+
+export default async function Home() {
+  const owner = await requireOwner();
+  const first = owner.name.split(/\s+/)[0];
+  const [o, provider, [{ n: contactCount }], [{ n: startedCount }], latest] = await Promise.all([
+    overviewStats(30),
+    getActiveProviderRow(),
+    db.select({ n: count() }).from(contacts),
+    db.select({ n: count() }).from(campaignsTable).where(inArray(campaignsTable.status, ["sending", "paused", "sent"])),
+    listCampaigns(),
+  ]);
+  const [{ n: subscribed }] = await db.select({ n: count() }).from(contacts).where(eq(contacts.status, "subscribed"));
+  const top = latest.slice(0, 5);
+  const stats = await listStats(top.map((c) => c.id));
+  const started = startedCount > 0;
+
+  const steps = [
+    { done: !!provider, title: "Connect a mail provider", body: "SMTP or Amazon SES. Nothing is sent until you do.", href: "/settings", action: "Open Settings" },
+    { done: contactCount > 0, title: "Import contacts", body: "Upload a CSV file of people who agreed to hear from you.", href: "/audience/import", action: "Import a CSV" },
+    { done: started, title: "Send a campaign", body: "Write it, send yourself a test, then send it to everyone or to a saved filter.", href: "/campaigns", action: "Go to Campaigns" },
+  ];
+  const funnel = [
+    { label: "Sent", value: o.sent, hint: "emails" },
+    { label: "Delivered", value: o.delivered, hint: "of sent" },
+    { label: "Opened", value: o.opened, hint: "of delivered" },
+    { label: "Clicked", value: o.clicked, hint: "of opened" },
+  ].map((s) => ({ ...s, display: int(s.value) }));
+  const labelAt = [0, 7, 14, 21, 29].map((i) => shortDay(o.byDay[Math.min(i, o.byDay.length - 1)].day));
+
+  return (
+    <>
+      <PageHeader
+        title={first ? `Hello, ${first}` : "Hello"}
+        lead={
+          started
+            ? `${int(o.sent)} emails sent in the last 30 days to an audience of ${int(subscribed)} subscribed contacts.`
+            : "Three steps to your first campaign."
+        }
+        actions={<NewCampaignButton />}
+      />
+
+      {!started && (
+        <Panel title="Get started" className="mb-5" flush>
+          <ol className="mt-2 divide-y divide-line">
+            {steps.map((s, i) => (
+              <li key={s.title} className="flex flex-wrap items-center gap-4 px-5 py-4">
+                <span
+                  className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-[13px] font-semibold ${s.done ? "bg-leaf text-white" : "border border-line text-muted"}`}
+                  aria-label={s.done ? "Done" : `Step ${i + 1}`}
+                >
+                  {s.done ? <Check size={16} /> : i + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className={`font-semibold ${s.done ? "text-muted line-through" : ""}`}>{s.title}</p>
+                  <p className="text-[13px] text-muted">{s.body}</p>
+                </div>
+                {!s.done && (
+                  <Link href={s.href} className="inline-flex h-9 items-center rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
+                    {s.action}
+                  </Link>
+                )}
+              </li>
+            ))}
+          </ol>
+        </Panel>
+      )}
+
+      {started && (
+        <>
+          <Panel title="From sent to clicked" aside={<span className="text-xs text-muted">Email, last 30 days</span>} className="mb-5">
+            {o.sent > 0 ? <Funnel steps={funnel} /> : <p className="text-[13px] text-muted">Nothing was sent in the last 30 days.</p>}
+          </Panel>
+
+          <div className="mb-5 grid gap-5 xl:grid-cols-[1fr_1fr]">
+            <Panel
+              title="Email activity"
+              aside={<Legend items={[{ name: "Sent", color: "#b4bfd0" }, { name: "Opened", color: "#2347e6" }, { name: "Clicked", color: "#e9a93a" }]} />}
+            >
+              {o.sent + o.opened + o.clicked > 0 ? (
+                <LineChart
+                  labels={labelAt}
+                  series={[
+                    { name: "Sent", color: "#b4bfd0", values: o.byDay.map((d) => d.sent) },
+                    { name: "Opened", color: "#2347e6", values: o.byDay.map((d) => d.opened), fill: true },
+                    { name: "Clicked", color: "#e9a93a", values: o.byDay.map((d) => d.clicked) },
+                  ]}
+                />
+              ) : (
+                <p className="text-[13px] text-muted">Nothing was sent in the last 30 days.</p>
+              )}
+              <p className="mt-3 text-xs text-muted">Per day, in UTC. Opens include automatic opens by some mail apps.</p>
+            </Panel>
+
+            <Panel title="Latest campaigns" aside={<Link href="/campaigns" className="text-[13px] font-semibold text-blue hover:underline">All campaigns</Link>} flush>
+              <table className="mt-2 w-full">
+                <thead>
+                  <tr className="border-y border-line bg-mist/50">
+                    <th className={th}>Campaign</th>
+                    <th className={th}>Status</th>
+                    <th className={`${th} text-right`}>Opened</th>
+                    <th className={`${th} text-right`}>Clicked</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {top.map((c) => {
+                    const [label, tone] = statusLabel[c.status];
+                    const st = stats.get(c.id)!;
+                    return (
+                      <tr key={c.id} className="hover:bg-mist/40">
+                        <td className={td}>
+                          <Link href={c.status === "draft" ? `/campaigns/${c.id}/edit` : `/campaigns/${c.id}`} className="font-medium hover:text-blue">
+                            {c.name}
+                          </Link>
+                          <p className="num text-xs text-muted">{st.recipients ? `${int(st.recipients)} recipients` : "Not sent yet"}</p>
+                        </td>
+                        <td className={td}><Badge tone={tone}>{label}</Badge></td>
+                        <td className={`${td} num text-right`}>{pct(st.opened, st.delivered)}</td>
+                        <td className={`${td} num text-right`}>{pct(st.clicked, st.delivered)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </Panel>
+          </div>
+        </>
+      )}
+
+      <HomePreview />
+    </>
+  );
+}

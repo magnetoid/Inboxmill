@@ -1,0 +1,18 @@
+import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
+import { requireOwner } from "@/lib/session";
+import { Importer } from "./importer";
+
+export default async function ImportPage() {
+  await requireOwner();
+  return (
+    <div className="mx-auto max-w-3xl">
+      <Link href="/audience" className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink">
+        <ArrowLeft size={15} /> Audience
+      </Link>
+      <h1 className="font-display text-[26px] font-semibold tracking-tight">Import contacts</h1>
+      <p className="mb-6 mt-1 text-muted">Upload a CSV file. Existing contacts are updated, never duplicated, and nobody who unsubscribed is added back.</p>
+      <Importer />
+    </div>
+  );
+}

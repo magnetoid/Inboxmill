@@ -1,0 +1,47 @@
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { getEnv } from "./env";
+
+const key = (purpose: string) => createHash("sha256").update(`${purpose}:${getEnv().APP_SECRET}`).digest();
+
+/** AES-256-GCM. Output: base64url(iv).base64url(tag).base64url(ciphertext) */
+export function encryptSecret(plain: string): string {
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", key("secret"), iv);
+  const data = Buffer.concat([c.update(plain, "utf8"), c.final()]);
+  return [iv, c.getAuthTag(), data].map((b) => b.toString("base64url")).join(".");
+}
+
+export function decryptSecret(stored: string): string {
+  const [iv, tag, data] = stored.split(".").map((p) => Buffer.from(p, "base64url"));
+  const d = createDecipheriv("aes-256-gcm", key("secret"), iv);
+  d.setAuthTag(tag);
+  return Buffer.concat([d.update(data), d.final()]).toString("utf8");
+}
+
+export type TokenPayload = { k: "o" | "c" | "u"; s: string; l?: string };
+
+const sign = (body: string) => createHmac("sha256", key("token")).update(body).digest().subarray(0, 16).toString("base64url");
+
+/** Signed, URL-safe token: base64url(json).signature */
+export function signToken(payload: TokenPayload): string {
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `${body}.${sign(body)}`;
+}
+
+export function verifyToken(token: string): TokenPayload | null {
+  if (typeof token !== "string") return null;
+  const dot = token.indexOf(".");
+  if (dot < 1) return null;
+  const body = token.slice(0, dot);
+  // compare the text, not decoded bytes: base64url has several spellings of the same bytes
+  const given = Buffer.from(token.slice(dot + 1));
+  const want = Buffer.from(sign(body));
+  if (given.length !== want.length || !timingSafeEqual(given, want)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+    if ((p.k === "o" || p.k === "c" || p.k === "u") && typeof p.s === "string" && (p.l === undefined || typeof p.l === "string")) {
+      return p.l === undefined ? { k: p.k, s: p.s } : { k: p.k, s: p.s, l: p.l };
+    }
+  } catch {}
+  return null;
+}

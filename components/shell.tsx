@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { createContext, use, useState } from "react";
+import { signOutAction } from "@/app/(auth)/actions";
 import {
   LayoutDashboard,
   Send,
@@ -12,28 +14,32 @@ import {
   Sparkles,
   Settings,
   Search,
-  Bell,
-  ChevronsUpDown,
+  LogOut,
 } from "lucide-react";
+
+export type OwnerInfo = { name: string; email: string };
+const OwnerContext = createContext<OwnerInfo>({ name: "", email: "" });
+export const useOwner = () => use(OwnerContext);
+const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
 
 const groups = [
   { label: null, items: [{ href: "/", label: "Home", icon: LayoutDashboard }] },
   {
     label: "Messages",
     items: [
-      { href: "/campaigns", label: "Campaigns", icon: Send, count: "2 scheduled" },
-      { href: "/flows", label: "Flows", icon: Workflow, count: "4 live" },
+      { href: "/campaigns", label: "Campaigns", icon: Send },
+      { href: "/flows", label: "Flows", icon: Workflow },
       { href: "/forms", label: "Forms", icon: PanelsTopLeft },
     ],
   },
   {
     label: "Customers",
     items: [
-      { href: "/audience", label: "Audience", icon: Users, count: "24,860" },
+      { href: "/audience", label: "Audience", icon: Users },
       { href: "/reports", label: "Reports", icon: ChartNoAxesCombined },
     ],
   },
-  { label: "Assistant", items: [{ href: "/copilot", label: "Copilot", icon: Sparkles, count: "3 ideas" }] },
+  { label: "Assistant", items: [{ href: "/copilot", label: "Copilot", icon: Sparkles }] },
 ] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string }[] }[];
 const nav = [...groups.flatMap((g) => g.items), { href: "/settings", label: "Settings", icon: Settings }];
 
@@ -56,24 +62,18 @@ function Logo() {
   );
 }
 
-export function Shell({ children }: { children: React.ReactNode }) {
+export function Shell({ children, owner, sending }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean }) {
   const pathname = usePathname();
+  const [menu, setMenu] = useState(false);
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
   return (
+    <OwnerContext value={owner}>
     <div className="flex h-full">
       <aside className="hidden w-[232px] shrink-0 flex-col bg-ink px-3 py-4 md:flex">
         <div className="px-2 pb-5">
           <Logo />
         </div>
-
-        <button className="mb-4 flex items-center justify-between rounded-lg bg-white/7 px-3 py-2 text-left hover:bg-white/12">
-          <span>
-            <span className="block text-[13px] font-medium text-white">Fern &amp; Kettle</span>
-            <span className="block text-xs text-white/55">fernandkettle.shop</span>
-          </span>
-          <ChevronsUpDown size={15} className="text-white/50" />
-        </button>
 
         <nav className="flex flex-1 flex-col overflow-y-auto" aria-label="Main">
           {groups.map((g) => (
@@ -112,14 +112,28 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <Settings size={17} strokeWidth={1.9} /> Settings
         </Link>
 
-        <div className="flex items-center gap-2.5 border-t border-white/10 px-2 pt-3">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-xs font-semibold text-white">MT</span>
-          <span className="min-w-0">
-            <span className="block truncate text-[13px] font-medium text-white">Marko T.</span>
-            <span className="flex items-center gap-1.5 text-[11.5px] text-white/50">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> Self-hosted, v0.1
+        <div className="relative border-t border-white/10 pt-3">
+          {menu && (
+            <form action={signOutAction} className="absolute bottom-full left-0 right-0 mb-2 rounded-lg bg-white p-1 shadow-lg">
+              <p className="truncate px-3 py-1.5 text-xs text-muted">{owner.email}</p>
+              <button className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium text-ink hover:bg-mist">
+                <LogOut size={15} /> Sign out
+              </button>
+            </form>
+          )}
+          <button
+            onClick={() => setMenu((m) => !m)}
+            aria-expanded={menu}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-white/8"
+          >
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-xs font-semibold text-white">{initials(owner.name)}</span>
+            <span className="min-w-0">
+              <span className="block truncate text-[13px] font-medium text-white">{owner.name}</span>
+              <span className="flex items-center gap-1.5 text-[11.5px] text-white/50">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> Self-hosted, v0.1
+              </span>
             </span>
-          </span>
+          </button>
         </div>
       </aside>
 
@@ -128,23 +142,28 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <div className="md:hidden">
             <span className="font-display text-lg font-semibold">Inboxmill</span>
           </div>
-          <label className="relative ml-auto hidden w-full max-w-sm sm:block md:ml-0">
+          <form action="/audience" className="relative ml-auto hidden w-full max-w-sm sm:block md:ml-0" role="search">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
               type="search"
-              placeholder="Search contacts, campaigns, flows"
-              className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-12 text-[13px] placeholder:text-muted"
+              name="q"
+              aria-label="Search contacts"
+              placeholder="Search contacts by name or email"
+              className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px] placeholder:text-muted"
             />
-            <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-line bg-surface px-1.5 text-[11px] font-medium text-muted">⌘K</kbd>
-          </label>
+          </form>
           <div className="ml-auto flex items-center gap-2">
-            <span className="hidden items-center gap-1.5 rounded-full bg-leaf-soft px-2.5 py-1 text-xs font-medium text-leaf lg:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-leaf" />
-              Sending healthy
-            </span>
-            <button aria-label="Notifications" className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-mist">
-              <Bell size={17} />
-            </button>
+            {sending ? (
+              <span className="hidden items-center gap-1.5 rounded-full bg-leaf-soft px-2.5 py-1 text-xs font-medium text-leaf lg:flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-leaf" />
+                Mail provider connected
+              </span>
+            ) : (
+              <Link href="/settings" className="hidden items-center gap-1.5 rounded-full bg-wheat-soft px-2.5 py-1 text-xs font-medium text-ink hover:underline lg:flex">
+                <span className="h-1.5 w-1.5 rounded-full bg-wheat" />
+                Connect a mail provider
+              </Link>
+            )}
           </div>
         </header>
 
@@ -168,5 +187,6 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
     </div>
+    </OwnerContext>
   );
 }

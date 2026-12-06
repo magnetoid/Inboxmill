@@ -1,0 +1,242 @@
+import Link from "next/link";
+import { Search, Upload } from "lucide-react";
+import { Badge, Meter, PageHeader, Panel, td, th } from "@/components/ui";
+import { PreviewMark } from "@/components/preview-mark";
+import { StatusBadge } from "@/components/status-badge";
+import { requireOwner } from "@/lib/session";
+import { audienceCounts, listContacts, listFieldNames } from "@/lib/contacts/service";
+import { getSavedFilter, listSavedFilters } from "@/lib/contacts/saved-filters";
+import { contacts as sample, eur } from "@/lib/data";
+import { AddContactButton } from "./contact-dialog";
+import { SavedFilterEditor } from "./saved-filter-editor";
+
+const PAGE_SIZE = 50;
+const fmt = (n: number) => n.toLocaleString("en-IE");
+const date = (d: Date) => d.toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric" });
+
+type Search = { tab?: string; q?: string; page?: string; filter?: string };
+
+export default async function Audience({ searchParams }: { searchParams: Promise<Search> }) {
+  await requireOwner();
+  const sp = await searchParams;
+  const tab = sp.tab === "filters" ? "filters" : "contacts";
+  const counts = await audienceCounts();
+
+  return (
+    <>
+      <PageHeader
+        title="Audience"
+        lead={`${fmt(counts.total)} contacts, ${fmt(counts.subscribed)} of them subscribed.`}
+        actions={
+          <>
+            <Link href="/audience/import" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
+              <Upload size={15} /> Import CSV
+            </Link>
+            <AddContactButton />
+          </>
+        }
+      />
+
+      <div className="mb-4 flex gap-1" role="tablist">
+        {[
+          ["contacts", "Contacts"],
+          ["filters", "Saved filters"],
+        ].map(([k, l]) => (
+          <Link
+            key={k}
+            href={k === "contacts" ? "/audience" : "/audience?tab=filters"}
+            role="tab"
+            aria-selected={tab === k}
+            className={`rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab === k ? "bg-ink text-white" : "text-muted hover:bg-surface"}`}
+          >
+            {l}
+          </Link>
+        ))}
+      </div>
+
+      {tab === "contacts" ? <ContactsTab sp={sp} empty={counts.total === 0} /> : <FiltersTab />}
+    </>
+  );
+}
+
+async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
+  const page = Math.max(1, Number(sp.page) || 1);
+  const saved = sp.filter ? await getSavedFilter(sp.filter) : null;
+  const { rows, total } = await listContacts({ search: sp.q, filter: saved?.filter ?? null, page, pageSize: PAGE_SIZE });
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const qs = (p: number) => `/audience?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.filter ? { filter: sp.filter } : {}), page: String(p) })}`;
+
+  if (empty)
+    return (
+      <Panel>
+        <div className="py-10 text-center">
+          <p className="font-display text-lg font-semibold">No contacts yet</p>
+          <p className="mt-1 text-muted">Add one or import a CSV.</p>
+          <div className="mt-4 flex justify-center gap-2">
+            <Link href="/audience/import" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
+              <Upload size={15} /> Import CSV
+            </Link>
+            <AddContactButton />
+          </div>
+        </div>
+      </Panel>
+    );
+
+  return (
+    <>
+      <Panel flush>
+        <form className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3" action="/audience">
+          <label className="relative min-w-[220px] flex-1">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+            <input name="q" defaultValue={sp.q} placeholder="Search by name or email" className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px]" />
+          </label>
+          {sp.filter && <input type="hidden" name="filter" value={sp.filter} />}
+          {saved && (
+            <span className="flex items-center gap-2 text-[13px]">
+              <Badge tone="blue">Filter: {saved.name}</Badge>
+              <Link href={sp.q ? `/audience?q=${encodeURIComponent(sp.q)}` : "/audience"} className="text-muted hover:text-ink">
+                Clear
+              </Link>
+            </span>
+          )}
+          <span className="num ml-auto text-[13px] text-muted">{fmt(total)} found</span>
+        </form>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px]">
+            <thead>
+              <tr className="border-b border-line bg-mist/50">
+                <th className={th}>Contact</th>
+                <th className={th}>Status</th>
+                <th className={th}>Tags</th>
+                <th className={th}>Added</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {rows.map((c) => (
+                <tr key={c.id} className="hover:bg-mist/40">
+                  <td className={td}>
+                    <Link href={`/audience/${c.id}`} className="block">
+                      <span className="block font-medium hover:text-blue">{[c.firstName, c.lastName].filter(Boolean).join(" ") || c.email}</span>
+                      <span className="block text-xs text-muted">{c.email}</span>
+                    </Link>
+                  </td>
+                  <td className={td}>
+                    <StatusBadge status={c.status} />
+                  </td>
+                  <td className={td}>
+                    <div className="flex flex-wrap gap-1">
+                      {c.tags.map((t) => (
+                        <Badge key={t}>{t}</Badge>
+                      ))}
+                    </div>
+                  </td>
+                  <td className={`${td} num text-[13px] text-muted`}>{date(c.createdAt)}</td>
+                </tr>
+              ))}
+              {!rows.length && (
+                <tr>
+                  <td colSpan={4} className="px-5 py-10 text-center text-muted">
+                    Nobody matches. Try a different search.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        {pages > 1 && (
+          <div className="num flex items-center justify-between border-t border-line px-5 py-3 text-[13px]">
+            <span className="text-muted">
+              Page {page} of {pages}
+            </span>
+            <div className="flex gap-2">
+              {page > 1 && (
+                <Link href={qs(page - 1)} className="rounded-lg border border-line px-3 py-1.5 font-medium hover:bg-mist">
+                  Previous
+                </Link>
+              )}
+              {page < pages && (
+                <Link href={qs(page + 1)} className="rounded-lg border border-line px-3 py-1.5 font-medium hover:bg-mist">
+                  Next
+                </Link>
+              )}
+            </div>
+          </div>
+        )}
+      </Panel>
+
+      <Panel title="Predictions" aside={<PreviewMark />} className="mt-5" flush>
+        <p className="px-5 pt-1 text-[13px] text-muted">Expected value, churn risk and next order date for each contact arrive once your shop is connected.</p>
+        <div className="overflow-x-auto">
+          <table className="mt-3 w-full min-w-[640px] opacity-80">
+            <thead>
+              <tr className="border-y border-line bg-mist/50">
+                <th className={th}>Contact</th>
+                <th className={`${th} text-right`}>Expected value</th>
+                <th className={th}>Churn risk</th>
+                <th className={th}>Next order</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {sample.slice(0, 4).map((c) => (
+                <tr key={c.email}>
+                  <td className={td}>{c.name}</td>
+                  <td className={`${td} num text-right`}>{eur(c.clv)}</td>
+                  <td className={td}>
+                    <div className="flex w-28 items-center gap-2">
+                      <Meter value={c.churn} tone={c.churn > 60 ? "stamp" : c.churn > 30 ? "wheat" : "leaf"} />
+                      <span className="num w-8 text-xs text-muted">{c.churn}%</span>
+                    </div>
+                  </td>
+                  <td className={`${td} text-[13px] text-muted`}>{c.nextOrder}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+    </>
+  );
+}
+
+async function FiltersTab() {
+  const [filters, fields] = await Promise.all([listSavedFilters(), listFieldNames()]);
+  return (
+    <Panel flush>
+      <div className="flex items-center justify-between border-b border-line px-5 py-3">
+        <p className="text-[13px] text-muted">Saved filters pick who gets a campaign. Counts include only subscribed contacts.</p>
+        <SavedFilterEditor trigger="new" fields={fields} />
+      </div>
+      {filters.length ? (
+        <table className="w-full">
+          <thead>
+            <tr className="border-b border-line bg-mist/50">
+              <th className={th}>Filter</th>
+              <th className={`${th} text-right`}>Subscribed contacts</th>
+              <th className={th} />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {filters.map((f) => (
+              <tr key={f.id}>
+                <td className={td}>
+                  <Link href={`/audience?filter=${f.id}`} className="font-medium hover:text-blue">
+                    {f.name}
+                  </Link>
+                  <p className="text-xs text-muted">
+                    {f.filter.conditions.length} {f.filter.conditions.length === 1 ? "condition" : "conditions"}, match {f.filter.match}
+                  </p>
+                </td>
+                <td className={`${td} num text-right font-semibold`}>{fmt(f.count)}</td>
+                <td className={`${td} text-right`}>
+                  <SavedFilterEditor trigger="edit" initial={f} fields={fields} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="px-5 py-10 text-center text-muted">No saved filters yet. Create one to send a campaign to part of your list.</p>
+      )}
+    </Panel>
+  );
+}

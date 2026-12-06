@@ -1,0 +1,120 @@
+"use client";
+
+import { useActionState, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Button } from "@/components/ui";
+import { changeStatus, removeContact, saveContact, type ActionResult } from "../actions";
+
+type C = { id: string; email: string; firstName: string; lastName: string; tags: string[]; status: string; fields: Record<string, string> };
+
+export function ContactEditor({ contact }: { contact: C }) {
+  const [state, run, saving] = useActionState(saveContact, undefined as ActionResult);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const router = useRouter();
+  const fields = Object.entries(contact.fields);
+
+  return (
+    <div className="space-y-6">
+      <form action={run} className="space-y-3">
+        <input type="hidden" name="id" value={contact.id} />
+        <div>
+          <p className="text-[13px] font-medium">Email</p>
+          <p className="text-muted">{contact.email}</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-[13px] font-medium">First name</span>
+            <input name="firstName" defaultValue={contact.firstName} className="h-9 w-full rounded-lg border border-line px-3" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-[13px] font-medium">Last name</span>
+            <input name="lastName" defaultValue={contact.lastName} className="h-9 w-full rounded-lg border border-line px-3" />
+          </label>
+        </div>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-medium">Tags</span>
+          <input name="tags" defaultValue={contact.tags.join(", ")} className="h-9 w-full rounded-lg border border-line px-3" />
+        </label>
+        {fields.length > 0 && (
+          <dl className="grid gap-x-6 gap-y-2 rounded-lg bg-mist/60 p-3 text-[13px] sm:grid-cols-2">
+            {fields.map(([k, v]) => (
+              <div key={k} className="flex justify-between gap-3">
+                <dt className="text-muted">{k}</dt>
+                <dd className="truncate font-medium">{v || "–"}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <div className="flex items-center gap-3">
+          <button disabled={saving} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-60">
+            Save changes
+          </button>
+          {state && "ok" in state && <span className="text-[13px] text-leaf">Saved</span>}
+          {state && "error" in state && <span className="text-[13px] text-stamp">{state.error}</span>}
+        </div>
+      </form>
+
+      <div className="border-t border-line pt-5">
+        <h2 className="font-display text-base font-semibold">Email status</h2>
+        {contact.status === "subscribed" ? (
+          <div className="mt-2 flex flex-wrap items-center gap-3">
+            <p className="text-[13px] text-muted">This contact receives your campaigns.</p>
+            <Button
+              kind="quiet"
+              onClick={() =>
+                start(async () => {
+                  const r = await changeStatus(contact.id, "unsubscribed");
+                  setStatusMsg(r && "error" in r ? r.error : null);
+                  router.refresh();
+                })
+              }
+            >
+              Unsubscribe
+            </Button>
+          </div>
+        ) : contact.status === "complained" ? (
+          <p className="mt-2 text-[13px] text-muted">This contact reported your email as spam. They can never be emailed again.</p>
+        ) : (
+          <div className="mt-2 space-y-2">
+            <p className="text-[13px] text-muted">
+              This contact {contact.status === "bounced" ? "bounced" : "unsubscribed"} and is not emailed. Only re-subscribe someone who asked you to.
+            </p>
+            <Button
+              kind="quiet"
+              onClick={() => {
+                if (!confirm("Re-subscribe this contact? Only do this if they asked you to.")) return;
+                start(async () => {
+                  const r = await changeStatus(contact.id, "subscribed");
+                  setStatusMsg(r && "error" in r ? r.error : null);
+                  router.refresh();
+                });
+              }}
+            >
+              Re-subscribe
+            </Button>
+          </div>
+        )}
+        {statusMsg && <p className="mt-2 text-[13px] text-stamp">{statusMsg}</p>}
+      </div>
+
+      <div className="border-t border-line pt-5">
+        <h2 className="font-display text-base font-semibold">Delete contact</h2>
+        <p className="mt-1 text-[13px] text-muted">If this address unsubscribed, bounced or reported spam, it stays blocked even after deleting.</p>
+        <button
+          disabled={pending}
+          onClick={() => {
+            if (!confirm(`Delete ${contact.email}? This cannot be undone.`)) return;
+            start(async () => {
+              await removeContact(contact.id);
+              router.push("/audience");
+            });
+          }}
+          className="mt-2 inline-flex h-9 items-center rounded-lg border border-stamp/30 px-3.5 text-[13px] font-semibold text-stamp hover:bg-stamp-soft"
+        >
+          Delete contact
+        </button>
+      </div>
+    </div>
+  );
+}

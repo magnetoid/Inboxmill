@@ -1,0 +1,29 @@
+import { getBoss, JOBS, stopBoss } from "@/lib/queue";
+import { runImport } from "@/lib/contacts/import";
+import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
+
+type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
+
+/** Extra job handlers registered by later parts of the app (campaign sending). */
+export const handlers: Handlers = {
+  [JOBS.importContacts]: async (d) => runImport(d.importId),
+  // Works for a few minutes, then queues itself again, so a long campaign never outlives one job's time limit.
+  [JOBS.sendCampaign]: async (d) => runCampaign(d.campaignId, { maxMs: 8 * 60_000 }),
+  [JOBS.recover]: async () => void (await recoverStuckSends()),
+};
+
+/** Starts processing jobs. Returns a function that stops cleanly. */
+export async function startWorker(opts: { pollSeconds?: number } = {}) {
+  const boss = await getBoss();
+  for (const [name, fn] of Object.entries(handlers)) {
+    if (!fn) continue;
+    await boss.work<Record<string, string>>(name, { pollingIntervalSeconds: opts.pollSeconds ?? 2 }, async (jobs) => {
+      for (const job of jobs) await fn(job.data);
+    });
+  }
+  await boss.schedule(JOBS.recover, "* * * * *");
+  return async () => {
+    for (const name of Object.keys(handlers)) await boss.offWork(name).catch(() => {});
+    await stopBoss();
+  };
+}

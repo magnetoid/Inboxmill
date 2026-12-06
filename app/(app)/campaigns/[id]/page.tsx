@@ -1,0 +1,207 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
+import { requireOwner } from "@/lib/session";
+import { getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
+import { campaignStats, linkStats, listRecipients, OUTCOMES, type Outcome } from "@/lib/campaigns/stats";
+import { AutoRefresh, ResendUnconfirmed, StatusControls } from "./report-controls";
+
+const statusLabel: Record<CampaignStatus, [string, Tone]> = {
+  draft: ["Draft", "grey"],
+  scheduled: ["Scheduled", "wheat"],
+  sending: ["Sending", "blue"],
+  paused: ["Paused", "wheat"],
+  sent: ["Sent", "leaf"],
+  cancelled: ["Cancelled", "grey"],
+};
+const outcomeLabel: Record<Outcome, string> = { all: "Everyone", sent: "Delivered", opened: "Opened", clicked: "Clicked", bounced: "Bounced", failed: "Failed", skipped: "Skipped", unconfirmed: "Unconfirmed", queued: "Waiting" };
+const rowLabel: Record<string, [string, Tone]> = {
+  queued: ["Waiting", "grey"],
+  sending: ["Sending", "blue"],
+  handing: ["Sending", "blue"],
+  sent: ["Delivered", "leaf"],
+  failed: ["Failed", "stamp"],
+  unconfirmed: ["Unconfirmed", "wheat"],
+  skipped: ["Skipped", "grey"],
+  bounced: ["Bounced", "wheat"],
+  complained: ["Reported spam", "stamp"],
+};
+
+const int = (n: number) => n.toLocaleString("en-IE");
+const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "–");
+const dateTime = (d: Date | null) => (d ? d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+const PAGE = 50;
+
+export default async function CampaignReport({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ outcome?: string; page?: string }> }) {
+  await requireOwner();
+  const { id } = await params;
+  const sp = await searchParams;
+  const c = await getCampaign(id).catch(() => null);
+  if (!c) notFound();
+  if (c.status === "draft") redirect(`/campaigns/${id}/edit`);
+
+  const outcome = (OUTCOMES as readonly string[]).includes(sp.outcome ?? "") ? (sp.outcome as Outcome) : "all";
+  const page = Math.max(1, Number(sp.page) || 1);
+  const [s, linksClicked, recipients] = await Promise.all([campaignStats(id), linkStats(id), listRecipients(id, outcome, page, PAGE)]);
+  const [label, tone] = statusLabel[c.status];
+  const done = s.recipients - s.queued;
+  const live = c.status === "sending";
+  const pages = Math.max(1, Math.ceil(recipients.total / PAGE));
+  const href = (o: Outcome, p = 1) => `/campaigns/${id}?outcome=${o}${p > 1 ? `&page=${p}` : ""}`;
+
+  return (
+    <>
+      {live && <AutoRefresh />}
+      <Link href="/campaigns" className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink">
+        <ArrowLeft size={15} /> Campaigns
+      </Link>
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="flex flex-wrap items-center gap-3 font-display text-[26px] font-semibold leading-tight tracking-tight">
+            {c.name} <Badge tone={tone}>{label}</Badge>
+          </h1>
+          <p className="mt-1 text-muted">
+            {c.subject || "No subject"}
+            {c.status === "scheduled" && c.scheduledAt ? `. Goes out ${dateTime(c.scheduledAt)}.` : c.startedAt ? `. Started ${dateTime(c.startedAt)}${c.finishedAt ? `, finished ${dateTime(c.finishedAt)}` : ""}.` : ""}
+          </p>
+        </div>
+        <StatusControls id={id} status={c.status} />
+      </div>
+
+      {(live || c.status === "paused") && (
+        <Panel className="mb-5">
+          <div className="mb-2 flex items-baseline justify-between text-[13.5px]">
+            <p className="font-semibold">{live ? "Sending now" : "Paused. Nothing goes out until you resume."}</p>
+            <p className="num text-muted">
+              {int(done)} of {int(s.recipients)}
+            </p>
+          </div>
+          <Meter value={s.recipients ? (done / s.recipients) * 100 : 0} tone={live ? "blue" : "wheat"} />
+          {!live && c.pauseReason && (
+            <p role="alert" className="mt-3 text-[13px] text-stamp">
+              {c.pauseReason} Check the mail provider in Settings, then resume.
+            </p>
+          )}
+        </Panel>
+      )}
+
+      {c.status === "scheduled" ? (
+        <Panel>
+          <p className="text-muted">Nothing has been sent yet. Recipients are chosen when the campaign goes out, so anyone who subscribes before then is included.</p>
+        </Panel>
+      ) : (
+        <>
+          {s.unconfirmed > 0 && <ResendUnconfirmed id={id} count={s.unconfirmed} />}
+
+          <Panel className="mb-5">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4 xl:grid-cols-7">
+              <Stat label="Recipients" value={int(s.recipients)} note={s.skipped ? `${int(s.skipped)} skipped` : undefined} />
+              <Stat label="Delivered" value={int(s.delivered)} note={`${pct(s.delivered, s.sent)} of sent`} />
+              <Stat label="Opened" value={int(s.opened)} note={`${pct(s.opened, s.delivered)} of delivered`} />
+              <Stat label="Clicked" value={int(s.clicked)} note={`${pct(s.clicked, s.delivered)} of delivered`} />
+              <Stat label="Bounced" value={int(s.bounced)} note={pct(s.bounced, s.sent)} />
+              <Stat label="Unsubscribed" value={int(s.unsubscribed)} note={pct(s.unsubscribed, s.delivered)} />
+              <Stat label="Failed" value={int(s.failed)} note={s.failed ? "See the list below" : undefined} />
+            </div>
+            <p className="mt-5 border-t border-line pt-3 text-xs text-muted">Opens include automatic opens by some mail apps.</p>
+          </Panel>
+
+          <Panel title="Clicked links" className="mb-5" flush>
+            {linksClicked.length === 0 ? (
+              <p className="px-5 pb-5 pt-2 text-[13px] text-muted">This campaign has no links.</p>
+            ) : (
+              <table className="mt-2 w-full text-[13.5px]">
+                <thead>
+                  <tr className="border-y border-line bg-mist/50">
+                    <th className={th}>Link</th>
+                    <th className={`${th} text-right`}>People</th>
+                    <th className={`${th} text-right`}>Clicks</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {linksClicked.map((l) => (
+                    <tr key={l.url}>
+                      <td className={`${td} max-w-0 truncate`}>{l.url.replace(/&amp;/g, "&")}</td>
+                      <td className={`${td} num text-right font-semibold`}>{int(l.people)}</td>
+                      <td className={`${td} num text-right text-muted`}>{int(l.clicks)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </Panel>
+
+          <Panel title="Recipients" flush>
+            <div className="flex flex-wrap gap-1 px-5 pb-3 pt-3" role="tablist" aria-label="Outcome">
+              {OUTCOMES.map((o) => (
+                <Link
+                  key={o}
+                  href={href(o)}
+                  role="tab"
+                  aria-selected={o === outcome}
+                  scroll={false}
+                  className={`rounded-lg px-2.5 py-1 text-[13px] font-medium ${o === outcome ? "bg-ink text-white" : "text-muted hover:bg-mist"}`}
+                >
+                  {outcomeLabel[o]}
+                </Link>
+              ))}
+            </div>
+            {recipients.rows.length === 0 ? (
+              <p className="border-t border-line px-5 py-6 text-[13px] text-muted">Nobody here.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] text-[13.5px]">
+                  <thead>
+                    <tr className="border-y border-line bg-mist/50">
+                      <th className={th}>Email</th>
+                      <th className={th}>Outcome</th>
+                      <th className={th}>Opened</th>
+                      <th className={th}>Clicked</th>
+                      <th className={th}>Note</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {recipients.rows.map((r) => {
+                      const [rl, rt] = rowLabel[r.status] ?? [r.status, "grey" as Tone];
+                      return (
+                        <tr key={r.id}>
+                          <td className={td}>
+                            {r.contactId ? (
+                              <Link href={`/audience/${r.contactId}`} className="font-medium hover:text-blue">
+                                {r.email}
+                              </Link>
+                            ) : (
+                              r.email
+                            )}
+                          </td>
+                          <td className={td}><Badge tone={rt}>{rl}</Badge></td>
+                          <td className={`${td} text-muted`}>{r.opened ? "Yes" : "–"}</td>
+                          <td className={`${td} text-muted`}>{r.clicked ? "Yes" : "–"}</td>
+                          <td className={`${td} max-w-[280px] truncate text-xs text-muted`} title={r.error ?? undefined}>
+                            {r.status === "skipped" ? "Unsubscribed or removed before sending" : r.status === "unconfirmed" ? "Sending was interrupted" : (r.error ?? "")}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {pages > 1 && (
+              <div className="flex items-center justify-between border-t border-line px-5 py-3 text-[13px] text-muted">
+                <span className="num">
+                  Page {page} of {pages}, {int(recipients.total)} people
+                </span>
+                <span className="flex gap-2">
+                  {page > 1 && <Link href={href(outcome, page - 1)} scroll={false} className="font-semibold text-blue hover:underline">Previous</Link>}
+                  {page < pages && <Link href={href(outcome, page + 1)} scroll={false} className="font-semibold text-blue hover:underline">Next</Link>}
+                </span>
+              </div>
+            )}
+          </Panel>
+        </>
+      )}
+    </>
+  );
+}

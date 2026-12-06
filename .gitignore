@@ -40,3 +40,9 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 .playwright-mcp/
+.superpowers/
+!.env.example
+
+# playwright
+/test-results/
+/playwright-report/

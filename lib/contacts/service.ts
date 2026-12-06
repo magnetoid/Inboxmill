@@ -1,0 +1,160 @@
+import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { db } from "@/db";
+import { contacts, contactTags, tags } from "@/db/schema";
+import { filterToSql, type Filter } from "./filter";
+import { addSuppression, getSuppression, isSuppressed, removeSuppression } from "./suppression";
+
+export { isSuppressed };
+export type Contact = typeof contacts.$inferSelect;
+export type ContactStatus = Contact["status"];
+export type ContactRow = Contact & { tags: string[] };
+
+export const INVALID_EMAIL = "Enter a valid email address.";
+export const COMPLAINED_LOCKED = "A contact who reported spam cannot be re-subscribed.";
+
+export function normalizeEmail(raw: string): string | null {
+  const e = (raw ?? "").trim().toLowerCase();
+  if (e.length > 254) return null;
+  return /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(e) ? e : null;
+}
+
+async function ensureTagIds(names: string[]): Promise<string[]> {
+  const clean = [...new Set(names.map((n) => n.trim().toLowerCase()).filter(Boolean))];
+  if (!clean.length) return [];
+  await db.insert(tags).values(clean.map((name) => ({ name }))).onConflictDoNothing();
+  const rows = await db.select({ id: tags.id }).from(tags).where(inArray(tags.name, clean));
+  return rows.map((r) => r.id);
+}
+
+async function addTags(contactId: string, names: string[]) {
+  const ids = await ensureTagIds(names);
+  if (ids.length) await db.insert(contactTags).values(ids.map((tagId) => ({ contactId, tagId }))).onConflictDoNothing();
+}
+
+/** Adds or updates by email. Never changes the status of an existing contact. Tags are added, not replaced. */
+export async function upsertContact(input: {
+  email: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  fields?: Record<string, string>;
+  tags?: string[];
+}): Promise<{ contact: Contact; outcome: "added" | "updated" }> {
+  const email = normalizeEmail(input.email);
+  if (!email) throw new Error(INVALID_EMAIL);
+  const [existing] = await db.select().from(contacts).where(eq(contacts.email, email));
+
+  let contact: Contact;
+  let outcome: "added" | "updated";
+  if (existing) {
+    const patch: Partial<Contact> = { fields: { ...existing.fields, ...(input.fields ?? {}) } };
+    if (input.firstName) patch.firstName = input.firstName.trim();
+    if (input.lastName) patch.lastName = input.lastName.trim();
+    [contact] = await db.update(contacts).set(patch).where(eq(contacts.id, existing.id)).returning();
+    outcome = "updated";
+  } else {
+    const sup = await getSuppression(email);
+    [contact] = await db
+      .insert(contacts)
+      .values({
+        email,
+        firstName: input.firstName?.trim() || null,
+        lastName: input.lastName?.trim() || null,
+        fields: input.fields ?? {},
+        status: sup ? sup.reason : "subscribed",
+        statusChangedAt: sup ? new Date() : null,
+      })
+      .returning();
+    outcome = "added";
+  }
+  if (input.tags?.length) await addTags(contact.id, input.tags);
+  return { contact, outcome };
+}
+
+export async function getContact(id: string): Promise<ContactRow | null> {
+  const [c] = await db.select().from(contacts).where(eq(contacts.id, id));
+  if (!c) return null;
+  const t = await db.select({ name: tags.name }).from(contactTags).innerJoin(tags, eq(tags.id, contactTags.tagId)).where(eq(contactTags.contactId, id));
+  return { ...c, tags: t.map((r) => r.name).sort() };
+}
+
+export async function updateContactDetails(id: string, input: { firstName?: string | null; lastName?: string | null; fields?: Record<string, string> }) {
+  await db
+    .update(contacts)
+    .set({ firstName: input.firstName?.trim() || null, lastName: input.lastName?.trim() || null, ...(input.fields ? { fields: input.fields } : {}) })
+    .where(eq(contacts.id, id));
+}
+
+/**
+ * Changes a contact's email status. Suppressed statuses also go on the suppression list.
+ * Going back to subscribed needs the owner's say-so and is impossible after a spam complaint.
+ */
+export async function setStatus(contactId: string, status: ContactStatus, opts: { campaignId?: string; byOwner?: boolean } = {}) {
+  const [c] = await db.select().from(contacts).where(eq(contacts.id, contactId));
+  if (!c) throw new Error("Contact not found.");
+  if (status === "subscribed") {
+    if (c.status === "subscribed") return;
+    if (c.status === "complained") throw new Error(COMPLAINED_LOCKED);
+    if (!opts.byOwner) throw new Error("Only the owner can re-subscribe a contact.");
+    await removeSuppression(c.email);
+  } else {
+    if (c.status === "complained" && status !== "complained") return; // a complaint is final
+    await addSuppression(c.email, status, opts.campaignId);
+  }
+  await db.update(contacts).set({ status, statusChangedAt: new Date() }).where(eq(contacts.id, contactId));
+}
+
+/** Deletes the contact. Its suppression entry stays, so re-adding the address keeps it unmailable. */
+export async function deleteContact(contactId: string) {
+  await db.delete(contacts).where(eq(contacts.id, contactId));
+}
+
+export async function setTags(contactId: string, names: string[]) {
+  await db.delete(contactTags).where(eq(contactTags.contactId, contactId));
+  await addTags(contactId, names);
+}
+
+export async function listTagNames(): Promise<string[]> {
+  return (await db.select({ name: tags.name }).from(tags).orderBy(tags.name)).map((r) => r.name);
+}
+
+export async function listContacts(opts: { search?: string; filter?: Filter | null; where?: SQL; page: number; pageSize: number }) {
+  const conds: SQL[] = [];
+  const q = opts.search?.trim();
+  if (q) {
+    const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+    conds.push(or(ilike(contacts.email, like), ilike(contacts.firstName, like), ilike(contacts.lastName, like))!);
+  }
+  if (opts.filter) conds.push(filterToSql(opts.filter));
+  if (opts.where) conds.push(opts.where);
+  const where = conds.length ? and(...conds) : undefined;
+
+  const [{ n }] = await db.select({ n: count() }).from(contacts).where(where);
+  const rows = await db
+    .select()
+    .from(contacts)
+    .where(where)
+    .orderBy(desc(contacts.createdAt), contacts.email)
+    .limit(opts.pageSize)
+    .offset((Math.max(1, opts.page) - 1) * opts.pageSize);
+
+  const ids = rows.map((r) => r.id);
+  const tagRows = ids.length
+    ? await db.select({ contactId: contactTags.contactId, name: tags.name }).from(contactTags).innerJoin(tags, eq(tags.id, contactTags.tagId)).where(inArray(contactTags.contactId, ids))
+    : [];
+  return {
+    total: n,
+    rows: rows.map((r) => ({ ...r, tags: tagRows.filter((t) => t.contactId === r.id).map((t) => t.name).sort() })),
+  };
+}
+
+/** Names of extra fields used by any contact, for pickers. */
+export async function listFieldNames(): Promise<string[]> {
+  const r = await db.execute<{ k: string }>(sql`select distinct jsonb_object_keys(fields) as k from contacts order by 1 limit 200`);
+  return r.rows.map((x) => x.k);
+}
+
+export async function audienceCounts() {
+  const r = await db.execute<{ status: string; n: number }>(sql`select status, count(*)::int as n from contacts group by status`);
+  const by = Object.fromEntries(r.rows.map((x) => [x.status, x.n])) as Record<string, number>;
+  return { total: Object.values(by).reduce((a, b) => a + b, 0), subscribed: by.subscribed ?? 0, unsubscribed: by.unsubscribed ?? 0, bounced: by.bounced ?? 0, complained: by.complained ?? 0 };
+}
