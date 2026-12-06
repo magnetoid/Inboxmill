@@ -453,3 +453,66 @@ test("the owner builds a flow, a tagged person gets its email, and phone consent
   await expect(page.getByText(/Europe\/Dublin time/)).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/settings-channels.png`, fullPage: true });
 });
+
+test("the owner reads the report and talks to Janus inside the app", async ({ page }) => {
+  const { standInJanus } = await import("../tests/helpers/janus");
+  const janus = await standInJanus();
+  const shots = process.env.E2E_SHOTS;
+  try {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+
+    // Reports shows real numbers from the earlier legs, for 30 and 90 days
+    await page.goto("/reports");
+    await expect(page.getByRole("heading", { name: "Reports" })).toBeVisible();
+    await expect(page.getByText("What worked best")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Welcome", exact: true }).or(page.getByText("in a flow")).first()).toBeVisible();
+    await page.getByRole("link", { name: "90 days" }).click();
+    await expect(page.getByText(/last 90 days/)).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/reports.png`, fullPage: true });
+
+    // Before Janus is connected the chat says so and takes no message
+    await page.goto("/janus");
+    await expect(page.getByText("Janus is not connected yet.")).toBeVisible();
+    await expect(page.getByLabel("Message to Janus")).toBeDisabled();
+
+    // Connect it in Settings, in a dialog
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Connect Janus" }).click();
+    const dialog = page.getByRole("dialog", { name: "Janus" });
+    await dialog.getByLabel("Where Janus runs").fill("nowhere");
+    await dialog.getByLabel("Key of Janus's API").fill("e2e-janus-key");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("address");
+    await dialog.getByLabel("Where Janus runs").fill(janus.url);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(janus.url)).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/settings-janus.png`, fullPage: true });
+
+    // Talk to it
+    await page.goto("/janus");
+    janus.script.push({ chunks: ["Your last campaign ", "reached 3 people."] });
+    await page.getByLabel("Message to Janus").fill("How did my last campaign do?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByRole("log")).toContainText("Your last campaign reached 3 people.");
+    expect(janus.requests[0].headers.authorization).toBe("Bearer e2e-janus-key");
+    if (shots) await page.screenshot({ path: `${shots}/janus-chat.png`, fullPage: true });
+
+    // The conversation is still there after a reload, and a refusal reads as a plain sentence
+    await page.reload();
+    await expect(page.getByRole("log")).toContainText("How did my last campaign do?");
+    janus.script.push({ status: 401 });
+    await page.getByLabel("Message to Janus").fill("And the one before?");
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("log").getByRole("alert")).toContainText("did not accept the key");
+
+    await page.getByRole("button", { name: "New chat" }).click();
+    await expect(page.getByRole("log")).not.toContainText("How did my last campaign do?");
+  } finally {
+    await janus.close();
+  }
+});

@@ -13,6 +13,7 @@ import { getActiveProviderRow } from "@/lib/providers";
 import { NewCampaignButton } from "./campaigns/list-client";
 import { HomePreview } from "./home-preview";
 import { money, shopOverview } from "@/lib/shop/stats";
+import { predictionCounts } from "@/lib/predictions/compute";
 
 const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   draft: ["Draft", "grey"],
@@ -39,6 +40,7 @@ export default async function Home() {
   ]);
   const [{ n: subscribed }] = await db.select({ n: count() }).from(contacts).where(eq(contacts.status, "subscribed"));
   const shop = await shopOverview(30);
+  const risk = await predictionCounts();
   const top = latest.slice(0, 5);
   const stats = await listStats(top.map((c) => c.id));
   const started = startedCount > 0;
@@ -98,6 +100,15 @@ export default async function Home() {
               <p className="text-xs text-muted">within 5 days after a click</p>
             </div>
           </div>
+          {risk.high > 0 && (
+            <p className="mt-5 border-t border-line pt-4 text-[13.5px]">
+              <span className="font-semibold">{risk.high === 1 ? "1 customer is" : `${int(risk.high)} customers are`} probably lost.</span>{" "}
+              <span className="text-muted">They are three times later than usual with their next order.</span>{" "}
+              <Link href="/reports" className="underline">
+                See Reports
+              </Link>
+            </p>
+          )}
         </Panel>
       )}
 

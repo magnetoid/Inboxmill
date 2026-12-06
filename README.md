@@ -21,13 +21,14 @@ Your contacts and your sending reputation stay with you: Inboxmill sends through
 - **Flows**: messages that send themselves. A flow starts when someone subscribes, gets a tag, places an order or has not ordered for a while, and then walks through your steps: wait, email, SMS, WhatsApp, browser notification, or a condition.
 - **SMS and WhatsApp** through your own Twilio account, only to people who agreed to that channel, with quiet hours at night.
 - **Browser notifications** (web push) for visitors who agree on your site.
+- **Predictions**: for every customer with an order, when they will probably order next, how likely they are to be lost, and what they will probably spend in the next 12 months. Shown on the contact's page and usable in filters.
+- **Reports**: what you sent in the last 30 or 90 days and what came of it: opens, clicks, unsubscribes, sales from email, texts and notifications, and which emails worked best.
+- **Janus chat**: connect your Janus agent and talk to it inside Inboxmill. It works with your contacts, campaigns and reports through the same tools as any agent.
 - **AI agents (MCP server)**: an agent with an access key can read your audience and reports and prepare campaigns. It can never send: you approve each send.
 
 ## What is a preview
 
-Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: Reports, Copilot, sending domains and connections other than WooCommerce.
-
-Next on the list: predictions and Copilot.
+Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: the suggestions on Home, sending domains and connections other than WooCommerce.
 
 ## Self-hosting with Docker
 
@@ -158,6 +159,22 @@ What is recorded: page views (address without the part after `?`, and the page t
 A visitor becomes a known contact when they sign up through a form, or when they click a link in one of your emails that leads to one of your sites.
 
 **Behind a reverse proxy.** The public endpoints limit requests per visitor address, read from the last entry of `X-Forwarded-For`. If two or more proxies sit in front of Inboxmill, set `SITE_PROXY_HOPS` to that number.
+
+## Predictions
+
+Predictions are plain arithmetic on each customer's paid orders in the shop's currency; no outside service is involved. Inboxmill looks at how many days usually pass between a customer's orders (pulled toward the shop's typical rhythm when they have few orders) and from that works out the next order date. Someone who is one and a half times later than usual is at medium risk, three times later is at high risk ("probably lost"). The numbers are worked out again every 15 minutes.
+
+In a filter you can ask for people at a given risk, people expected to order within some days, and people expected to spend at least an amount in the next 12 months.
+
+## Janus, the assistant inside Inboxmill
+
+Janus is an AI agent you run yourself. Inboxmill has a chat page for it.
+
+1. Run a Janus for this app only (its own `JANUS_HOME` and port, for example 8643) with its API switched on and an `API_SERVER_KEY`.
+2. In Inboxmill, open **Settings**, **Agent access**, and create a key with "Read and prepare". Add Inboxmill to that Janus as an MCP server: the address is `https://your-inboxmill/api/mcp`, the key goes in the `Authorization: Bearer` header.
+3. In **Settings**, **Janus**, enter where Janus runs and its API key.
+
+Then open **Janus** in the menu and write to it. Your message goes from the Inboxmill server to Janus; the Janus key never reaches the browser. Janus does its work through the agent tools below, so the same rules hold: it cannot send to real people until you approve the send. What you write, and what Janus reads, goes to the model your Janus is set up with.
 
 ## Let an AI agent work in Inboxmill
 

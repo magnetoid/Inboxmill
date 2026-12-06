@@ -39,7 +39,7 @@ const groups = [
       { href: "/reports", label: "Reports", icon: ChartNoAxesCombined },
     ],
   },
-  { label: "Assistant", items: [{ href: "/copilot", label: "Copilot", icon: Sparkles }] },
+  { label: "Assistant", items: [{ href: "/janus", label: "Janus", icon: Sparkles }] },
 ] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string }[] }[];
 const nav = [...groups.flatMap((g) => g.items), { href: "/settings", label: "Settings", icon: Settings }];
 
@@ -91,7 +91,7 @@ export function Shell({ children, owner, sending }: { children: React.ReactNode;
                         active ? "bg-white text-ink shadow-sm" : "text-white/72 hover:bg-white/8 hover:text-white"
                       }`}
                     >
-                      <Icon size={17} strokeWidth={1.9} className={label === "Copilot" && !active ? "text-wheat" : ""} />
+                      <Icon size={17} strokeWidth={1.9} className={label === "Janus" && !active ? "text-wheat" : ""} />
                       {label}
                       {count && <span className={`num ml-auto text-[11.5px] font-normal ${active ? "text-muted" : "text-white/40"}`}>{count}</span>}
                     </Link>

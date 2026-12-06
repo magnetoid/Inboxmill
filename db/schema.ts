@@ -451,3 +451,18 @@ export const verification = pgTable("verification", {
   createdAt: authTs("created_at").notNull().defaultNow(),
   updatedAt: authTs("updated_at").notNull().defaultNow(),
 });
+
+/** The owner's chat with Janus. One conversation (session) is shown at a time; "New chat" starts another. */
+export const janusMessages = pgTable(
+  "janus_messages",
+  {
+    id: id(),
+    sessionId: text("session_id").notNull(),
+    role: text("role").$type<"you" | "janus">().notNull(),
+    text: text("text").notNull(),
+    /** True when this is not Janus's answer but a note that it could not be reached or refused. */
+    error: boolean("error").notNull().default(false),
+    createdAt: createdAt(),
+  },
+  (t) => [index("janus_messages_session").on(t.sessionId, t.createdAt)],
+);

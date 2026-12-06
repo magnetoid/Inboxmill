@@ -158,7 +158,7 @@ export function HomePreview() {
 
         <section className="rounded-xl bg-ink p-5 text-white">
           <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 font-display text-base font-semibold">Copilot suggests <PreviewMark /></h2>
+            <h2 className="flex items-center gap-2 font-display text-base font-semibold">Janus suggests <PreviewMark /></h2>
             <Sparkles size={16} className="text-wheat" />
           </div>
           <ul className="mt-3 space-y-3">
@@ -167,7 +167,7 @@ export function HomePreview() {
                 <p className="font-semibold leading-snug">{s.title}</p>
                 <p className="mt-1 text-[13px] text-white/65">{s.body}</p>
                 <p className="mt-2 text-xs font-semibold text-wheat">Worth {s.gain}</p>
-                <Link href="/copilot" className="mt-2 inline-flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1.5 text-[13px] font-semibold text-white hover:bg-white/18">
+                <Link href="/janus" className="mt-2 inline-flex items-center gap-1 rounded-md bg-white/10 px-2.5 py-1.5 text-[13px] font-semibold text-white hover:bg-white/18">
                   {s.action} <ArrowRight size={13} className="shrink-0" />
                 </Link>
               </li>

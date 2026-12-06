@@ -11,6 +11,8 @@ import { listKeys } from "@/lib/mcp/keys";
 import { shopOverview } from "@/lib/shop/stats";
 import { ShopPanel } from "./shop-panel";
 import { ChannelsPanel } from "./channels-panel";
+import { JanusPanel } from "./janus-panel";
+import { getJanusSettings } from "@/lib/janus/settings";
 import { getTextSettings, quietZone } from "@/lib/channels/settings";
 import { twilioHookUrl } from "@/lib/channels/twilio";
 import { pushCounts } from "@/lib/channels/push";
@@ -45,6 +47,7 @@ export default async function Settings() {
   }));
   const shop = await shopOverview();
   const [text, push, timeZone] = await Promise.all([getTextSettings(), pushCounts(), quietZone()]);
+  const janus = await getJanusSettings();
   const zones = [...new Set(["UTC", timeZone, ...Intl.supportedValuesOf("timeZone")])];
   const active = keys.filter((k) => !k.revoked).length;
   const kinds = [...new Set(integrations.map((i) => i.kind))];
@@ -62,6 +65,10 @@ export default async function Settings() {
 
       <Panel title="Text messages and notifications" aside={text ? <Badge tone="leaf">Twilio connected</Badge> : <Badge tone="grey">Twilio not connected</Badge>} className="mb-5" flush>
         <ChannelsPanel view={{ text, hookUrl: twilioHookUrl(), push, workerLine: pushWorkerLine(env.APP_URL), timeZone, zones }} />
+      </Panel>
+
+      <Panel title="Janus" aside={janus.hasKey ? <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
+        <JanusPanel url={janus.url} hasKey={janus.hasKey} door={`${env.APP_URL}/api/mcp`} />
       </Panel>
 
       <Panel title="Agent access" aside={active ? <Badge tone="leaf">{active === 1 ? "1 key" : `${active} keys`}</Badge> : <Badge tone="grey">No keys</Badge>} className="mb-5" flush>

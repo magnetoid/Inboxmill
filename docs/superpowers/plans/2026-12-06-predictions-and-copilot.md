@@ -1,5 +1,8 @@
 # Predictions and Copilot Implementation Plan
 
+> **Changed by the owner on 2026-12-07:** "Janus should be the brain of the app, integrated inside as a chat experience; it can control the whole app, the code and the database." Everything below about Copilot (a chat on the owner's Anthropic key with a tool loop inside the app) is replaced: the chat talks to the owner's Janus over Janus's own API (`/v1/chat/completions`, session header `X-Janus-Session-Id`), and Janus works in the app through the existing door `/api/mcp`. Built so far: `lib/janus/`, `/janus`, `/api/janus/chat`, Settings → Janus. Not decided yet, and so not built: whether Janus may send without the owner's approval, and how Janus gets at the code and the database. Predictions and Reports are unchanged.
+
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Per-customer predictions the owner can see and filter on, a Reports page with real numbers, and a Copilot chat that works in the app through the existing agent tools.
