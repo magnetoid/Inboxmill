@@ -1,7 +1,8 @@
 # Settings for the Janus that works inside Inboxmill. Copy this file to config.yaml (same folder,
 # kept out of git) and fill in the two marked values. Use a Janus set up for Inboxmill only.
 #
-# NOT TRIED AGAINST A RUNNING JANUS YET. After starting it, check what it can use with:
+# The setting names here were checked against Janus's source code, but this file has not been
+# run with a real Janus yet. After starting it, check what it can use with:
 #   janus chat --list-toolsets
 
 # Janus reaches Inboxmill through the app's own door. The key comes from

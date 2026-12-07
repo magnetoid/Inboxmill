@@ -109,3 +109,32 @@ describe("an agent builds flows and forms, the owner switches them on", () => {
     expect((await call(agent, "update_form", { id, heading: "Now it may change" })).ok).toBe(true);
   });
 });
+
+describe("an agent and the app's settings", () => {
+  beforeEach(resetDb);
+  const agentWith = async (access: "read" | "prepare" = "prepare") => connect((await createKey({ name: "Janus", access })).secret);
+
+  it("reads what is connected, never a secret, and can set the quiet-hours time zone", async () => {
+    const { saveTextSettings, quietZone } = await import("@/lib/channels/settings");
+    await saveTextSettings({ accountSid: "AC" + "a".repeat(32), authToken: "twilio-secret-token", smsFrom: "+15005550006", whatsappFrom: "" });
+    const agent = await agentWith();
+    const got = await call(agent, "get_setup");
+    expect(got.ok).toBe(true);
+    expect(got.data).toMatchObject({ mail_provider: { connected: false }, text_messages: { connected: true, sms_sender: "+15005550006", whatsapp_sender: null }, shop: { connected: false }, janus: { connected: false }, quiet_hours: { time_zone: expect.any(String) } });
+    expect(got.text).not.toContain("twilio-secret-token");
+
+    const set = await call(agent, "set_quiet_hours_time_zone", { time_zone: "Europe/Dublin" });
+    expect(set.ok).toBe(true);
+    expect(await quietZone()).toBe("Europe/Dublin");
+    const bad = await call(agent, "set_quiet_hours_time_zone", { time_zone: "Mars/Olympus" });
+    expect(bad.ok).toBe(false);
+    expect(await quietZone()).toBe("Europe/Dublin");
+    expect((await call(await agentWith("read"), "set_quiet_hours_time_zone", { time_zone: "UTC" })).ok).toBe(false);
+  });
+
+  it("has no tool that changes the mail provider, Twilio, the shop connection, Janus or agent keys", async () => {
+    const { tools } = await (await agentWith()).listTools();
+    const names = tools.map((t) => t.name).join(" ");
+    expect(names).not.toMatch(/provider|twilio|shop_connect|connect_shop|janus|create_key|revoke_key|vapid/);
+  });
+});

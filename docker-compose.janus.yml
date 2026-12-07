@@ -8,7 +8,7 @@
 #   2. Copy deploy/janus/config.example.yaml to deploy/janus/config.yaml and paste the agent key.
 #   3. In Inboxmill → Settings → Janus enter http://janus:8643 and the same JANUS_API_KEY.
 #
-# NOT TRIED YET: written from Janus's own compose file and settings example.
+# The variable and setting names were checked against Janus's source code. Not run yet.
 services:
   janus:
     build: ${JANUS_SRC:?Set JANUS_SRC in .env to the folder of your Janus checkout}

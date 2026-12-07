@@ -181,7 +181,7 @@ Then open **Janus** in the menu and write to it. Your message goes from the Inbo
 - **Sending.** Janus asks for a send and you approve it. A contact Janus adds or tags does not start a flow.
 - **Switching on.** A flow or form Janus built stays off until you turn it on. A flow Janus changed carries a note on its page until you do. Janus can pause a live flow or form, never start one.
 
-Mail provider, Twilio, shop keys and agent keys are changed only by you, in Settings.
+Janus can see what is connected in Settings (never a key or password) and set the quiet-hours time zone. Mail provider, Twilio, shop keys and agent keys are changed only by you, in Settings.
 
 **Running Janus with Docker.** `docker-compose.janus.yml` adds a Janus container next to the app; the steps are at the top of that file. It has not been tried against a running Janus yet.
 

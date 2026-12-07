@@ -5,6 +5,11 @@ import { createFlow, getFlow, LIVE_LOCKED, noteAgentChange, setFlowStatus, updat
 import { describeTrigger, type Trigger } from "@/lib/flows/types";
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { createForm, FORM_KINDS, getForm, listForms, setFormStatus, updateForm, type Form } from "@/lib/site/forms";
+import { getActiveProviderRow } from "@/lib/providers";
+import { getTextSettings, quietZone, setQuietZone } from "@/lib/channels/settings";
+import { getShop } from "@/lib/shop/connection";
+import { listSites } from "@/lib/site/sites";
+import { getJanusSettings } from "@/lib/janus/settings";
 import { idArg, tool, ToolError } from "./tool";
 import { filterArg, readFilter } from "./tools-read";
 
@@ -176,6 +181,38 @@ export const buildTools = [
         if (!r.ok) throw new ToolError(r.error);
       }
       return formOut((await getForm(a.id))!);
+    },
+  }),
+  tool({
+    name: "get_setup",
+    title: "See what is set up",
+    description: "What is connected in Settings: mail provider, text messages, shop, the owner's websites, quiet hours. Never any key or password. Connections and keys are changed only by the owner, in Settings.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      const [provider, text, shop, sites, zone, janus] = await Promise.all([getActiveProviderRow(), getTextSettings(), getShop(), listSites(), quietZone(), getJanusSettings()]);
+      return {
+        mail_provider: provider ? { connected: true, kind: provider.kind, from_name: provider.fromName, from_email: provider.fromEmail } : { connected: false },
+        text_messages: text ? { connected: true, sms_sender: text.smsFrom || null, whatsapp_sender: text.whatsappFrom || null } : { connected: false },
+        shop: shop ? { connected: true, address: shop.url, currency: shop.currency } : { connected: false },
+        websites: sites,
+        quiet_hours: { from: "21:00", until: "08:00", time_zone: zone },
+        janus: { connected: janus.hasKey },
+      };
+    },
+  }),
+  tool({
+    name: "set_quiet_hours_time_zone",
+    title: "Set the quiet-hours time zone",
+    description: "Texts and browser notifications wait between 21:00 and 08:00 in this time zone. Use a name such as Europe/Dublin.",
+    access: "prepare",
+    input: { time_zone: z.string().trim().min(1).max(64) },
+    summary: (a) => a.time_zone,
+    async run(a) {
+      const r = await setQuietZone(a.time_zone);
+      if (!r.ok) throw new ToolError(r.error);
+      return { time_zone: a.time_zone };
     },
   }),
 ];
