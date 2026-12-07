@@ -1,9 +1,10 @@
 # Settings for the Janus that works inside Inboxmill. Copy this file to config.yaml (same folder,
 # kept out of git) and fill in the two marked values. Use a Janus set up for Inboxmill only.
 #
-# The setting names here were checked against Janus's source code, but this file has not been
-# run with a real Janus yet. After starting it, check what it can use with:
-#   janus chat --list-toolsets
+# Tried on 2026-12-07 with a Janus run from source: with the two settings below Janus connected
+# to Inboxmill and loaded all its tools (look for "MCP server 'inboxmill' ... registered" in
+# Janus's logs/agent.log). Janus also needs a model of its own; without one it answers with
+# nothing, and Inboxmill's chat says so. The FULL CONTROL block further down has not been tried.
 
 # Janus reaches Inboxmill through the app's own door. The key comes from
 # Inboxmill → Settings → Agent access → Create a key ("Read and prepare").

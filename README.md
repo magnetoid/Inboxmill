@@ -185,7 +185,7 @@ Then open **Janus** in the menu and write to it. Your message goes from the Inbo
 
 Janus can see what is connected in Settings (never a key or password) and set the quiet-hours time zone. Agent access keys are made and revoked only by you.
 
-**Running Janus with Docker.** `docker-compose.janus.yml` adds a Janus container next to the app; the steps are at the top of that file. It has not been tried against a running Janus yet.
+**Running Janus with Docker.** `docker-compose.janus.yml` adds a Janus container next to the app; the steps are at the top of that file. Tried so far (2026-12-07) with Janus run from source rather than the container: Janus started with these settings, connected to Inboxmill and loaded its tools, and the chat reached it. A full reply through a model, and the container itself, have not been tried. If the chat says Janus finished without saying anything, Janus has no working model; set one up in Janus.
 
 **Full control of code and database (off by default).** `deploy/janus/config.example.yaml` has a marked block that also gives Janus a terminal and file access in the Inboxmill folder, and the compose file has two marked lines for the folder and the database address. With those on, Janus can change the code and read, change or delete any data directly. None of that passes through Inboxmill's rules: no approval, no activity record. Switch it on only for a Janus that only you can talk to, and keep a database backup.
 

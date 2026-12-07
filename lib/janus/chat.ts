@@ -10,6 +10,8 @@ import { janusCredentials } from "./settings";
 export type JanusMessage = { id: string; role: "you" | "janus"; text: string; error: boolean; at: Date };
 
 /** Added to a reply that ended before Janus said it was finished. */
+/** Shown when Janus ends a reply without a word. A Janus with no model set up does exactly that. */
+export const NO_WORDS = "Janus finished without saying anything. This usually means Janus has no model set up, or its model key is not accepted. Check Janus's own settings and its log.";
 export const CUT_OFF = "\n\n(The reply stopped before it finished.)";
 const MAX_TEXT = 20_000;
 const SHOWN = 200;
@@ -124,7 +126,7 @@ export async function askJanus(raw: string): Promise<Response> {
     if (saved) return;
     saved = true;
     if (!complete) whole += CUT_OFF;
-    await save(whole);
+    await save(whole, whole === NO_WORDS);
   };
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -136,6 +138,10 @@ export async function askJanus(raw: string): Promise<Response> {
           return;
         }
         if (!next.value) controller.enqueue(encoder.encode(CUT_OFF));
+        else if (!whole.trim()) {
+          whole = NO_WORDS;
+          controller.enqueue(encoder.encode(NO_WORDS));
+        }
         await finish(next.value);
       } catch {
         controller.enqueue(encoder.encode(CUT_OFF));

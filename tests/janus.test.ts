@@ -4,7 +4,7 @@ import { settings } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { standInJanus } from "./helpers/janus";
 import { getJanusSettings, removeJanus, saveJanusSettings } from "@/lib/janus/settings";
-import { askJanus, conversation, newConversation, CUT_OFF } from "@/lib/janus/chat";
+import { askJanus, conversation, newConversation, CUT_OFF, NO_WORDS } from "@/lib/janus/chat";
 
 let janus: Awaited<ReturnType<typeof standInJanus>>;
 const KEY = "janus-test-key-for-the-stand-in";
@@ -109,6 +109,16 @@ describe("janus chat", () => {
     janus.script.push({ chunks: ["The first half"], done: false });
     expect(await (await askJanus("Write a lot")).text()).toBe(`The first half${CUT_OFF}`);
     expect((await said())[1]).toEqual(["janus", `The first half${CUT_OFF}`, false]);
+  });
+
+  // Seen with a real Janus that had no model set up: it ends the reply at once, with no words.
+  it("says what to check when Janus finishes without saying anything", async () => {
+    await connect();
+    janus.script.push({ chunks: [] });
+    const text = await (await askJanus("Hello?")).text();
+    expect(text).toBe(NO_WORDS);
+    expect(text).toMatch(/model/);
+    expect((await said())[1]).toEqual(["janus", NO_WORDS, true]);
   });
 
   it("shows only the latest 200 messages", async () => {
