@@ -147,7 +147,8 @@ describe("MCP endpoint", () => {
     const report = await call(client, "get_campaign_report", { id: c.id });
     expect(report.ok).toBe(true);
     expect(report.data.recipients.rows).toHaveLength(1);
-    expect(report.text).not.toMatch(/Mailbox unavailable|550/);
+    // Not a bare /550/: a random campaign id can contain those digits.
+    expect(report.text).not.toMatch(/Mailbox unavailable|\b550 /);
     const one = await call(client, "get_campaign", { id: c.id });
     expect(one.text).not.toMatch(/smtp-relay|4471|535/);
     expect(one.data.pause_reason).toBe("Sending stopped because of a problem. The owner can see the details in Inboxmill.");
