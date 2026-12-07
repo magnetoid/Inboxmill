@@ -8,9 +8,10 @@
 #   2. Copy deploy/janus/config.example.yaml to deploy/janus/config.yaml and paste the agent key.
 #   3. In Inboxmill → Settings → Janus enter http://janus:8643 and the same JANUS_API_KEY.
 #
-# Tried on 2026-12-07 with Janus run from source (no Docker): with these settings Janus started,
+# Tried on 2026-12-07 with all containers on a Linux server: with these settings Janus started,
 # connected to Inboxmill, used its tools when asked through Inboxmill's chat, and answered
-# (the model was a scripted stand-in). The container itself has not been run.
+# (the model was a scripted stand-in; the Janus image was an earlier build of the same Dockerfile).
+# Not tried: a real model.
 services:
   janus:
     build: ${JANUS_SRC:?Set JANUS_SRC in .env to the folder of your Janus checkout}

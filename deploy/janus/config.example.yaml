@@ -3,7 +3,7 @@
 #
 # Tried on 2026-12-07 with a Janus run from source and a scripted stand-in for the model:
 # with the two settings below Janus got Inboxmill's tools and nothing else, used one when asked
-# through Inboxmill's chat, and the answer came back. Not tried: a real model, and the container.
+# through Inboxmill's chat, and the answer came back. The same worked with Janus in its container next to the app. Not tried: a real model.
 # Janus also needs a model of its own (see Janus's guide); without one it answers with nothing,
 # and Inboxmill's chat says so.
 
@@ -30,7 +30,7 @@ platform_toolsets:
 # Tried on 2026-12-07 the same way: Janus read a file in its folder and counted the contacts
 # straight from the database. Two things it needs: the terminal block (without it the terminal
 # starts in Janus's home folder, not in the code), and a database program such as psql inside
-# the Janus container for direct database work.
+# the Janus container for direct database work (Janus's image does not have one).
 #
 # platform_toolsets:
 #   api_server: [terminal, file]
