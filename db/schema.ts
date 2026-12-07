@@ -33,6 +33,30 @@ export const agentKeys = pgTable("agent_keys", {
   revokedAt: ts("revoked_at"),
 });
 
+/**
+ * A change to a connection (mail provider, text messages, shop) that an agent asked for.
+ * Nothing changes until the owner approves it in Settings. `payload` holds the values,
+ * encrypted, and is emptied once the request is decided; `summary` never holds a secret.
+ */
+export const connectionRequests = pgTable(
+  "connection_requests",
+  {
+    id: id(),
+    kind: text("kind").notNull(),
+    summary: text("summary").notNull(),
+    payload: text("payload").notNull(),
+    keyId: uuid("key_id").notNull().references(() => agentKeys.id, { onDelete: "cascade" }),
+    status: text("status").notNull().default("pending"),
+    /** Why it was declined. */
+    reason: text("reason"),
+    /** What went wrong the last time the owner tried to approve it. */
+    error: text("error"),
+    createdAt: createdAt(),
+    decidedAt: ts("decided_at"),
+  },
+  (t) => [index("connection_requests_status").on(t.status, t.createdAt)],
+);
+
 export const agentActions = pgTable(
   "agent_actions",
   {

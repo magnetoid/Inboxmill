@@ -181,7 +181,9 @@ Then open **Janus** in the menu and write to it. Your message goes from the Inbo
 - **Sending.** Janus asks for a send and you approve it. A contact Janus adds or tags does not start a flow.
 - **Switching on.** A flow or form Janus built stays off until you turn it on. A flow Janus changed carries a note on its page until you do. Janus can pause a live flow or form, never start one.
 
-Janus can see what is connected in Settings (never a key or password) and set the quiet-hours time zone. Mail provider, Twilio, shop keys and agent keys are changed only by you, in Settings.
+- **Connections.** Janus can ask to connect or change the mail provider, the Twilio account or the shop. The request shows up on Home and under **Settings → Waiting for your approval** with what would change; the password or secret that came with it is stored encrypted and never shown. Nothing changes until you approve it, and you can decline with a reason Janus can read. Revoking a key declines what it asked for.
+
+Janus can see what is connected in Settings (never a key or password) and set the quiet-hours time zone. Agent access keys are made and revoked only by you.
 
 **Running Janus with Docker.** `docker-compose.janus.yml` adds a Janus container next to the app; the steps are at the top of that file. It has not been tried against a running Janus yet.
 
@@ -195,6 +197,7 @@ Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI
 
 - Read: contacts, tags, saved filters, flows, campaigns, previews and reports, and from a connected shop its numbers, products and orders (never the shop's keys, and never the address of a buyer who is not a contact).
 - Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, cancel a schedule, and build or change flows and signup forms that are not live (it can pause them, only you turn them on).
+- Ask for a connection change (mail provider, Twilio, shop). It waits in Settings until you approve or decline it; at most three requests per key wait at a time.
 - Ask for a send. The campaign then waits under **Campaigns → Waiting for approval** and cannot be changed by anyone until you answer.
 
 **What an agent cannot do**

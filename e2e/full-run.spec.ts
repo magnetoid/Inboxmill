@@ -148,6 +148,30 @@ test("an agent prepares a campaign and the owner approves the send", async ({ pa
     expect(r.isError, text).toBeFalsy();
     return JSON.parse(text);
   };
+  // The agent asks to change two connections; nothing changes until the owner decides
+  await call("request_connection_change", { kind: "mail_provider", values: { type: "smtp", host: "127.0.0.1", port: smtp.port, from_name: "Tea Shop", from_email: "hello@example.com", rate_per_second: 150 } });
+  await call("request_connection_change", { kind: "text_messages", values: { account_sid: "AC" + "0".repeat(32), auth_token: "made-up-token-for-the-test", sms_sender: "+15005550006" } });
+  await page.goto("/");
+  await page.getByText("2 connection changes wait for your approval").click();
+  await page.waitForURL((u) => u.pathname === "/settings");
+  await expect(page.getByText("150 emails per second")).toHaveCount(0);
+  await expect(page.getByText("made-up-token-for-the-test")).toHaveCount(0);
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/settings-requests.png`, fullPage: true });
+  await page.getByRole("listitem").filter({ hasText: "Twilio account" }).getByRole("button", { name: "Review" }).click();
+  const review = page.getByRole("dialog", { name: "Connection request" });
+  await review.getByLabel(/Reason/).fill("Not this account");
+  await review.getByRole("button", { name: "Decline" }).click();
+  await expect(page.getByText("Twilio not connected")).toBeVisible();
+  await page.getByRole("listitem").filter({ hasText: "SMTP server" }).getByRole("button", { name: "Review" }).click();
+  await expect(review).toContainText("up to 150 emails a second");
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/settings-request-review.png` });
+  await review.getByRole("button", { name: "Approve and save" }).click();
+  await expect(page.getByText("Waiting for your approval")).toHaveCount(0);
+  const asks = (await call("list_connection_requests", {})).requests as { kind: string; status: string; reason?: string }[];
+  expect(asks.find((r) => r.kind === "text_messages")).toMatchObject({ status: "declined", reason: "Not this account" });
+  expect(asks.find((r) => r.kind === "mail_provider")).toMatchObject({ status: "approved" });
+
+  // The send below goes through the provider the owner just approved
   const before = smtp.messages.length;
   const { id } = await call("create_campaign", { name: "Agent letter" });
   await call("update_campaign", { id, subject: "From your agent", blocks: [{ type: "heading", text: "Written by an agent" }, { type: "text", text: "Hello {{first_name|there}}." }] });

@@ -11,6 +11,7 @@ import { getShop } from "@/lib/shop/connection";
 import { listSites } from "@/lib/site/sites";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { idArg, tool, ToolError } from "./tool";
+import { createRequest, declineRequest, listRequests, REQUEST_KINDS, RequestRefused, VALUES_HELP } from "./connection-requests";
 import { filterArg, readFilter } from "./tools-read";
 
 const NO_FLOW = "No flow with that id.";
@@ -186,7 +187,7 @@ export const buildTools = [
   tool({
     name: "get_setup",
     title: "See what is set up",
-    description: "What is connected in Settings: mail provider, text messages, shop, the owner's websites, quiet hours. Never any key or password. Connections and keys are changed only by the owner, in Settings.",
+    description: "What is connected in Settings: mail provider, text messages, shop, the owner's websites, quiet hours. Never any key or password. A connection changes only when the owner says so: ask with request_connection_change.",
     access: "read",
     input: {},
     summary: () => "",
@@ -200,6 +201,50 @@ export const buildTools = [
         quiet_hours: { from: "21:00", until: "08:00", time_zone: zone },
         janus: { connected: janus.hasKey },
       };
+    },
+  }),
+  tool({
+    name: "request_connection_change",
+    title: "Ask the owner to change a connection",
+    description:
+      "Asks the owner to connect or change the mail provider, the Twilio account for text messages, or the shop. Nothing changes until the owner approves the request in Settings; read the outcome with list_connection_requests. " +
+      "Only pass passwords and secrets the owner gave you for this. Agent access is not something you can ask for here. " +
+      VALUES_HELP,
+    access: "prepare",
+    input: { kind: z.enum(REQUEST_KINDS), values: z.record(z.string(), z.unknown()).describe("The connection's values; see the tool description.") },
+    summary: (a) => a.kind,
+    async run(a, key) {
+      try {
+        const r = await createRequest(key.id, a.kind, a.values);
+        return { id: r.id, status: "waiting for the owner", what_the_owner_sees: r.summary, note: "Tell the owner a request waits in Settings. It changes nothing until they approve it." };
+      } catch (e) {
+        if (e instanceof RequestRefused) throw new ToolError(e.message);
+        throw e;
+      }
+    },
+  }),
+  tool({
+    name: "list_connection_requests",
+    title: "See your connection requests",
+    description: "The connection changes this key asked for, newest first, and what the owner decided. Never the passwords or secrets.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run(_a, key) {
+      const rows = await listRequests({ keyId: key.id });
+      return { requests: rows.map((r) => ({ id: r.id, kind: r.kind, summary: r.summary, status: r.status === "pending" ? "waiting for the owner" : r.status, reason: r.reason ?? undefined, problem: r.error ?? undefined, asked_at: r.createdAt.toISOString() })) };
+    },
+  }),
+  tool({
+    name: "withdraw_connection_request",
+    title: "Take back a connection request",
+    description: "Takes back a request that still waits for the owner. The values it held are dropped.",
+    access: "prepare",
+    input: { id: idArg("request") },
+    summary: (a) => a.id,
+    async run(a, key) {
+      if (!(await declineRequest(a.id, "Taken back by the agent.", { keyId: key.id }))) throw new ToolError("No waiting request of yours with that id.");
+      return { id: a.id, status: "declined" };
     },
   }),
   tool({

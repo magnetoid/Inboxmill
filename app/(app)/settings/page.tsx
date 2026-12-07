@@ -12,6 +12,8 @@ import { shopOverview } from "@/lib/shop/stats";
 import { ShopPanel } from "./shop-panel";
 import { ChannelsPanel } from "./channels-panel";
 import { JanusPanel } from "./janus-panel";
+import { RequestsPanel } from "./requests-panel";
+import { KIND_LABEL, listRequests } from "@/lib/mcp/connection-requests";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { getTextSettings, quietZone } from "@/lib/channels/settings";
 import { twilioHookUrl } from "@/lib/channels/twilio";
@@ -48,12 +50,19 @@ export default async function Settings() {
   const shop = await shopOverview();
   const [text, push, timeZone] = await Promise.all([getTextSettings(), pushCounts(), quietZone()]);
   const janus = await getJanusSettings();
+  const requests = (await listRequests()).filter((r) => r.status === "pending").map((r) => ({ id: r.id, kind: KIND_LABEL[r.kind], summary: r.summary, keyName: r.keyName, warning: r.warning, error: r.error, at: r.createdAt.toISOString() }));
   const zones = [...new Set(["UTC", timeZone, ...Intl.supportedValuesOf("timeZone")])];
   const active = keys.filter((k) => !k.revoked).length;
   const kinds = [...new Set(integrations.map((i) => i.kind))];
   return (
     <>
       <PageHeader title="Settings" lead="Connect your shop, choose who delivers your messages, and manage sending domains." />
+
+      {requests.length > 0 && (
+        <Panel title="Waiting for your approval" aside={<Badge tone="wheat">{requests.length === 1 ? "1 request" : `${requests.length} requests`}</Badge>} className="mb-5" flush>
+          <RequestsPanel requests={requests} />
+        </Panel>
+      )}
 
       <Panel title="Mail provider" aside={row ? <Badge tone="leaf">Connected</Badge> : <Badge tone="wheat">Not connected</Badge>} className="mb-5" flush>
         <ProviderPanel saved={saved} webhookUrl={`${env.APP_URL}/api/webhooks/ses`} />

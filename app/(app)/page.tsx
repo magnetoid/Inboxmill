@@ -1,3 +1,4 @@
+import { waitingRequests } from "@/lib/mcp/connection-requests";
 import Link from "next/link";
 import { Check } from "lucide-react";
 import { count, eq, inArray } from "drizzle-orm";
@@ -45,6 +46,7 @@ export default async function Home() {
   const stats = await listStats(top.map((c) => c.id));
   const started = startedCount > 0;
   const waiting = latest.filter((c) => c.status === "awaiting_approval").length;
+  const requests = await waitingRequests();
 
   const steps = [
     { done: !!provider, title: "Connect a mail provider", body: "SMTP or Amazon SES. Nothing is sent until you do.", href: "/settings", action: "Open Settings" },
@@ -70,6 +72,13 @@ export default async function Home() {
         }
         actions={<NewCampaignButton />}
       />
+
+      {requests > 0 && (
+        <Link href="/settings" className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] hover:underline">
+          <span className="font-semibold">{requests === 1 ? "1 connection change waits for your approval" : `${requests} connection changes wait for your approval`}</span>
+          <span className="text-muted">An agent asked. Nothing changes until you approve it in Settings.</span>
+        </Link>
+      )}
 
       {waiting > 0 && (
         <Link href="/campaigns?status=approval" className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] hover:underline">
