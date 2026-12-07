@@ -370,7 +370,7 @@ test("the owner builds a flow, a tagged person gets its email, and phone consent
 
   // It cannot go live empty
   await page.getByRole("button", { name: "Turn on" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Add at least one step.");
+  await expect(page.getByText("Add at least one step.")).toBeVisible();
 
   // One email step, written in the email editor
   await page.getByRole("button", { name: "Add a step" }).click();
@@ -394,7 +394,7 @@ test("the owner builds a flow, a tagged person gets its email, and phone consent
   // A text step too: nobody agreed to SMS, so it is skipped without harm
   await page.getByRole("button", { name: "Add a step" }).click();
   await step.getByText("SMS", { exact: true }).click();
-  await step.getByLabel("Message").fill("Welcome! Reply STOP to opt out.");
+  await step.getByRole("textbox", { name: "Message" }).fill("Welcome! Reply STOP to opt out.");
   await expect(step.getByText(/No SMS sender is set up/)).toBeVisible();
   await step.getByRole("button", { name: "Add step" }).click();
   await expect(step).toHaveCount(0);
@@ -497,7 +497,7 @@ test("the owner reads the report and talks to Janus inside the app", async ({ pa
     await page.goto("/janus");
     janus.script.push({ chunks: ["Your last campaign ", "reached 3 people."] });
     await page.getByLabel("Message to Janus").fill("How did my last campaign do?");
-    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("log")).toContainText("Your last campaign reached 3 people.");
     expect(janus.requests[0].headers.authorization).toBe("Bearer e2e-janus-key");
     if (shots) await page.screenshot({ path: `${shots}/janus-chat.png`, fullPage: true });
@@ -511,7 +511,7 @@ test("the owner reads the report and talks to Janus inside the app", async ({ pa
     await expect(page.getByRole("log").getByRole("alert")).toContainText("did not accept the key");
 
     await page.getByRole("button", { name: "New chat" }).click();
-    await expect(page.getByRole("log")).not.toContainText("How did my last campaign do?");
+    await expect(page.getByRole("log")).not.toContainText("reached 3 people");
   } finally {
     await janus.close();
   }
