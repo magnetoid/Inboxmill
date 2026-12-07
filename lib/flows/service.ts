@@ -10,7 +10,7 @@ import { getActiveProvider } from "@/lib/providers";
 import type { FlowStatus, Step, Trigger } from "./types";
 
 export type { FlowStatus, Step, Trigger } from "./types";
-export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date };
+export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date; agentNote: string | null };
 /** A step as the editor sends it: new steps have no id yet, a new email step has no campaign yet. */
 export type StepInput = { id?: string; type: "wait"; amount: number; unit: "minutes" | "hours" | "days" } | { id?: string; type: "email"; campaignId?: string } | { id?: string; type: "sms" | "whatsapp"; text: string } | { id?: string; type: "push"; title: string; text: string; url: string } | { id?: string; type: "check"; filter: unknown };
 
@@ -32,7 +32,7 @@ const stepSchema = z.union([
   z.object({ id: stepId, type: z.literal("check"), filter: z.unknown() }).strict(),
 ]);
 
-const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt });
+const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt, agentNote: r.agentNote ?? null });
 const isId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 export async function getFlow(id: string): Promise<Flow | null> {
@@ -106,7 +106,8 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
     if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
   }
   for (const cid of emailIds) await openFlowEmail(cid);
-  await db.update(flows).set({ status: "live" }).where(eq(flows.id, id));
+  // Turning it on is the owner saying they have read it, so the "an agent changed this" mark goes.
+  await db.update(flows).set({ status: "live", agentNote: null }).where(eq(flows.id, id));
   return { ok: true };
 }
 
@@ -158,4 +159,10 @@ export async function contactFlows(contactId: string): Promise<{ flowId: string;
     sql`select r.flow_id, f.name, r.status, r.reason, r.entered_at from flow_runs r join flows f on f.id = r.flow_id where r.contact_id = ${contactId} order by r.entered_at desc limit 50`,
   );
   return r.rows.map((x) => ({ flowId: x.flow_id, name: x.name, status: x.status, reason: x.reason, enteredAt: new Date(x.entered_at) }));
+}
+
+/** Marks a flow as made or changed by an agent, so the owner is told to read it before turning it on. */
+export async function noteAgentChange(flowId: string, keyName: string): Promise<void> {
+  const day = new Date().toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  await db.update(flows).set({ agentNote: `${keyName.slice(0, 100)} changed this flow on ${day}.` }).where(eq(flows.id, flowId));
 }

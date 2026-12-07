@@ -292,7 +292,7 @@ export const readTools = [
   tool({
     name: "list_flows",
     title: "List flows",
-    description: "Flows send by themselves when something happens (someone subscribes, gets a tag, orders, or has not ordered for a while). Shows each flow's trigger, state and how many people are in it. Only the owner can create or change flows.",
+    description: "Flows send by themselves when something happens (someone subscribes, gets a tag, orders, or has not ordered for a while). Shows each flow's trigger, state and how many people are in it. Build one with create_flow and update_flow; only the owner can turn a flow on.",
     access: "read",
     input: {},
     summary: () => "",
@@ -316,7 +316,7 @@ export const readTools = [
         status: f.status,
         trigger: describeTrigger(f.trigger),
         steps: f.steps.map((s) =>
-          s.type === "wait" ? { type: "wait", for: `${s.amount} ${s.unit}` } : s.type === "email" ? { type: "email", campaign_id: s.campaignId } : s.type === "check" ? { type: "continue only if", filter: describeFilter(s.filter) } : s.type === "push" ? { type: "push", title: s.title, text: s.text, url: s.url } : { type: s.type, text: s.text },
+          s.type === "wait" ? { id: s.id, type: "wait", for: `${s.amount} ${s.unit}` } : s.type === "email" ? { type: "email", campaign_id: s.campaignId } : s.type === "check" ? { type: "continue only if", filter: describeFilter(s.filter) } : s.type === "push" ? { type: "push", title: s.title, text: s.text, url: s.url } : { type: s.type, text: s.text },
         ),
       };
     },

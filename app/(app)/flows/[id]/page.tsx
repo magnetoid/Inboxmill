@@ -15,7 +15,7 @@ export default async function FlowPage({ params }: { params: Promise<{ id: strin
   const counts = rows.find((r) => r.id === id);
   return (
     <FlowEditor
-      flow={{ id: f.id, name: f.name, status: f.status, trigger: f.trigger, steps: f.steps }}
+      flow={{ id: f.id, name: f.name, status: f.status, trigger: f.trigger, steps: f.steps, agentNote: f.agentNote }}
       stats={stats}
       counts={{ entered: counts?.entered ?? 0, waiting: counts?.waiting ?? 0, done: counts?.done ?? 0, left: counts?.left ?? 0 }}
       tags={tags}

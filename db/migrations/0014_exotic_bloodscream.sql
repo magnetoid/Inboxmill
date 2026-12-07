@@ -1,0 +1,1 @@
+ALTER TABLE "flows" ADD COLUMN "agent_note" text;

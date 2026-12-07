@@ -1,0 +1,28 @@
+# Settings for the Janus that works inside Inboxmill. Copy this file to config.yaml (same folder,
+# kept out of git) and fill in the two marked values. Use a Janus set up for Inboxmill only.
+#
+# NOT TRIED AGAINST A RUNNING JANUS YET. After starting it, check what it can use with:
+#   janus chat --list-toolsets
+
+# Janus reaches Inboxmill through the app's own door. The key comes from
+# Inboxmill → Settings → Agent access → Create a key ("Read and prepare").
+mcp_servers:
+  inboxmill:
+    url: http://app:3000/api/mcp
+    headers:
+      Authorization: "Bearer PASTE_THE_AGENT_KEY_HERE"
+
+# What Janus may use when Inboxmill's chat talks to it.
+# Default: nothing of its own. It works only through the Inboxmill tools above.
+platform_toolsets:
+  api_server: []
+
+# FULL CONTROL (your choice, off by default). With the lines below instead of the two above,
+# Janus can also run commands and read and write files in the Inboxmill folder mounted at
+# /workspace, and reach the database through DATABASE_URL (see docker-compose.janus.yml).
+# Nothing Janus does this way passes through Inboxmill's rules: it can change the code,
+# read every contact, and change or delete any data, with no approval step and no record
+# in Inboxmill. Keep a database backup. Do not switch this on for a Janus other people can talk to.
+#
+# platform_toolsets:
+#   api_server: [terminal, file]

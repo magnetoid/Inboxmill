@@ -1,0 +1,181 @@
+// Tools that let an agent build flows and signup forms. Building is all they do:
+// only the owner switches a flow or a form on, because that is what reaches real people.
+import { z } from "zod";
+import { createFlow, getFlow, LIVE_LOCKED, noteAgentChange, setFlowStatus, updateFlow, type Flow, type StepInput } from "@/lib/flows/service";
+import { describeTrigger, type Trigger } from "@/lib/flows/types";
+import { describeFilter } from "@/lib/contacts/filter-types";
+import { createForm, FORM_KINDS, getForm, listForms, setFormStatus, updateForm, type Form } from "@/lib/site/forms";
+import { idArg, tool, ToolError } from "./tool";
+import { filterArg, readFilter } from "./tools-read";
+
+const NO_FLOW = "No flow with that id.";
+const NO_FORM = "No form with that id.";
+const FORM_LIVE = "This form is live on the site. Pause it with pause_form to change it; the owner turns it on again.";
+const OWNER_TURNS_ON = "It stays off until the owner turns it on in Inboxmill.";
+
+const triggerArg = z
+  .union([
+    z.object({ type: z.literal("subscribed") }),
+    z.object({ type: z.literal("tag_added"), tag: z.string().trim().min(1).max(100) }),
+    z.object({ type: z.literal("order_placed") }),
+    z.object({ type: z.literal("no_order"), days: z.number().int().min(1).max(3650) }),
+  ])
+  .describe('What starts the flow: {"type":"subscribed"}, {"type":"tag_added","tag":"vip"}, {"type":"order_placed"} or {"type":"no_order","days":60}.');
+
+const stepArg = z.union([
+  z.object({ id: z.string().max(60).optional(), type: z.literal("wait"), amount: z.number().int().min(1).max(365), unit: z.enum(["minutes", "hours", "days"]) }),
+  z.object({ id: z.string().max(60).optional(), type: z.literal("email"), campaign_id: z.uuid().optional() }),
+  z.object({ id: z.string().max(60).optional(), type: z.enum(["sms", "whatsapp"]), text: z.string().trim().min(1).max(1000) }),
+  z.object({ id: z.string().max(60).optional(), type: z.literal("push"), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(200), url: z.string().max(1000).regex(/^https?:\/\//i, "The address must start with http:// or https://.") }),
+  z.object({ id: z.string().max(60).optional(), type: z.literal("check"), filter: filterArg }),
+]);
+const STEPS_HELP =
+  'The whole list of steps in order; it replaces the current list. Each is one of: {"type":"wait","amount":1,"unit":"days"}, {"type":"email"} (a new empty email is made; write it with update_campaign using the campaign_id you get back; pass that campaign_id again to keep the email), ' +
+  '{"type":"sms","text":"..."}, {"type":"whatsapp","text":"..."}, {"type":"push","title":"...","text":"...","url":"https://..."}, {"type":"check","filter":{...}} (only people matching the filter go on). Pass a step\'s id to keep it as the same step.';
+
+const flowOut = (f: Flow) => ({
+  id: f.id,
+  name: f.name,
+  status: f.status,
+  trigger: describeTrigger(f.trigger),
+  steps: f.steps.map((s) =>
+    s.type === "wait" ? { id: s.id, type: "wait", amount: s.amount, unit: s.unit } : s.type === "email" ? { id: s.id, type: "email", campaign_id: s.campaignId } : s.type === "check" ? { id: s.id, type: "check", filter: describeFilter(s.filter) } : s.type === "push" ? { id: s.id, type: "push", title: s.title, text: s.text, url: s.url } : { id: s.id, type: s.type, text: s.text },
+  ),
+  note: f.status === "live" ? undefined : OWNER_TURNS_ON,
+});
+
+const formOut = (f: Form) => ({ id: f.id, name: f.name, kind: f.kind, status: f.status, heading: f.content.heading, text: f.content.text, button: f.content.button, success: f.content.success, ask_first_name: f.content.askFirstName, tags: f.tags, confirm_by_email: f.confirm });
+
+/** Runs a service call and turns what it throws into words an agent can act on. */
+async function plain<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof ToolError) throw e;
+    if (e instanceof z.ZodError) throw new ToolError(`That input is not accepted: ${e.issues.map((i) => `${i.path.join(".") || "value"}: ${i.message}`).join("; ").slice(0, 400)}`);
+    if (e instanceof Error && (e.message === LIVE_LOCKED || /no longer exists|Connect a mail provider/.test(e.message))) throw new ToolError(e.message === LIVE_LOCKED ? "This flow is live. Pause it with pause_flow to change it; the owner turns it on again." : e.message);
+    throw e;
+  }
+}
+
+export const buildTools = [
+  tool({
+    name: "create_flow",
+    title: "Create a flow",
+    description: `Makes a new flow as a draft. Add its steps with update_flow. ${OWNER_TURNS_ON}`,
+    access: "prepare",
+    input: { name: z.string().trim().min(1).max(200), trigger: triggerArg },
+    summary: (a) => `"${a.name}"`,
+    async run(a, key) {
+      const f = await plain(() => createFlow({ name: a.name, trigger: a.trigger as Trigger }));
+      await noteAgentChange(f.id, key.name);
+      return flowOut((await getFlow(f.id))!);
+    },
+  }),
+  tool({
+    name: "update_flow",
+    title: "Change a flow that is not live",
+    description: `Changes the name, the trigger or the steps of a draft or paused flow. A live flow must be paused first. ${OWNER_TURNS_ON}`,
+    access: "prepare",
+    input: { id: idArg("flow"), name: z.string().trim().min(1).max(200).optional(), trigger: triggerArg.optional(), steps: z.array(stepArg).max(30).optional().describe(STEPS_HELP) },
+    summary: (a) => `flow ${a.id}: ${["name", "trigger", "steps"].filter((k) => (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
+    async run(a, key) {
+      if (!(await getFlow(a.id))) throw new ToolError(NO_FLOW);
+      const steps: StepInput[] | undefined = a.steps?.map((s) =>
+        s.type === "email" ? { id: s.id, type: "email", campaignId: s.campaign_id } : s.type === "check" ? { id: s.id, type: "check", filter: readFilter(s.filter) } : (s as StepInput),
+      );
+      const f = await plain(() => updateFlow(a.id, { name: a.name, trigger: a.trigger as Trigger | undefined, steps }));
+      await noteAgentChange(f.id, key.name);
+      return flowOut((await getFlow(f.id))!);
+    },
+  }),
+  tool({
+    name: "pause_flow",
+    title: "Pause a live flow",
+    description: "Stops a live flow: everyone in it waits where they are and nobody new enters. Only the owner can turn it on again.",
+    access: "prepare",
+    input: { id: idArg("flow") },
+    summary: (a) => `flow ${a.id}`,
+    async run(a) {
+      if (!(await getFlow(a.id))) throw new ToolError(NO_FLOW);
+      const r = await setFlowStatus(a.id, "paused");
+      if (!r.ok) throw new ToolError(r.error);
+      return flowOut((await getFlow(a.id))!);
+    },
+  }),
+  tool({
+    name: "list_forms",
+    title: "List signup forms",
+    description: "The signup forms for the owner's website: popups, slide-ins, bars and embedded forms, with whether each is live.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    run: async () => ({ forms: (await listForms()).map((f) => ({ id: f.id, name: f.name, kind: f.kind, status: f.status })) }),
+  }),
+  tool({
+    name: "get_form",
+    title: "Get a signup form",
+    description: "One signup form with its texts, the tags it gives new people, and whether they must confirm by email.",
+    access: "read",
+    input: { id: idArg("form") },
+    summary: (a) => `form ${a.id}`,
+    async run(a) {
+      const f = await getForm(a.id);
+      if (!f) throw new ToolError(NO_FORM);
+      return formOut(f);
+    },
+  }),
+  tool({
+    name: "create_form",
+    title: "Create a signup form",
+    description: `Makes a new signup form as a draft with starter texts. Change it with update_form. ${OWNER_TURNS_ON}`,
+    access: "prepare",
+    input: { name: z.string().trim().min(1).max(120), kind: z.enum(FORM_KINDS) },
+    summary: (a) => `"${a.name}" (${a.kind})`,
+    run: async (a) => formOut(await plain(() => createForm({ name: a.name, kind: a.kind }))),
+  }),
+  tool({
+    name: "update_form",
+    title: "Change a signup form that is not live",
+    description: "Changes the texts, the tags new people get, and whether they must confirm by email. Only what you pass is changed. A form that is live on the site must be paused first.",
+    access: "prepare",
+    input: {
+      id: idArg("form"),
+      name: z.string().trim().min(1).max(120).optional(),
+      heading: z.string().trim().max(120).optional(),
+      text: z.string().trim().max(500).optional(),
+      button: z.string().trim().min(1).max(40).optional(),
+      success: z.string().trim().min(1).max(300).optional().describe("Shown after someone signs up."),
+      ask_first_name: z.boolean().optional(),
+      tags: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
+      confirm: z.boolean().optional().describe("true: new people must click a link in an email before they are subscribed."),
+    },
+    summary: (a) => `form ${a.id}: ${Object.keys(a).filter((k) => k !== "id" && (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
+    async run(a) {
+      const f = await getForm(a.id);
+      if (!f) throw new ToolError(NO_FORM);
+      if (f.status === "live") throw new ToolError(FORM_LIVE);
+      const texts = { heading: a.heading, text: a.text, button: a.button, success: a.success, askFirstName: a.ask_first_name };
+      const changed = Object.fromEntries(Object.entries(texts).filter(([, v]) => v !== undefined));
+      const content = Object.keys(changed).length ? { ...f.content, ...changed } : undefined;
+      return formOut(await plain(() => updateForm(a.id, { name: a.name, content, tags: a.tags?.map((t) => t.toLowerCase()), confirm: a.confirm })));
+    },
+  }),
+  tool({
+    name: "pause_form",
+    title: "Take a signup form off the site",
+    description: "Stops showing a live form on the owner's website. Only the owner can turn it on again.",
+    access: "prepare",
+    input: { id: idArg("form") },
+    summary: (a) => `form ${a.id}`,
+    async run(a) {
+      const f = await getForm(a.id);
+      if (!f) throw new ToolError(NO_FORM);
+      if (f.status === "live") {
+        const r = await setFormStatus(a.id, "paused");
+        if (!r.ok) throw new ToolError(r.error);
+      }
+      return formOut((await getForm(a.id))!);
+    },
+  }),
+];

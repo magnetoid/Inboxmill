@@ -92,6 +92,8 @@ export const flows = pgTable("flows", {
   status: text("status").notNull().default("draft"),
   trigger: jsonb("trigger").$type<unknown>().notNull(),
   steps: jsonb("steps").$type<unknown[]>().notNull().default([]),
+  /** Set when an agent made or changed the flow or one of its emails; cleared when the owner turns the flow on. */
+  agentNote: text("agent_note"),
   createdAt: createdAt(),
 });
 

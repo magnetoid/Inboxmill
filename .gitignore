@@ -46,3 +46,6 @@ next-env.d.ts
 # playwright
 /test-results/
 /playwright-report/
+
+# Janus settings with the agent key in them
+deploy/janus/config.yaml

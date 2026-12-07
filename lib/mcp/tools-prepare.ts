@@ -13,6 +13,7 @@ import { personalFields } from "@/lib/email/merge";
 import { idArg, tool, ToolError } from "./tool";
 import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+import { noteAgentChange } from "@/lib/flows/service";
 
 /** Messages the app's own functions raise that are written for people, so an agent may see them as they are. */
 const PLAIN = new Set([FLOW_EMAIL_OWNER_ONLY, INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, "This campaign no longer exists.", "Contact not found."]);
@@ -208,7 +209,7 @@ export const prepareTools = [
     name: "update_campaign",
     title: "Update a draft campaign",
     description:
-      "Changes a draft: name, subject, preview text, content and audience. Content is either blocks (mode \"blocks\") or your own HTML (mode \"html\", which must contain {{unsubscribe_url}}). " +
+      "Changes a draft, or the email of a flow that is not live: name, subject, preview text, content and audience. Content is either blocks (mode \"blocks\") or your own HTML (mode \"html\", which must contain {{unsubscribe_url}}). " +
       "filter: null means everyone subscribed. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
     access: "prepare",
     input: {
@@ -222,7 +223,7 @@ export const prepareTools = [
       filter: filterArg.nullable().optional(),
     },
     summary: (a) => `campaign ${a.id}: ${Object.keys(a).filter((k) => k !== "id" && (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
-    async run(a) {
+    async run(a, key) {
       await mustGetCampaign(a.id);
       const blocks = a.blocks === undefined ? undefined : readBlocks(a.blocks);
       const filter = a.filter === undefined ? undefined : a.filter === null ? null : readFilter(a.filter);
@@ -230,6 +231,8 @@ export const prepareTools = [
         if (e instanceof ToolError && e.message === DRAFT_ONLY) throw new ToolError(`${DRAFT_ONLY} Cancel the schedule first, then ask for a send again.`);
         throw e;
       });
+      // An email that is a step of a flow: the owner is told an agent changed it before they turn the flow on.
+      if (c.flowId) await noteAgentChange(c.flowId, key.name);
       return { ...campaignOut(c), people: await countRecipients(c.filter == null ? null : readFilter(c.filter)) };
     },
   }),

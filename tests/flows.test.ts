@@ -210,13 +210,13 @@ describe("flows", () => {
     expect(await listCampaigns()).toHaveLength(0);
     expect(await startCampaign(f.campaignId)).toEqual({ ok: false, error: "This email belongs to a flow. It is sent by the flow." });
     await expect(deleteCampaign(f.campaignId)).rejects.toThrow();
-    await setFlowStatus(f.id, "paused"); // the email is a draft again: the owner may edit it, an agent may not
     const agent = await connect((await createKey({ name: "Writer", access: "prepare" })).secret);
-    const edit = await call(agent, "update_campaign", { id: f.campaignId, subject: "Buy now!!!" });
-    expect(edit.ok).toBe(false);
-    expect(edit.text).toContain("belongs to a flow");
+    // While the flow is live its email is closed to everyone; an agent can never send it or ask to send it.
+    expect((await call(agent, "update_campaign", { id: f.campaignId, subject: "Buy now!!!" })).ok).toBe(false);
     expect((await call(agent, "request_send", { id: f.campaignId })).ok).toBe(false);
     expect((await db.select().from(campaigns))[0].subject).toBe("Welcome, {{first_name|friend}}");
+    await setFlowStatus(f.id, "paused");
+    expect((await call(agent, "request_send", { id: f.campaignId })).ok).toBe(false);
     expect((await call(agent, "list_campaigns")).data.campaigns).toHaveLength(0);
     const flows = await call(agent, "list_flows");
     expect(flows.data.flows).toMatchObject([{ id: f.id, name: "Welcome", status: "paused", trigger: "When someone subscribes" }]);

@@ -1,0 +1,33 @@
+# Optional: run the Janus that works inside Inboxmill next to the app.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.janus.yml up -d
+#
+# Before the first start:
+#   1. Set JANUS_SRC in .env to a checkout of Janus (it is built from source), and JANUS_API_KEY
+#      to a long random string. Give Janus its model key the way Janus's own guide says.
+#   2. Copy deploy/janus/config.example.yaml to deploy/janus/config.yaml and paste the agent key.
+#   3. In Inboxmill → Settings → Janus enter http://janus:8643 and the same JANUS_API_KEY.
+#
+# NOT TRIED YET: written from Janus's own compose file and settings example.
+services:
+  janus:
+    build: ${JANUS_SRC:?Set JANUS_SRC in .env to the folder of your Janus checkout}
+    restart: unless-stopped
+    environment:
+      API_SERVER_HOST: 0.0.0.0
+      API_SERVER_PORT: "8643"
+      API_SERVER_KEY: ${JANUS_API_KEY:?Set JANUS_API_KEY in .env}
+      # FULL CONTROL only (see deploy/janus/config.example.yaml): lets Janus reach the database.
+      # DATABASE_URL: postgres://inboxmill:${POSTGRES_PASSWORD}@postgres:5432/inboxmill
+    volumes:
+      - janus-data:/opt/data
+      - ./deploy/janus/config.yaml:/opt/data/config.yaml:ro
+      # FULL CONTROL only: lets Janus read and change Inboxmill's code.
+      # - .:/workspace
+    depends_on:
+      app:
+        condition: service_started
+    # Reachable only from the other Inboxmill containers. Do not publish this port.
+
+volumes:
+  janus-data:

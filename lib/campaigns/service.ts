@@ -51,7 +51,6 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   const allowed = opts.allowed ?? EDITABLE;
   const c = await mustGet(id);
   // A flow sends without anyone pressing Send, so what it sends is the owner's alone to write.
-  if (c.flowId && opts.byAgent) throw new Error(FLOW_EMAIL_OWNER_ONLY);
   if (c.status === "awaiting_approval") throw new Error(WAITING);
   if (!EDITABLE.includes(c.status)) throw new Error(ALREADY_SENT);
   if (!allowed.includes(c.status)) throw new Error(DRAFT_ONLY);

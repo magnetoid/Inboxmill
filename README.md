@@ -24,7 +24,7 @@ Your contacts and your sending reputation stay with you: Inboxmill sends through
 - **Predictions**: for every customer with an order, when they will probably order next, how likely they are to be lost, and what they will probably spend in the next 12 months. Shown on the contact's page and usable in filters.
 - **Reports**: what you sent in the last 30 or 90 days and what came of it: opens, clicks, unsubscribes, sales from email, texts and notifications, and which emails worked best.
 - **Janus chat**: connect your Janus agent and talk to it inside Inboxmill. It works with your contacts, campaigns and reports through the same tools as any agent.
-- **AI agents (MCP server)**: an agent with an access key can read your audience and reports and prepare campaigns. It can never send: you approve each send.
+- **AI agents (MCP server)**: an agent with an access key can read your audience and reports, prepare campaigns, and build flows and signup forms. It can never send or switch a flow on: you approve each send and turn flows on yourself.
 
 ## What is a preview
 
@@ -174,7 +174,18 @@ Janus is an AI agent you run yourself. Inboxmill has a chat page for it.
 2. In Inboxmill, open **Settings**, **Agent access**, and create a key with "Read and prepare". Add Inboxmill to that Janus as an MCP server: the address is `https://your-inboxmill/api/mcp`, the key goes in the `Authorization: Bearer` header.
 3. In **Settings**, **Janus**, enter where Janus runs and its API key.
 
-Then open **Janus** in the menu and write to it. Your message goes from the Inboxmill server to Janus; the Janus key never reaches the browser. Janus does its work through the agent tools below, so the same rules hold: it cannot send to real people until you approve the send. What you write, and what Janus reads, goes to the model your Janus is set up with.
+Then open **Janus** in the menu and write to it. Your message goes from the Inboxmill server to Janus; the Janus key never reaches the browser. What you write, and what Janus reads, goes to the model your Janus is set up with.
+
+**What Janus can do in the app.** Through the agent tools below it reads everything (contacts, campaigns, flows, forms, reports, shop numbers, predictions), writes campaigns and filters, edits contacts, and builds flows and signup forms. Two things stay with you:
+
+- **Sending.** Janus asks for a send and you approve it. A contact Janus adds or tags does not start a flow.
+- **Switching on.** A flow or form Janus built stays off until you turn it on. A flow Janus changed carries a note on its page until you do. Janus can pause a live flow or form, never start one.
+
+Mail provider, Twilio, shop keys and agent keys are changed only by you, in Settings.
+
+**Running Janus with Docker.** `docker-compose.janus.yml` adds a Janus container next to the app; the steps are at the top of that file. It has not been tried against a running Janus yet.
+
+**Full control of code and database (off by default).** `deploy/janus/config.example.yaml` has a marked block that also gives Janus a terminal and file access in the Inboxmill folder, and the compose file has two marked lines for the folder and the database address. With those on, Janus can change the code and read, change or delete any data directly. None of that passes through Inboxmill's rules: no approval, no activity record. Switch it on only for a Janus that only you can talk to, and keep a database backup.
 
 ## Let an AI agent work in Inboxmill
 
@@ -183,7 +194,7 @@ Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI
 **What an agent can do**
 
 - Read: contacts, tags, saved filters, flows, campaigns, previews and reports, and from a connected shop its numbers, products and orders (never the shop's keys, and never the address of a buyer who is not a contact).
-- Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, and cancel a schedule.
+- Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, cancel a schedule, and build or change flows and signup forms that are not live (it can pause them, only you turn them on).
 - Ask for a send. The campaign then waits under **Campaigns → Waiting for approval** and cannot be changed by anyone until you answer.
 
 **What an agent cannot do**

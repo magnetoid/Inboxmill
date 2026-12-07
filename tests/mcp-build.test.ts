@@ -1,0 +1,111 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { db } from "@/db";
+import { flowRuns } from "@/db/schema";
+import { resetDb } from "./helpers/db";
+import { startFakeSmtp } from "./helpers/smtp";
+import { saveProvider } from "@/lib/providers";
+import { upsertContact } from "@/lib/contacts/service";
+import { getFlow, setFlowStatus } from "@/lib/flows/service";
+import { getForm, setFormStatus } from "@/lib/site/forms";
+import { createKey } from "@/lib/mcp/keys";
+import { call, connect } from "./helpers/mcp";
+import { stopBoss } from "@/lib/queue";
+
+describe("an agent builds flows and forms, the owner switches them on", () => {
+  beforeEach(resetDb);
+  afterAll(stopBoss);
+  const agentWith = async (access: "read" | "prepare" = "prepare") => connect((await createKey({ name: "Janus", access })).secret);
+
+  it("builds a flow with steps and writes its email, and the flow waits as a draft marked for the owner", async () => {
+    const agent = await agentWith();
+    const made = await call(agent, "create_flow", { name: "Welcome", trigger: { type: "subscribed" } });
+    expect(made.ok).toBe(true);
+    const id = made.data.id as string;
+    const withSteps = await call(agent, "update_flow", { id, steps: [{ type: "wait", amount: 1, unit: "days" }, { type: "email" }, { type: "sms", text: "Hi {{first_name|there}}" }] });
+    expect(withSteps.ok).toBe(true);
+    expect(withSteps.data.steps.map((s: { type: string }) => s.type)).toEqual(["wait", "email", "sms"]);
+    const campaignId = withSteps.data.steps[1].campaign_id as string;
+    const mail = await call(agent, "update_campaign", { id: campaignId, subject: "Welcome aboard", blocks: [{ type: "text", text: "Glad you are here." }] });
+    expect(mail.ok).toBe(true);
+
+    const f = (await getFlow(id))!;
+    expect(f.status).toBe("draft");
+    expect(f.agentNote).toMatch(/Janus/);
+    // Nobody enters a draft, so nothing can go out.
+    await upsertContact({ email: "new@example.com" });
+    expect(await db.select().from(flowRuns)).toHaveLength(0);
+  });
+
+  it("has no way to switch a flow or a form on", async () => {
+    const agent = await agentWith();
+    const { tools } = await agent.listTools();
+    const names = tools.map((t) => t.name);
+    for (const n of ["start_flow", "resume_flow", "set_flow_status", "delete_flow", "start_form", "set_form_status", "delete_form"]) expect(names).not.toContain(n);
+    expect(names).toEqual(expect.arrayContaining(["create_flow", "update_flow", "pause_flow", "list_forms", "get_form", "create_form", "update_form", "pause_form"]));
+    const made = await call(agent, "create_flow", { name: "W", trigger: { type: "subscribed" } });
+    const tried = await call(agent, "update_flow", { id: made.data.id, status: "live" } as object);
+    expect((await getFlow(made.data.id))!.status).toBe("draft");
+    expect(tried.ok === false || tried.data.status === "draft").toBe(true);
+  });
+
+  it("cannot change a live flow or its email, can pause it, and the owner's switch-on clears the mark", async () => {
+    const smtp = await startFakeSmtp();
+    try {
+      await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Tea Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+      const agent = await agentWith();
+      const id = (await call(agent, "create_flow", { name: "Welcome", trigger: { type: "tag_added", tag: "VIP" } })).data.id as string;
+      const steps = (await call(agent, "update_flow", { id, steps: [{ type: "email" }] })).data.steps;
+      await call(agent, "update_campaign", { id: steps[0].campaign_id, subject: "Hello" });
+      expect(await setFlowStatus(id, "live")).toEqual({ ok: true }); // the owner
+      expect((await getFlow(id))!.agentNote).toBeNull();
+
+      const edit = await call(agent, "update_flow", { id, name: "Other" });
+      expect(edit.ok).toBe(false);
+      expect(edit.text).toMatch(/Pause/);
+      expect((await call(agent, "update_campaign", { id: steps[0].campaign_id, subject: "Buy now" })).ok).toBe(false);
+
+      expect((await call(agent, "pause_flow", { id })).ok).toBe(true);
+      expect((await getFlow(id))!.status).toBe("paused");
+      expect((await call(agent, "update_campaign", { id: steps[0].campaign_id, subject: "Hello again" })).ok).toBe(true);
+      expect((await getFlow(id))!.agentNote).toMatch(/Janus/);
+    } finally {
+      await smtp.stop();
+    }
+  });
+
+  it("answers bad flow input in plain words and refuses a read-only key", async () => {
+    const agent = await agentWith();
+    const bad = await call(agent, "create_flow", { name: "X", trigger: { type: "tag_added" } });
+    expect(bad.ok).toBe(false);
+    expect(bad.text).not.toMatch(/zod|invalid_/i);
+    const id = (await call(agent, "create_flow", { name: "X", trigger: { type: "order_placed" } })).data.id;
+    const badStep = await call(agent, "update_flow", { id, steps: [{ type: "push", title: "Hi", text: "x", url: "javascript:alert(1)" }] });
+    expect(badStep.ok).toBe(false);
+    expect((await call(agent, "update_flow", { id: "00000000-0000-4000-8000-000000000000", name: "y" })).text).toMatch(/No flow/);
+    const reader = await agentWith("read");
+    expect((await call(reader, "create_flow", { name: "X", trigger: { type: "subscribed" } })).ok).toBe(false);
+    expect((await call(reader, "create_form", { name: "X", kind: "popup" })).ok).toBe(false);
+    expect((await call(reader, "list_forms")).ok).toBe(true);
+  });
+
+  it("drafts and edits a signup form, but not while it is live on the site", async () => {
+    const agent = await agentWith();
+    const made = await call(agent, "create_form", { name: "Popup", kind: "popup" });
+    expect(made.ok).toBe(true);
+    const id = made.data.id as string;
+    expect((await getForm(id))!.status).not.toBe("live");
+    const edit = await call(agent, "update_form", { id, heading: "Tea letters", text: "One email a week.", button: "Join", tags: ["Newsletter"], confirm: false });
+    expect(edit.ok).toBe(true);
+    expect((await getForm(id))!).toMatchObject({ tags: ["newsletter"], confirm: false, content: expect.objectContaining({ heading: "Tea letters", button: "Join" }) });
+    expect((await call(agent, "get_form", { id })).data).toMatchObject({ name: "Popup", kind: "popup", status: expect.any(String), heading: "Tea letters" });
+    expect((await call(agent, "list_forms")).data.forms).toHaveLength(1);
+
+    expect(await setFormStatus(id, "live")).toEqual({ ok: true }); // the owner
+    const live = await call(agent, "update_form", { id, heading: "Changed on the live site" });
+    expect(live.ok).toBe(false);
+    expect(live.text).toMatch(/Pause/);
+    expect((await call(agent, "pause_form", { id })).ok).toBe(true);
+    expect((await getForm(id))!.status).toBe("paused");
+    expect((await call(agent, "update_form", { id, heading: "Now it may change" })).ok).toBe(true);
+  });
+});

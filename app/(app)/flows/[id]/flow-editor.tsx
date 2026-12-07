@@ -13,7 +13,7 @@ import { Dialog, field, primary, quiet } from "../../forms/forms-client";
 import { TriggerFields } from "../flows-client";
 import { deleteFlowAction, flowStatusAction, saveFlowAction } from "../actions";
 
-type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[] };
+type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null };
 type Kind = Step["type"];
 type Ready = { email: boolean; sms: boolean; whatsapp: boolean };
 
@@ -232,6 +232,11 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
         </div>
       </div>
 
+      {flow.agentNote && (
+        <p className="mb-4 rounded-lg bg-wheat-soft p-3 text-[13.5px]">
+          <span className="font-semibold">{flow.agentNote}</span> Read every step and each email before you turn it on.
+        </p>
+      )}
       <Problem text={error} />
       <p className="mb-4 text-[13px] text-muted">
         {locked
