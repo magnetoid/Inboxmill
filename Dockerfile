@@ -21,4 +21,4 @@ COPY --from=build /app ./
 USER node
 EXPOSE 3000
 # Bring the database up to date, then start the web app. The worker overrides this command.
-CMD ["sh", "-c", "./node_modules/.bin/tsx db/migrate.ts && node .next/standalone/server.js"]
+CMD ["sh", "scripts/start.sh"]

@@ -52,6 +52,8 @@ Before you send to real people:
 - Keep `APP_SECRET` safe and unchanged. It encrypts your provider password and signs every link.
 - Back up the `postgres-data` volume.
 
+**One container instead of Compose (Coolify and similar hosts).** Build the `Dockerfile`, give the app a Postgres 16 database, and set four values: `DATABASE_URL`, `APP_URL`, `APP_SECRET`, and `WORKER_IN_APP=1`, which runs the worker inside the web app's container. The app listens on port 3000.
+
 ## Connecting a mail provider
 
 Settings, then **Connect a provider**.
