@@ -20,7 +20,8 @@ import { createKey } from "@/lib/mcp/keys";
 import { call, connect } from "./helpers/mcp";
 import { stopBoss } from "@/lib/queue";
 
-const NOON = new Date("2026-12-07T12:00:00Z");
+// Far ahead on purpose: people enter a flow at the real time, so a date that has passed would never be due.
+const NOON = new Date("2099-12-07T12:00:00Z");
 const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
 
 describe("what the whole-branch review found", () => {

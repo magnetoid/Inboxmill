@@ -158,7 +158,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
             {c.status === "scheduled" && c.scheduledAt ? `. Goes out ${dateTime(c.scheduledAt)}.` : c.startedAt ? `. Started ${dateTime(c.startedAt)}${c.finishedAt ? `, finished ${dateTime(c.finishedAt)}` : ""}.` : ""}
           </p>
         </div>
-        <StatusControls id={id} status={c.status} />
+        <StatusControls id={id} status={c.status} flow={!!c.flowId} />
       </div>
 
       {(live || c.status === "paused") && (
@@ -184,7 +184,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
         </Panel>
       ) : (
         <>
-          {s.unconfirmed > 0 && <ResendUnconfirmed id={id} count={s.unconfirmed} />}
+          {s.unconfirmed > 0 && c.status !== "cancelled" && <ResendUnconfirmed id={id} count={s.unconfirmed} />}
 
           <Panel className="mb-5">
             <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4 xl:grid-cols-7">

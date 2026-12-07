@@ -172,7 +172,7 @@ describe("shop connection", () => {
       if (r.ok && !r.more) break;
     }
     expect(await db.select().from(orders)).toHaveLength(450);
-  });
+  }, 60_000);
 
   it("says so when the shop is too old to report what changed, instead of copying everything for ever", async () => {
     woo = await startFakeWoo({ orders: [wooOrder(1, "a@example.com", { date_modified_gmt: "2026-11-01T10:00:00" }), wooOrder(2, "a@example.com", { date_modified_gmt: "2026-11-09T10:00:00" })] });

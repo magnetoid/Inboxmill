@@ -8,6 +8,7 @@ import { getShop } from "@/lib/shop/connection";
 import { syncShop } from "@/lib/shop/sync";
 import { enqueue } from "@/lib/queue";
 import { advanceFlows, enterWinback } from "@/lib/flows/engine";
+import { readSetting, writeSetting } from "@/lib/channels/settings";
 import { computePredictions } from "@/lib/predictions/compute";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
@@ -32,7 +33,15 @@ export async function startWorker(opts: { pollSeconds?: number } = {}) {
   for (const [name, fn] of Object.entries(handlers)) {
     if (!fn) continue;
     await boss.work<Record<string, string>>(name, { pollingIntervalSeconds: opts.pollSeconds ?? 2 }, async (jobs) => {
-      for (const job of jobs) await fn(job.data);
+      for (const job of jobs) {
+        try {
+          await fn(job.data);
+        } catch (e) {
+          // The queue tries again by itself, but says nothing; without this line the reason is lost.
+          console.error(`[worker] ${name} failed`, e);
+          throw e;
+        }
+      }
     });
   }
   await boss.schedule(JOBS.recover, "* * * * *");
@@ -54,8 +63,10 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   if (now.getUTCMinutes() % 15 === 0 && (await getShop())) await enqueue(JOBS.shopSync, {}).catch(() => {});
   // Predictions follow the orders: a few minutes after each regular shop check.
   if (now.getUTCMinutes() % 15 === 5) await computePredictions().catch((e) => console.error("[predictions] failed", e instanceof Error ? e.message : e));
-  // Once a night is plenty for tidying.
-  if (now.getUTCHours() === 3 && now.getUTCMinutes() === 0) {
+  // Once a night is plenty for tidying: the first round after 03:00 UTC, so a busy or restarted worker does not skip a night.
+  const today = now.toISOString().slice(0, 10);
+  if (now.getUTCHours() >= 3 && (await readSetting<{ day: string }>("nightly"))?.day !== today) {
+    await writeSetting("nightly", { day: today });
     await pruneActions();
     await pruneSiteEvents();
     await prunePending();

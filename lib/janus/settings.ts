@@ -18,7 +18,7 @@ export async function janusCredentials(): Promise<{ url: string; apiKey: string 
   return s?.key ? { url: s.url, apiKey: decryptSecret(s.key) } : null;
 }
 
-/** Saves where this app's Janus runs and the key of its API. An empty key keeps the saved one. */
+/** Saves where this app's Janus runs and the key of its API. An empty key keeps the saved one while the address stays the same. */
 export async function saveJanusSettings(input: { url: string; apiKey: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   let url: URL;
   try {
@@ -27,10 +27,14 @@ export async function saveJanusSettings(input: { url: string; apiKey: string }):
     return { ok: false, error: "Enter the address where Janus runs, for example http://127.0.0.1:8643." };
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, error: "The address must start with http:// or https://." };
+  if (url.username || url.password) return { ok: false, error: "Leave the username and password out of the address." };
+  const address = url.href.replace(/\/+$/, "");
   const before = await readSetting<Stored>("janus");
   const plain = String(input.apiKey ?? "").trim();
   if (!plain && !before?.key) return { ok: false, error: "Enter the key of Janus's API (API_SERVER_KEY in Janus's settings)." };
-  await writeSetting("janus", { url: url.href.replace(/\/+$/, ""), key: plain ? encryptSecret(plain) : before!.key });
+  // The saved key belongs to the saved address; it is never sent anywhere else.
+  if (!plain && before!.url !== address) return { ok: false, error: "The address changed. Enter Janus's key again." };
+  await writeSetting("janus", { url: address, key: plain ? encryptSecret(plain) : before!.key });
   return { ok: true };
 }
 

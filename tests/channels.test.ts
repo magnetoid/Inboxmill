@@ -18,8 +18,9 @@ import { createKey } from "@/lib/mcp/keys";
 import { call, connect } from "./helpers/mcp";
 
 type Twilio = Awaited<ReturnType<typeof startFakeTwilio>>;
-const NOON = new Date("2026-12-07T12:00:00Z");
-const NIGHT = new Date("2026-12-07T23:30:00Z");
+// Far ahead on purpose: people enter a flow at the real time, so a date that has passed would never be due.
+const NOON = new Date("2099-12-07T12:00:00Z");
+const NIGHT = new Date("2099-12-07T23:30:00Z");
 
 describe("text messages and consent", () => {
   let twilio: Twilio;
@@ -98,8 +99,8 @@ describe("text messages and consent", () => {
     expect(twilio.state.messages).toHaveLength(0);
     const [run] = await db.select().from(flowRuns).where(eq(flowRuns.contactId, c.id));
     expect(run).toMatchObject({ status: "waiting", step: 0 });
-    expect(run.nextAt.toISOString()).toBe("2026-12-08T08:00:00.000Z"); // Dublin is on UTC in December
-    await advanceFlows(new Date("2026-12-08T08:00:30Z"));
+    expect(run.nextAt.toISOString()).toBe("2099-12-08T08:00:00.000Z"); // Dublin is on UTC in December
+    await advanceFlows(new Date("2099-12-08T08:00:30Z"));
     expect(twilio.state.messages).toHaveLength(1);
     expect(await setQuietZone("Mars/Olympus")).toEqual({ ok: false, error: "That is not a time zone." });
   });

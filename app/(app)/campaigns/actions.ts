@@ -7,7 +7,7 @@ import { requireOwner } from "@/lib/session";
 import { createCampaign, deleteCampaign, duplicateCampaign, sendTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { applyMerge } from "@/lib/email/merge";
-import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign } from "@/lib/campaigns/send";
+import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign, stopCampaign } from "@/lib/campaigns/send";
 import { getCampaign } from "@/lib/campaigns/service";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
 import { getActiveProviderRow } from "@/lib/providers";
@@ -133,11 +133,12 @@ export async function declineRequestAction(id: string, reason: string): Promise<
   }
 }
 
-export async function campaignControlAction(id: string, what: "pause" | "resume" | "cancel" | "resend"): Promise<{ ok: true } | { error: string }> {
+export async function campaignControlAction(id: string, what: "pause" | "resume" | "stop" | "cancel" | "resend"): Promise<{ ok: true } | { error: string }> {
   await requireOwner();
   try {
     if (what === "pause") await pauseCampaign(id);
     else if (what === "resume") await resumeCampaign(id);
+    else if (what === "stop") await stopCampaign(id);
     else if (what === "cancel") await cancelCampaign(id);
     else await resendUnconfirmed(id);
     revalidatePath("/campaigns");

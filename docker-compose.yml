@@ -17,6 +17,8 @@ services:
     build: .
     restart: unless-stopped
     command: ["./node_modules/.bin/tsx", "worker/index.ts"]
+    # Time to finish the email in hand when stopping.
+    stop_grace_period: 30s
     environment: *app-env
     depends_on:
       app:

@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { campaigns, contacts, links, sends, suppressions } from "@/db/schema";
 import { countRecipients, parseFilter, recipientsWhere } from "@/lib/contacts/filter";
@@ -175,6 +175,18 @@ export async function resumeCampaign(id: string): Promise<void> {
   if (row) await enqueueSend(id);
 }
 
+/** Ends a paused campaign for good: people who have not had it yet are skipped. */
+export async function stopCampaign(id: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(campaigns)
+      .set({ status: "cancelled", finishedAt: new Date() })
+      .where(and(eq(campaigns.id, id), eq(campaigns.status, "paused"), isNull(campaigns.flowId)))
+      .returning({ id: campaigns.id });
+    if (row) await tx.update(sends).set({ status: "skipped", claimedAt: null }).where(and(eq(sends.campaignId, id), inArray(sends.status, ["queued", "sending"])));
+  });
+}
+
 export async function cancelCampaign(id: string): Promise<void> {
   await db.transaction(async (tx) => {
     const [row] = await tx
@@ -264,8 +276,11 @@ async function sendLoop(
   const id = c.id;
   let failuresInARow = 0;
   /** Stops the run because the provider is in trouble: rows claimed but not sent go back in the queue. */
+  const release = async (status: "queued" | "skipped", unsent: Claimed[]) => {
+    if (unsent.length) await db.update(sends).set({ status, claimedAt: null }).where(and(inArray(sends.id, unsent.map((r) => r.id)), eq(sends.status, "sending")));
+  };
   const stop = async (reason: string, unsent: Claimed[]) => {
-    if (unsent.length) await db.update(sends).set({ status: "queued", claimedAt: null }).where(and(inArray(sends.id, unsent.map((r) => r.id)), eq(sends.status, "sending")));
+    await release("queued", unsent);
     await pauseCampaign(id, reason);
   };
   const html = await campaignHtml(c);
@@ -285,6 +300,8 @@ async function sendLoop(
     for (const [at, row] of rows.entries()) {
       const began = Date.now();
       const mine = and(eq(sends.id, row.id), eq(sends.status, "sending"));
+      // Pausing or stopping takes effect between two emails, not between two batches.
+      const going = sql`exists (select 1 from ${campaigns} where ${campaigns.id} = ${id} and ${campaigns.status} = 'sending')`;
       const [contact] = row.contact_id
         ? await db
             .select({ email: contacts.email, firstName: contacts.firstName, lastName: contacts.lastName, fields: contacts.fields, status: contacts.status })
@@ -307,8 +324,12 @@ async function sendLoop(
 
       // Committed before the provider is called. If we crash after this point the row
       // ends up "unconfirmed" and is never re-sent automatically.
-      const [handing] = await db.update(sends).set({ status: "handing", handedAt: new Date() }).where(mine).returning({ id: sends.id });
-      if (!handing) continue; // recovery took the row back; whoever claims it next sends it
+      const [handing] = await db.update(sends).set({ status: "handing", handedAt: new Date() }).where(and(mine, going)).returning({ id: sends.id });
+      if (!handing) {
+        const [now] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, id));
+        if (now?.status === "sending") continue; // recovery took the row back; whoever claims it next sends it
+        return release(now?.status === "cancelled" ? "skipped" : "queued", rows.slice(at));
+      }
 
       let result;
       try {
@@ -378,7 +399,8 @@ export async function resendUnconfirmed(campaignId: string): Promise<number> {
   return db.transaction(async (tx) => {
     const res = await tx.execute(
       sql`update sends set status = 'queued', next_attempt_at = null, claimed_at = null, handed_at = null
-          where campaign_id = ${campaignId} and status = 'unconfirmed'`,
+          where campaign_id = ${campaignId} and status = 'unconfirmed'
+            and exists (select 1 from campaigns c where c.id = ${campaignId} and c.status <> 'cancelled')`,
     );
     const n = res.rowCount ?? 0;
     if (n > 0) await tx.update(campaigns).set({ status: "sending", finishedAt: null }).where(and(eq(campaigns.id, campaignId), inArray(campaigns.status, ["sent", "sending"])));

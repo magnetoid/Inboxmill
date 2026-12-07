@@ -17,7 +17,11 @@ export const COMPLAINED_LOCKED = "A contact who reported spam cannot be re-subsc
 export function normalizeEmail(raw: string): string | null {
   const e = (raw ?? "").trim().toLowerCase();
   if (e.length > 254) return null;
-  return /^[^\s@]+@[^\s@]+\.[^\s@.]{2,}$/.test(e) ? e : null;
+  if (e.includes("..")) return null;
+  const name = /^[^\s@<>()[\]",;:\\.]([^\s@<>()[\]",;:\\]*[^\s@<>()[\]",;:\\.])?$/;
+  const host = /^([\p{L}\p{N}]([\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+[\p{L}\p{N}-]{2,}$/u;
+  const [local, domain, more] = e.split("@");
+  return more === undefined && name.test(local) && host.test(domain ?? "") ? e : null;
 }
 
 async function ensureTagIds(names: string[]): Promise<string[]> {

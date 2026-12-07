@@ -7,8 +7,12 @@ export const MAX_SITE_BODY = 10_000;
 /**
  * The caller's address as the reverse proxy reports it. A proxy adds the address it saw at the END of the header;
  * anything before that was sent by the caller and can be invented. SITE_PROXY_HOPS says how many proxies sit in front (default 1).
+ * CLIENT_IP_HEADER names a header to use instead, for a service such as Cloudflare that reports the visitor in one of its own.
  */
-export function callerIp(req: Request): string {
+export function callerIp(req: { headers: Headers }): string {
+  const named = process.env.CLIENT_IP_HEADER?.trim();
+  const direct = named ? req.headers.get(named)?.trim() : "";
+  if (direct) return direct.slice(0, 64);
   const list = (req.headers.get("x-forwarded-for") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   const hops = Math.max(1, Number(process.env.SITE_PROXY_HOPS) || 1);
   return (list[list.length - hops] ?? list[0] ?? "").slice(0, 64) || "unknown";

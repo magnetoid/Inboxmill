@@ -16,7 +16,8 @@ import { stopBoss } from "@/lib/queue";
 
 const V = "11111111-1111-4111-8111-111111111111";
 const V2 = "22222222-2222-4222-8222-222222222222";
-const NOON = new Date("2026-12-07T12:00:00Z");
+// Far ahead on purpose: people enter a flow at the real time, so a date that has passed would never be due.
+const NOON = new Date("2099-12-07T12:00:00Z");
 const sub = (n: number) => ({ endpoint: `https://updates.push.services.mozilla.com/wpush/v2/${n}`, keys: { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" } });
 
 describe("web push", () => {

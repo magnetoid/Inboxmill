@@ -47,7 +47,12 @@ async function createAndSend(page: Page, name: string, expectPeople: string) {
   await expect(send).toBeEnabled();
   await send.click();
   await page.waitForURL(/\/campaigns\/[^/]+$/);
-  await expect(page.getByText("Sent", { exact: true }).first()).toBeVisible({ timeout: 6 * 60_000 });
+  try {
+    await expect(page.getByText("Sent", { exact: true }).first()).toBeVisible({ timeout: 6 * 60_000 });
+  } catch (e) {
+    console.error(`Campaign did not finish. The server got ${smtp.messages.length} emails. The page says:\n${await page.locator("main").innerText()}`);
+    throw e;
+  }
   return page.url();
 }
 

@@ -31,9 +31,10 @@ describe("janus chat", () => {
     expect(await getJanusSettings()).toEqual({ url: janus.url, hasKey: true });
     const [row] = await db.select().from(settings);
     expect(JSON.stringify(row.value)).not.toContain(KEY);
-    // A new address with an empty key keeps the saved key.
-    expect(await saveJanusSettings({ url: "https://janus.example.com", apiKey: "" })).toEqual({ ok: true });
-    expect(await getJanusSettings()).toEqual({ url: "https://janus.example.com", hasKey: true });
+    // The same address with an empty key keeps the saved key; a new address needs the key again.
+    expect(await saveJanusSettings({ url: janus.url, apiKey: "" })).toEqual({ ok: true });
+    expect(await saveJanusSettings({ url: "https://janus.example.com", apiKey: "" })).toMatchObject({ ok: false });
+    expect(await getJanusSettings()).toEqual({ url: janus.url, hasKey: true });
     await removeJanus();
     expect(await getJanusSettings()).toEqual({ url: "", hasKey: false });
   });

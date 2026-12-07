@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Pause, Play, Undo2 } from "lucide-react";
+import { Pause, Play, Square, Undo2 } from "lucide-react";
 import { campaignControlAction } from "../actions";
 
 /** Reloads the report every five seconds while the campaign is going out. */
@@ -34,7 +34,7 @@ function useControl(id: string) {
   return { pending, error, run };
 }
 
-export function StatusControls({ id, status }: { id: string; status: string }) {
+export function StatusControls({ id, status, flow }: { id: string; status: string; flow: boolean }) {
   const { pending, error, run } = useControl(id);
   const router = useRouter();
   return (
@@ -43,6 +43,17 @@ export function StatusControls({ id, status }: { id: string; status: string }) {
       {status === "sending" && (
         <button disabled={pending} onClick={() => run("pause")} className={quiet}>
           <Pause size={14} /> Pause
+        </button>
+      )}
+      {status === "paused" && !flow && (
+        <button
+          disabled={pending}
+          onClick={() => {
+            if (confirm("Stop this campaign for good? People who have not had it yet will not get it, and it cannot be resumed.")) run("stop");
+          }}
+          className={quiet}
+        >
+          <Square size={14} /> Stop for good
         </button>
       )}
       {status === "paused" && (

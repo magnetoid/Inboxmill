@@ -443,7 +443,10 @@ export const user = pgTable("user", {
   image: text("image"),
   createdAt: authTs("created_at").notNull().defaultNow(),
   updatedAt: authTs("updated_at").notNull().defaultNow(),
-});
+}, () => [
+  // One account, the owner. The database refuses a second even when two sign-ups arrive at once.
+  uniqueIndex("user_only_one").on(sql`(true)`),
+]);
 
 export const session = pgTable("session", {
   id: text("id").primaryKey(),

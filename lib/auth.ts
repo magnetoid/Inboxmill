@@ -6,8 +6,10 @@ import { count } from "drizzle-orm";
 import { db } from "@/db";
 import * as schema from "@/db/schema";
 import { getEnv } from "./env";
+import { allowIp, callerIp } from "./site/limit";
 
 export const SETUP_DONE = "Inboxmill is already set up. Sign in instead.";
+const SIGN_INS_PER_MINUTE = 10;
 export const PASSWORD_TOO_SHORT = "Use a password of at least 10 characters.";
 
 export async function ownerExists(): Promise<boolean> {
@@ -53,6 +55,8 @@ export async function createOwner(input: { name: string; email: string; password
   try {
     return await getAuth().api.signUpEmail({ body: input, headers });
   } catch (e) {
+    // Someone else finished setting up in the same moment.
+    if (await ownerExists()) throw new Error(SETUP_DONE);
     if (isApiError(e)) throw new Error(e.message || SETUP_DONE);
     throw e;
   }
@@ -64,6 +68,7 @@ export function isApiError(e: unknown): e is Error & { status: unknown } {
 }
 
 export async function signIn(email: string, password: string, headers: Headers): Promise<{ ok: true } | { error: string }> {
+  if (!allowIp("sign-in", callerIp({ headers }), SIGN_INS_PER_MINUTE)) return { error: "Too many tries. Wait a minute and try again." };
   try {
     await getAuth().api.signInEmail({ body: { email, password }, headers });
     return { ok: true };
