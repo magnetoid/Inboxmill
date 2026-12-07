@@ -111,6 +111,14 @@ describe("janus chat", () => {
     expect((await said())[1]).toEqual(["janus", `The first half${CUT_OFF}`, false]);
   });
 
+  // Seen with a real Janus: after it used a tool, its reply began with two empty lines.
+  it("drops empty lines at the start of a reply", async () => {
+    await connect();
+    janus.script.push({ chunks: ["\n\n", "  \nTwelve people", " are subscribed.\n\nAll good."] });
+    expect(await (await askJanus("How many?")).text()).toBe("Twelve people are subscribed.\n\nAll good.");
+    expect((await said())[1]).toEqual(["janus", "Twelve people are subscribed.\n\nAll good.", false]);
+  });
+
   // Seen with a real Janus that had no model set up: it ends the reply at once, with no words.
   it("says what to check when Janus finishes without saying anything", async () => {
     await connect();

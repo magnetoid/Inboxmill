@@ -133,8 +133,10 @@ export async function askJanus(raw: string): Promise<Response> {
       try {
         const next = await replies.next();
         if (!next.done) {
-          whole += next.value;
-          controller.enqueue(encoder.encode(next.value));
+          // Janus often opens a reply with empty lines, for example after it used a tool.
+          const piece = whole ? next.value : next.value.trimStart();
+          whole += piece;
+          if (piece) controller.enqueue(encoder.encode(piece));
           return;
         }
         if (!next.value) controller.enqueue(encoder.encode(CUT_OFF));

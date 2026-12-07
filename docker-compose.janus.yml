@@ -9,8 +9,8 @@
 #   3. In Inboxmill → Settings → Janus enter http://janus:8643 and the same JANUS_API_KEY.
 #
 # Tried on 2026-12-07 with Janus run from source (no Docker): with these settings Janus started,
-# connected to Inboxmill and loaded its tools, and Inboxmill's chat reached it. The container
-# itself has not been run, and no reply was produced because that Janus had no model key.
+# connected to Inboxmill, used its tools when asked through Inboxmill's chat, and answered
+# (the model was a scripted stand-in). The container itself has not been run.
 services:
   janus:
     build: ${JANUS_SRC:?Set JANUS_SRC in .env to the folder of your Janus checkout}
