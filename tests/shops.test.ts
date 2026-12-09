@@ -146,6 +146,18 @@ describe("more shops", () => {
   });
 
   describe("after review", () => {
+    it("a Shopify order with more line items than one page holds is saved with all of them", async () => {
+      const item = (n: number) => ({ name: `Tea ${n}`, sku: `tea-${n}`, quantity: 1, product: { id: `gid://shopify/Product/${n}` }, originalTotalSet: { shopMoney: { amount: "1.0" } } });
+      const big = shopifyOrder(1, "big@example.com", { lineItems: { nodes: Array.from({ length: 130 }, (_, i) => item(i + 1)) } });
+      const s = await startFakeShopify({ orders: [big, shopifyOrder(2, "small@example.com")] });
+      stops.push(s.stop);
+      await connectShop({ platform: "shopify", url: s.url, key: SHOPIFY_ID, secret: SHOPIFY_SECRET });
+      expect(await syncShop()).toMatchObject({ ok: true });
+      const saved = await db.select().from(orders).orderBy(orders.externalId);
+      expect(saved.map((o) => o.items.length)).toEqual([130, 1]);
+      expect(saved[0].items.at(-1)).toMatchObject({ sku: "tea-130", productId: "130" });
+    });
+
     it("Shopify orders come in pages small enough for Shopify, also when many changed in the same second", async () => {
       const same = Array.from({ length: 35 }, (_, i) => shopifyOrder(i + 1, "bulk@example.com", { updatedAt: "2026-11-22T10:00:00Z" }));
       const s = await startFakeShopify({ orders: same });

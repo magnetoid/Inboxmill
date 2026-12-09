@@ -81,6 +81,19 @@ export async function startFakeShopify(opts: { products?: ReturnType<typeof shop
       state.webhooks.push({ topic, uri: sub.uri });
       return json(res, 200, { data: { webhookSubscriptionCreate: { webhookSubscription: { id: `gid://shopify/WebhookSubscription/${state.webhooks.length}` }, userErrors: [] } } });
     }
+    // Line items are a connection of their own: an order's items come a page at a time, like Shopify's.
+    const linePage = (items: unknown[], first: number, after: unknown) => {
+      const from = after ? Number(String(after).replace("l", "")) : 0;
+      const nodes = items.slice(from, from + first);
+      return { nodes, pageInfo: { hasNextPage: from + first < items.length, endCursor: `l${from + nodes.length}` } };
+    };
+    const itemsOf = (o: { lineItems: { nodes: unknown[] } }) => o.lineItems.nodes;
+    if (/\border\s*\(\s*id:/.test(query)) {
+      const o = (state.orders as { id: string; lineItems: { nodes: unknown[] } }[]).find((x) => x.id === variables.id);
+      const first = Number(/lineItems\(first:\s*(\d+)/.exec(query)?.[1] ?? 0);
+      if (first > 250) return json(res, 200, { errors: [{ message: "first may not be more than 250" }] });
+      return json(res, 200, { data: { order: o ? { lineItems: linePage(itemsOf(o), first, variables.after) } : null } });
+    }
     const kind = /\borders\s*\(/.test(query) ? "orders" : /\bproducts\s*\(/.test(query) ? "products" : null;
     if (!kind) return json(res, 200, { errors: [{ message: "Unknown query" }] });
     // Shopify refuses a query that would cost more than 1000 points: a connection costs its size times what each node costs.
@@ -91,7 +104,8 @@ export async function startFakeShopify(opts: { products?: ReturnType<typeof shop
     const all = byUpdated(state[kind] as { updatedAt: string }[]).filter((r) => !since || r.updatedAt >= since);
     const first = Number(variables.first ?? 50);
     const start = variables.after ? Number(String(variables.after).replace("c", "")) : 0;
-    const nodes = all.slice(start, start + first);
+    const lines0 = Number(/lineItems\(first:\s*(\d+)/.exec(query)?.[1] ?? 0);
+    const nodes = all.slice(start, start + first).map((n) => (kind === "orders" ? { ...n, lineItems: linePage(itemsOf(n as never), lines0, null) } : n));
     return json(res, 200, { data: { [kind]: { nodes, pageInfo: { hasNextPage: start + first < all.length, endCursor: `c${start + nodes.length}` } } } });
   });
   return { ...srv, state };
