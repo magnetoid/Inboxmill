@@ -7,6 +7,9 @@ import { campaigns as campaignsTable, contacts } from "@/db/schema";
 import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { LineChart, Legend } from "@/components/charts";
 import { Funnel } from "@/components/dashboard-charts";
+import { listBoosts } from "@/lib/social/boosts";
+import { suggestedReplies } from "@/lib/social/inbox";
+import { listPosts } from "@/lib/social/posts";
 import { requireOwner } from "@/lib/session";
 import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats, overviewStats } from "@/lib/campaigns/stats";
@@ -47,6 +50,9 @@ export default async function Home() {
   const started = startedCount > 0;
   const waiting = latest.filter((c) => c.status === "awaiting_approval").length;
   const requests = await waitingRequests();
+  const socialWaiting = (await listPosts({ statuses: ["awaiting_approval"] })).length;
+  const boostsWaiting = (await listBoosts()).filter((b) => b.boost.status === "awaiting_approval").length;
+  const repliesWaiting = await suggestedReplies();
 
   const steps = [
     { done: !!provider, title: "Connect a mail provider", body: "SMTP or Amazon SES. Nothing is sent until you do.", href: "/settings", action: "Open Settings" },
@@ -77,6 +83,23 @@ export default async function Home() {
         <Link href="/settings" className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] hover:underline">
           <span className="font-semibold">{requests === 1 ? "1 connection change waits for your approval" : `${requests} connection changes wait for your approval`}</span>
           <span className="text-muted">An agent asked. Nothing changes until you approve it in Settings.</span>
+        </Link>
+      )}
+
+      {repliesWaiting > 0 && (
+        <Link href="/social/inbox" className="mb-5 block rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] font-semibold hover:underline">
+          {repliesWaiting === 1 ? "1 suggested answer waits for your approval" : `${repliesWaiting} suggested answers wait for your approval`}
+        </Link>
+      )}
+      {boostsWaiting > 0 && (
+        <Link href="/social/boosts" className="mb-5 block rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] font-semibold hover:underline">
+          {boostsWaiting === 1 ? "1 boost waits for your approval" : `${boostsWaiting} boosts wait for your approval`}
+        </Link>
+      )}
+      {socialWaiting > 0 && (
+        <Link href="/social?status=approval" className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] hover:underline">
+          <span className="font-semibold">{socialWaiting === 1 ? "1 social post waits for your approval" : `${socialWaiting} social posts wait for your approval`}</span>
+          <span className="text-muted">An agent asked to post. Nothing goes out until you approve.</span>
         </Link>
       )}
 

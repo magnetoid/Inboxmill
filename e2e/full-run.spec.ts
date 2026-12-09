@@ -41,6 +41,37 @@ async function createAndSend(page: Page, name: string, expectPeople: string) {
   await page.getByLabel("Button label").last().fill("See the teas");
   await page.getByLabel("Button link").last().fill("https://shop.example.com/teas");
 
+  // A personal field goes where the owner last wrote, and takes nothing else back
+  await page.getByLabel("Button label").fill("See the teas");
+  await page.getByLabel("Button link").fill("https://shop.example.com/teas?x=1");
+  await page.getByRole("button", { name: "Insert personal field" }).click();
+  await page.getByRole("button", { name: /^First name/ }).click();
+  await expect(page.getByLabel("Button label")).toHaveValue("See the teas{{first_name|there}}");
+  await expect(page.getByLabel("Button link")).toHaveValue("https://shop.example.com/teas?x=1");
+  await page.getByLabel("Button label").fill("See the teas");
+  await page.getByLabel("Button link").fill("https://shop.example.com/teas");
+
+  // Drag the button above the heading, undo that, and format a word
+  const button = page.locator('[data-block="button"]');
+  const heading = page.locator('[data-block="heading"]');
+  const top = async (l: typeof button) => (await l.boundingBox())!.y;
+  expect(await top(button)).toBeGreaterThan(await top(heading));
+  await page.getByRole("button", { name: "Drag button block" }).scrollIntoViewIfNeeded();
+  const from = (await page.getByRole("button", { name: "Drag button block" }).boundingBox())!;
+  const to = (await heading.boundingBox())!;
+  await page.mouse.move(from.x + 8, from.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 60, to.y + 30, { steps: 8 });
+  await page.mouse.move(to.x + 60, to.y + 4, { steps: 4 });
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/email-drag.png` });
+  await page.mouse.up();
+  await expect.poll(async () => (await top(button)) < (await top(heading))).toBe(true);
+  // For 50 ms after a drop, the drag library swallows clicks. No person is that fast.
+  await page.waitForTimeout(150);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(async () => (await top(button)) > (await top(heading))).toBe(true);
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/email-editor.png`, fullPage: true });
+
   await page.getByRole("button", { name: "Continue to send" }).click();
   const dialog = page.getByRole("dialog", { name: "Send campaign" });
   const send = dialog.getByRole("button", { name: `Send to ${expectPeople} people` });
@@ -83,6 +114,18 @@ test("owner sets up, imports, sends, tracks and a reader unsubscribes", async ({
   await provider.getByLabel("Username").fill("");
   await provider.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Edit" })).toBeVisible();
+  // The services reached over HTTPS each say where to send their bounce reports
+  await page.getByRole("button", { name: "Edit" }).click();
+  await provider.getByText("Postmark", { exact: true }).click();
+  await expect(provider.getByText(/\/api\/webhooks\/mail\/postmark\/[\w-]{32}$/)).toBeVisible();
+  await provider.getByRole("button", { name: "Cancel" }).click();
+  // A sending domain is checked as soon as it is added
+  await page.getByRole("button", { name: "Add a domain" }).click();
+  const addDomain = page.getByRole("dialog", { name: "Add a sending domain" });
+  await addDomain.getByLabel("Domain", { exact: true }).fill("Mail.Inboxmill.test");
+  await addDomain.getByRole("button", { name: "Add and check" }).click();
+  await expect(page.getByRole("button", { name: "Remove mail.inboxmill.test" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Your from address uses example.com")).toBeVisible();
 
   // Import 1,000 contacts
   await page.goto("/audience/import");
@@ -543,5 +586,155 @@ test("the owner reads the report and talks to Janus inside the app", async ({ pa
     await expect(page.getByRole("log")).not.toContainText("reached 3 people");
   } finally {
     await janus.close();
+  }
+});
+
+test("the owner connects Zernio, posts to a channel, and approves an agent's post", async ({ page }) => {
+  const { startFakeZernio, zAccount, ZERNIO_KEY } = await import("../tests/helpers/zernio");
+  const z = await startFakeZernio(Number(new URL(E2E.env.ZERNIO_API_BASE).port));
+  const shots = process.env.E2E_SHOTS;
+  const shot = (name: string) => (shots ? page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }) : null);
+  try {
+    z.state.accounts = [zAccount("a-x", "twitter"), zAccount("a-fb", "facebook")];
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+
+    // Connect Zernio from the Social page
+    await page.goto("/social");
+    await page.getByRole("link", { name: "Open Settings" }).click();
+    await page.getByRole("button", { name: "Connect Zernio" }).click();
+    const dialog = page.getByRole("dialog", { name: "Zernio" });
+    await dialog.getByLabel("API key").fill("sk_not_the_key");
+    await dialog.getByRole("button", { name: "Connect" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("refused");
+    await dialog.getByLabel("API key").fill(ZERNIO_KEY);
+    await dialog.getByRole("button", { name: "Connect" }).click();
+    await expect(dialog).toHaveCount(0);
+    await page.goto("/social");
+    await page.getByRole("button", { name: "Check again" }).click();
+    await expect(page.getByText("Shop on twitter")).toBeVisible();
+
+    // A picture goes into the library, and shows there
+    await page.goto("/media");
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    await page.locator('input[type="file"]').first().setInputFiles({ name: "tea.png", mimeType: "image/png", buffer: png });
+    await expect(page.getByText("tea.png").first()).toBeVisible();
+
+    // Write a post: too long for X until it has a text of its own there
+    await page.goto("/social");
+    await page.getByRole("link", { name: "New post" }).click();
+    await page.getByRole("checkbox", { name: /^X / }).check();
+    await page.getByRole("checkbox", { name: /^Facebook / }).check();
+    await page.getByLabel("Text", { exact: true }).fill("Our new winter tea is here. ".repeat(12));
+    await expect(page.getByText(/X: the text is \d+ characters too long/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Post now" })).toBeDisabled();
+    await page.getByRole("button", { name: "Use a different text here" }).last().click();
+    await page.getByLabel(/^Text for X/).fill("Winter tea is here.");
+    await shot("social-compose");
+    await page.getByRole("button", { name: "Post now" }).click();
+    await page.waitForURL(/\/social\/[0-9a-f-]{36}$/);
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByText("Published", { exact: true }).first()).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 3 * 60_000 });
+    await expect(page.getByRole("link", { name: "See it on X" })).toBeVisible();
+    expect(z.state.posts.map((p) => p.body.content).sort()).toEqual(["Our new winter tea is here. ".repeat(12).trim(), "Winter tea is here."]);
+    await shot("social-post");
+
+    // One for later shows in the calendar and can be taken back
+    await page.goto("/social/compose");
+    await page.getByRole("checkbox", { name: /^X / }).check();
+    await page.getByLabel("Text", { exact: true }).fill("See you soon");
+    await page.getByRole("radio", { name: "Later" }).check();
+    await page.getByRole("button", { name: "Schedule" }).click();
+    await page.waitForURL(/\/social\/[0-9a-f-]{36}$/);
+    await page.goto("/social/calendar");
+    await shot("social-calendar");
+    await page.getByRole("link", { name: /See you soon/ }).click();
+    await page.getByRole("button", { name: "Take back to change it" }).click();
+    await page.waitForURL(/\/social\/compose\?id=/);
+
+    // An agent writes one and asks; the owner sees it and approves
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Create a key" }).click();
+    const create = page.getByRole("dialog", { name: "Create an agent key" });
+    await create.getByPlaceholder("Janus").fill("Social agent");
+    await create.getByRole("button", { name: "Create key" }).click();
+    const made = page.getByRole("dialog", { name: "New agent key" });
+    const secret = await made.getByRole("textbox", { name: "Key", exact: true }).inputValue();
+    await made.getByRole("button", { name: "Done" }).click();
+    const agent = new Client({ name: "e2e-agent", version: "1.0.0" });
+    await agent.connect(new StreamableHTTPClientTransport(new URL(`${E2E.env.APP_URL}/api/mcp`), { requestInit: { headers: { Authorization: `Bearer ${secret}` } } }));
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const r = (await agent.callTool({ name, arguments: args })) as { isError?: boolean; content: { text?: string }[] };
+      const text = r.content.map((c) => c.text ?? "").join("");
+      expect(r.isError, text).toBeFalsy();
+      return JSON.parse(text);
+    };
+    const channels = (await call("list_social_channels", {})) as { channel_id: string; platform: string }[];
+    const post = await call("create_social_post", { text: "Written by an agent", channels: [{ channel_id: channels.find((c) => c.platform === "facebook")!.channel_id }] });
+    await call("request_social_post", { post_id: post.id, note: "Ready for today" });
+    await agent.close();
+    const before = z.state.posts.length;
+    await page.goto("/");
+    await page.getByText("1 social post waits for your approval").click();
+    await page.getByRole("link", { name: /Written by an agent/ }).click();
+    await expect(page.getByText("Ready for today")).toBeVisible();
+    await shot("social-approval");
+    expect(z.state.posts).toHaveLength(before);
+    await page.getByRole("button", { name: "Approve and post now" }).click();
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByText("Published", { exact: true }).first()).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 3 * 60_000 });
+    expect(z.state.posts.at(-1)!.body.content).toBe("Written by an agent");
+
+    // Boost it: Meta checks first, and money is spent only after the second, explicit yes
+    const none = { body: { data: [], pagination: { nextCursor: null } } };
+    Object.assign(z.state.routes, {
+      "GET /ad-accounts": { body: { data: [{ id: "ad1", name: "Main ads", currency: "EUR", platform: "facebook" }], pagination: { nextCursor: null } } },
+      "POST /ad-accounts/ad1/boosts/validations": { body: { nodes: [] } },
+      "POST /ad-accounts/ad1/boosts": { status: 202, body: { id: "job1" } },
+      "GET /jobs/job1": { body: { status: "processing" } },
+      "GET /comments/posts": none,
+      "GET /conversations": { body: { data: [{ id: "conv1", accountId: "a-fb", participantName: "Bo Reader", lastMessage: "Do you ship to Spain?", updatedTime: new Date().toISOString(), unreadCount: 1 }], pagination: { nextCursor: null } } },
+      "GET /conversations/conv1/messages": { body: { data: [{ id: "1", direction: "incoming", message: "Do you ship to Spain?" }] } },
+      "GET /reviews": none,
+      "GET /mentions": none,
+      "GET /metrics/posts": none,
+      "GET /metrics/accounts": none,
+      "POST /messages": { body: { conversationId: "conv1" } },
+    });
+    const spends = () => z.requests.filter((r) => r.method === "POST" && r.path === "/ad-accounts/ad1/boosts");
+    await page.reload();
+    await page.getByRole("button", { name: "Boost" }).click();
+    const boost = page.getByRole("dialog", { name: "Boost this post" });
+    await boost.getByLabel("Link", { exact: true }).fill("https://shop.example.com");
+    await boost.getByLabel(/^Countries/).fill("IE, DE");
+    await boost.getByLabel(/^Business that pays/).fill("Tea Shop Ltd");
+    await boost.getByRole("button", { name: "Check with Meta" }).click();
+    await expect(page.getByRole("button", { name: /Start and spend up to/ })).toBeVisible();
+    await shot("social-boost");
+    expect(spends()).toHaveLength(0);
+    await page.getByRole("button", { name: /Start and spend up to/ }).click();
+    await expect(page.getByText("Starting", { exact: true })).toBeVisible();
+    expect(spends()).toHaveLength(1);
+
+    // A message comes in, and the owner answers it
+    await page.goto("/social/inbox");
+    await page.getByRole("button", { name: "Check now" }).click();
+    await page.getByRole("link", { name: /Bo Reader/ }).click();
+    await page.getByLabel("Your answer").fill("Yes, we do.");
+    await shot("social-inbox");
+    await page.getByRole("button", { name: "Send answer" }).click();
+    await expect(page.getByText("Sent", { exact: true })).toBeVisible();
+    expect(z.requests.filter((r) => r.method === "POST" && r.path === "/messages").map((r) => r.body)).toEqual([{ conversationId: "conv1", message: "Yes, we do." }]);
+    await page.goto("/reports");
+    await expect(page.getByRole("heading", { name: "Social" })).toBeVisible();
+  } finally {
+    await z.stop();
   }
 });

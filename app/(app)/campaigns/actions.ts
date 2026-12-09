@@ -6,7 +6,10 @@ import { z } from "zod";
 import { requireOwner } from "@/lib/session";
 import { createCampaign, deleteCampaign, duplicateCampaign, sendTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
-import { applyMerge } from "@/lib/email/merge";
+import { deleteTemplate, listTemplates, saveTemplate, STARTERS, type Template } from "@/lib/email/templates";
+import type { ThemePatch } from "@/lib/email/theme";
+import { searchProducts } from "@/lib/shop/products";
+import { sampleHtml } from "@/lib/email/merge";
 import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign, stopCampaign } from "@/lib/campaigns/send";
 import { getCampaign } from "@/lib/campaigns/service";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
@@ -23,7 +26,7 @@ export async function newCampaignAction(name: string): Promise<{ id: string } | 
   return { id: c.id };
 }
 
-export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; filter?: unknown };
+export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown };
 
 export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ ok: true } | { error: string }> {
   await requireOwner();
@@ -46,7 +49,7 @@ export async function sendTestAction(id: string): Promise<{ ok: string } | { err
 }
 
 /** Preview HTML with sample personal fields. Blocks that are not valid yet are left out. */
-export async function previewAction(input: { mode: "blocks" | "html"; blocks: unknown[]; html: string; previewText: string }): Promise<string> {
+export async function previewAction(input: { mode: "blocks" | "html"; blocks: unknown[]; html: string; previewText: string; styles?: ThemePatch | null }): Promise<string> {
   await requireOwner();
   const blocks = input.blocks.flatMap((b) => {
     try {
@@ -55,8 +58,8 @@ export async function previewAction(input: { mode: "blocks" | "html"; blocks: un
       return [];
     }
   });
-  const html = await campaignHtml({ mode: input.mode, html: input.html, blocks, previewText: input.previewText });
-  return applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} }, "html");
+  const html = await campaignHtml({ mode: input.mode, html: input.html, blocks, previewText: input.previewText, styles: input.styles });
+  return sampleHtml(html);
 }
 
 export async function duplicateAction(id: string): Promise<{ id: string } | { error: string }> {
@@ -147,4 +150,27 @@ export async function campaignControlAction(id: string, what: "pause" | "resume"
   } catch (e) {
     return { error: msg(e) };
   }
+}
+
+export async function findProductsAction(query: string) {
+  await requireOwner();
+  return searchProducts(String(query ?? ""));
+}
+
+export async function listTemplatesAction(): Promise<{ own: Template[]; starters: Template[] }> {
+  await requireOwner();
+  return { own: await listTemplates(), starters: STARTERS };
+}
+export async function saveTemplateAction(name: string, blocks: unknown[], styles: ThemePatch | null): Promise<{ ok: true } | { error: string }> {
+  await requireOwner();
+  try {
+    await saveTemplate(String(name), blocks, styles);
+    return { ok: true };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+export async function deleteTemplateAction(id: string): Promise<void> {
+  await requireOwner();
+  if (z.uuid().safeParse(id).success) await deleteTemplate(id);
 }

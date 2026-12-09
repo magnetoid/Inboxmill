@@ -3,13 +3,15 @@
 import { useEffect, useState } from "react";
 import { Monitor, Smartphone } from "lucide-react";
 import type { Block } from "@/lib/email/blocks";
+import type { ThemePatch } from "@/lib/email/theme";
 import { previewAction } from "../../actions";
 
-export function Preview({ mode, blocks, html, previewText, subject }: { mode: "blocks" | "html"; blocks: Block[]; html: string; previewText: string; subject: string }) {
-  const [doc, setDoc] = useState("");
+export function Preview({ mode, blocks, html, previewText, subject, styles, exact }: { mode: "blocks" | "html"; blocks: Block[]; html: string; previewText: string; subject: string; styles: ThemePatch | null; /** The finished email, when it must be shown exactly as it will be sent. */ exact?: string }) {
+  const [doc, setDoc] = useState(exact ?? "");
   const [device, setDevice] = useState<"desktop" | "phone">("desktop");
-  const key = JSON.stringify({ mode, blocks, html, previewText });
+  const key = JSON.stringify({ mode, blocks, html, previewText, styles });
   useEffect(() => {
+    if (exact !== undefined) return setDoc(exact);
     let stale = false;
     const t = setTimeout(async () => {
       const out = await previewAction(JSON.parse(key));
@@ -19,7 +21,7 @@ export function Preview({ mode, blocks, html, previewText, subject }: { mode: "b
       stale = true;
       clearTimeout(t);
     };
-  }, [key]);
+  }, [key, exact]);
 
   return (
     <div className="flex h-full flex-col">

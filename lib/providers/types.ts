@@ -24,7 +24,12 @@ export interface MailProvider {
 
 export type SmtpInput = { kind: "smtp"; host: string; port: number; secure: boolean; user: string; password: string };
 export type SesInput = { kind: "ses"; region: string; accessKeyId: string; secretAccessKey: string; configurationSet?: string };
-export type ProviderInput = SmtpInput | SesInput;
+export type PostmarkInput = { kind: "postmark"; serverToken: string; messageStream: string };
+export type ResendInput = { kind: "resend"; apiKey: string };
+export type MailgunInput = { kind: "mailgun"; domain: string; region: "us" | "eu"; apiKey: string };
+export type SendgridInput = { kind: "sendgrid"; apiKey: string };
+export type ProviderInput = SmtpInput | SesInput | PostmarkInput | ResendInput | MailgunInput | SendgridInput;
+export type ProviderKind = ProviderInput["kind"];
 
 export type Sender = { fromName: string; fromEmail: string };
 

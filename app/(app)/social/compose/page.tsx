@@ -1,0 +1,30 @@
+import { notFound, redirect } from "next/navigation";
+import { z } from "zod";
+import { PageHeader } from "@/components/ui";
+import { toView } from "@/lib/media/service";
+import { listAccounts } from "@/lib/social/accounts";
+import { getPost } from "@/lib/social/posts";
+import { requireOwner } from "@/lib/session";
+import { Composer } from "./composer";
+
+export default async function Compose({ searchParams }: { searchParams: Promise<{ id?: string; day?: string }> }) {
+  await requireOwner();
+  const { id, day } = await searchParams;
+  if (id && !z.uuid().safeParse(id).success) notFound();
+  const post = id ? await getPost(id) : null;
+  if (id && !post) notFound();
+  if (post && post.status !== "draft") redirect(`/social/${post.id}`);
+  const channels = await listAccounts();
+  return (
+    <>
+      <PageHeader title={post ? "Edit post" : "New post"} />
+      {post?.declineReason && <p className="mb-4 rounded-xl bg-wheat-soft px-4 py-2.5 text-[13px]">You declined this post: {post.declineReason}</p>}
+      <Composer
+        key={post?.id ?? "new"}
+        channels={channels.map(({ id, platform, name, status }) => ({ id, platform, name, status }))}
+        day={day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null}
+        post={post && { id: post.id, text: post.text, link: post.link, options: post.options, media: post.media.map(toView), scheduledAt: post.scheduledAt?.toISOString() ?? null, targets: post.targets.map((t) => ({ accountId: t.accountId, textOverride: t.textOverride })) }}
+      />
+    </>
+  );
+}

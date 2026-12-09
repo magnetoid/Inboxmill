@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
 
-const PUBLIC = [/^\/sign-in$/, /^\/setup$/, /^\/api\/auth\//, /^\/t\//, /^\/u\//, /^\/api\/unsubscribe\//, /^\/api\/webhooks\//, /^\/api\/mcp$/, /^\/api\/site\//, /^\/s\.js$/, /^\/inboxmill-sw\.js$/, /^\/c\//];
+const PUBLIC = [/^\/sign-in$/, /^\/setup$/, /^\/api\/auth\//, /^\/t\//, /^\/u\//, /^\/api\/unsubscribe\//, /^\/api\/webhooks\//, /^\/api\/mcp$/, /^\/api\/site\//, /^\/s\.js$/, /^\/inboxmill-sw\.js$/, /^\/c\//, /^\/m\//];
 
 // Optimistic check only: is there a session cookie at all? requireOwner() does the real check.
 export function proxy(req: NextRequest) {
@@ -12,5 +12,6 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/|favicon.ico|.*\\.(?:png|jpg|svg|ico|webp)$).*)"],
+  // Uploads stay out: a request that passes through here is held in memory and cut off at 10 MB.
+  matcher: ["/((?!_next/|api/media$|favicon.ico|.*\\.(?:png|jpg|svg|ico|webp)$).*)"],
 };

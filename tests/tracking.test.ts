@@ -2,12 +2,12 @@ import { generateKeyPairSync, createSign } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts, events, links, providers, sends, suppressions } from "@/db/schema";
+import { contacts, events, links, sends, suppressions } from "@/db/schema";
 import { signToken } from "@/lib/crypto";
 import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
 import { createCampaign } from "@/lib/campaigns/service";
-import { saveProvider } from "@/lib/providers";
+import { getActiveProviderRow, saveProvider } from "@/lib/providers";
 import { stopBoss } from "@/lib/queue";
 import { handleSns, snsStringToSign, verifySnsMessage, type SnsMessage } from "@/lib/campaigns/sns";
 import { GET as openRoute } from "@/app/t/o/[token]/route";
@@ -168,8 +168,8 @@ describe("SES notifications", () => {
     expect((await sendRow(send.id)).status).toBe("bounced");
     expect((await db.select().from(suppressions))[0]).toMatchObject({ email: "ana@example.com", reason: "bounced" });
     expect(await eventKinds()).toEqual(["bounce"]);
-    const [p] = await db.select().from(providers);
-    expect(p.lastNotificationAt).toBeInstanceOf(Date);
+    const p = await getActiveProviderRow();
+    expect(p?.lastNotificationAt).toBeInstanceOf(Date);
   });
 
   it("transient bounce is only recorded", async () => {

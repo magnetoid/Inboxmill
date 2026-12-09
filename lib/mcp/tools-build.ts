@@ -8,6 +8,8 @@ import { createForm, FORM_KINDS, getForm, listForms, setFormStatus, updateForm, 
 import { getActiveProviderRow } from "@/lib/providers";
 import { getTextSettings, quietZone, setQuietZone } from "@/lib/channels/settings";
 import { getShop } from "@/lib/shop/connection";
+import { DIALOG_CONNECTORS } from "@/lib/connectors/registry";
+import { listConnections } from "@/lib/connectors/store";
 import { listSites } from "@/lib/site/sites";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { idArg, tool, ToolError } from "./tool";
@@ -193,10 +195,12 @@ export const buildTools = [
     summary: () => "",
     async run() {
       const [provider, text, shop, sites, zone, janus] = await Promise.all([getActiveProviderRow(), getTextSettings(), getShop(), listSites(), quietZone(), getJanusSettings()]);
+      const connected = new Set((await listConnections()).map((c) => c.connector));
       return {
         mail_provider: provider ? { connected: true, kind: provider.kind, from_name: provider.fromName, from_email: provider.fromEmail } : { connected: false },
         text_messages: text ? { connected: true, sms_sender: text.smsFrom || null, whatsapp_sender: text.whatsappFrom || null } : { connected: false },
         shop: shop ? { connected: true, address: shop.url, currency: shop.currency } : { connected: false },
+        other_services: Object.fromEntries(DIALOG_CONNECTORS.map((c) => [c.id, { connected: connected.has(c.id), what_for: c.detail }])),
         websites: sites,
         quiet_hours: { from: "21:00", until: "08:00", time_zone: zone },
         janus: { connected: janus.hasKey },
@@ -207,7 +211,7 @@ export const buildTools = [
     name: "request_connection_change",
     title: "Ask the owner to change a connection",
     description:
-      "Asks the owner to connect or change the mail provider, the Twilio account for text messages, or the shop. Nothing changes until the owner approves the request in Settings; read the outcome with list_connection_requests. " +
+      "Asks the owner to connect or change the mail provider, the Twilio account for text messages, the shop, or another service listed below. Nothing changes until the owner approves the request in Settings; read the outcome with list_connection_requests. " +
       "Only pass passwords and secrets the owner gave you for this. Agent access is not something you can ask for here. " +
       VALUES_HELP,
     access: "prepare",

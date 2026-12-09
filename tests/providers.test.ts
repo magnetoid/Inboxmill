@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { providers } from "@/db/schema";
+import { connections } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { startFakeSmtp } from "./helpers/smtp";
 import { createSmtpProvider } from "@/lib/providers/smtp";
@@ -82,7 +82,7 @@ describe("saveProvider", () => {
 
   it("stores no plaintext secret", async () => {
     await saveProvider({ kind: "smtp", host: "smtp.example.com", port: 587, secure: false, user: "u", password: "hunter2-very-secret", ...from, ratePerSecond: 5 });
-    const [row] = await db.select().from(providers);
+    const [row] = await db.select().from(connections);
     expect(row.secret).not.toContain("hunter2-very-secret");
     expect(JSON.stringify(row.config)).not.toContain("hunter2");
     expect(row.config).not.toHaveProperty("password");
@@ -93,16 +93,16 @@ describe("saveProvider", () => {
   it("keeps exactly one active provider", async () => {
     await saveProvider({ kind: "smtp", host: "smtp.example.com", port: 587, secure: false, user: "u", password: "p1-secret", ...from, ratePerSecond: 5 });
     await saveProvider({ kind: "ses", region: "eu-west-1", accessKeyId: "AKIAEXAMPLE", secretAccessKey: "s-secret", ...from, ratePerSecond: 14 });
-    const rows = await db.select().from(providers).where(eq(providers.active, true));
+    const rows = await db.select().from(connections).where(eq(connections.active, true));
     expect(rows).toHaveLength(1);
-    expect(rows[0].kind).toBe("ses");
+    expect(rows[0].connector).toBe("ses");
     expect((await getActiveProvider())?.kind).toBe("ses");
   });
 
   it("keeps the saved secret when the new one is left empty", async () => {
     await saveProvider({ kind: "smtp", host: "smtp.example.com", port: 587, secure: false, user: "u", password: "keep-me-secret", ...from, ratePerSecond: 5 });
     await saveProvider({ kind: "smtp", host: "smtp2.example.com", port: 587, secure: false, user: "u", password: "", ...from, ratePerSecond: 5 });
-    const [row] = await db.select().from(providers).where(eq(providers.active, true));
+    const [row] = await db.select().from(connections).where(eq(connections.active, true));
     const { decryptSecret } = await import("@/lib/crypto");
     expect(decryptSecret(row.secret)).toBe("keep-me-secret");
     expect(row.config).toMatchObject({ host: "smtp2.example.com" });

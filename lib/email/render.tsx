@@ -1,14 +1,13 @@
-import { Body, Button, Container, Head, Heading, Hr, Html, Img, Link, Preview, Section, Text } from "@react-email/components";
+import { Body, Button, Column, Container, Head, Heading, Hr, Html, Img, Link, Preview, Row, Section, Text } from "@react-email/components";
 import { render } from "@react-email/render";
 import type { ReactNode } from "react";
 import { isHttpUrl, type Block } from "./blocks";
-
-const ink = "#14213d";
-const blue = "#2347e6";
-const font = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif";
+import { sanitizeBlockHtml, styleRich } from "./sanitize";
+import { SOCIAL_NAMES } from "./social-names";
+import { FONTS, resolveTheme, type Brand, type Theme, type ThemePatch } from "./theme";
 
 /** Turns "[label](url)" into links (http and https only) and single newlines into line breaks. */
-function inline(text: string): ReactNode[] {
+function inline(text: string, accent: string): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /\[([^\]]+)\]\(([^)\s]+)\)/g;
   let last = 0;
@@ -20,7 +19,7 @@ function inline(text: string): ReactNode[] {
     });
   while ((m = re.exec(text))) {
     pushText(text.slice(last, m.index));
-    if (isHttpUrl(m[2])) out.push(<Link key={`a${out.length}`} href={m[2]} style={{ color: blue }}>{m[1]}</Link>);
+    if (isHttpUrl(m[2])) out.push(<Link key={`a${out.length}`} href={m[2]} style={{ color: accent }}>{m[1]}</Link>);
     else pushText(m[1]);
     last = m.index + m[0].length;
   }
@@ -29,46 +28,99 @@ function inline(text: string): ReactNode[] {
 }
 
 const spacer = { s: 12, m: 24, l: 48 };
+const INSIDE = 552;
+const GAP = 12;
 
-function BlockView({ b }: { b: Block }) {
+/** `width` is the room this block has, in pixels. */
+function BlockView({ b, t, width }: { b: Block; t: Theme; width: number }) {
+  const ink = b.style?.color ?? t.ink;
+  const r = t.corners === "square" ? 0 : 8;
+  const align = b.style?.align;
   switch (b.type) {
     case "heading":
-      return <Heading as="h1" style={{ color: ink, fontSize: 26, lineHeight: "32px", margin: "0 0 16px", textAlign: b.align }}>{b.text}</Heading>;
+      return <Heading as="h1" style={{ color: ink, fontSize: width < 300 ? 20 : 26, lineHeight: width < 300 ? "26px" : "32px", margin: "0 0 16px", textAlign: b.align }}>{b.text}</Heading>;
     case "text":
+      if (b.html !== undefined) return <div dangerouslySetInnerHTML={{ __html: styleRich(b.html, { color: ink, accent: t.accent, align }) }} />;
       return (
         <>
           {b.text.split(/\n\s*\n/).map((p, i) => (
-            <Text key={i} style={{ color: ink, fontSize: 16, lineHeight: "26px", margin: "0 0 16px" }}>{inline(p)}</Text>
+            <Text key={i} style={{ color: ink, fontSize: 16, lineHeight: "26px", margin: "0 0 16px", ...(align ? { textAlign: align } : {}) }}>{inline(p, t.accent)}</Text>
           ))}
         </>
       );
     case "image": {
-      const img = <Img src={b.src} alt={b.alt} width="552" style={{ maxWidth: "100%", height: "auto", borderRadius: 8, display: "block" }} />;
+      const w = Math.round((width * (b.width ?? 100)) / 100);
+      const side = b.width && align !== "left" ? (align === "right" ? { marginLeft: "auto" } : { margin: "0 auto" }) : {};
+      const img = <Img src={b.src} alt={b.alt} width={String(w)} style={{ maxWidth: "100%", height: "auto", borderRadius: r, display: "block", ...side }} />;
       return <Section style={{ margin: "0 0 16px" }}>{b.href ? <Link href={b.href}>{img}</Link> : img}</Section>;
     }
     case "button":
       return (
-        <Section style={{ margin: "8px 0 24px", textAlign: "center" }}>
-          <Button href={b.href} style={{ background: blue, color: "#ffffff", borderRadius: 8, padding: "12px 22px", fontSize: 16, fontWeight: 600 }}>{b.label}</Button>
+        <Section style={{ margin: "8px 0 24px", textAlign: align ?? "center" }}>
+          <Button href={b.href} style={{ background: b.style?.background ?? t.accent, color: b.style?.color ?? "#ffffff", borderRadius: r, padding: "12px 22px", fontSize: 16, fontWeight: 600 }}>{b.label}</Button>
         </Section>
       );
     case "divider":
-      return <Hr style={{ borderColor: "#e2e7ee", margin: "24px 0" }} />;
+      return <Hr style={{ borderColor: b.style?.color ?? "#e2e7ee", margin: "24px 0" }} />;
     case "spacer":
       return <Section style={{ height: spacer[b.size] }}>&nbsp;</Section>;
+    case "product":
+      return (
+        <Section style={{ margin: "0 0 24px", textAlign: align ?? "center" }}>
+          {b.image && <Link href={b.href}><Img src={b.image} alt={b.name} width={String(Math.min(width, 320))} style={{ maxWidth: "100%", height: "auto", borderRadius: r, display: "block", margin: "0 auto 12px" }} /></Link>}
+          <Text style={{ color: ink, fontSize: 16, lineHeight: "24px", fontWeight: 600, margin: "0 0 4px" }}>{b.name}</Text>
+          {b.price && <Text style={{ color: ink, fontSize: 16, lineHeight: "24px", margin: "0 0 12px" }}>{b.price}</Text>}
+          {b.label && <Button href={b.href} style={{ background: t.accent, color: "#ffffff", borderRadius: r, padding: "10px 18px", fontSize: 15, fontWeight: 600 }}>{b.label}</Button>}
+        </Section>
+      );
+    case "social":
+      return (
+        <Section style={{ margin: "8px 0 16px", textAlign: align ?? "center" }}>
+          {b.links.map((l, i) => <Link key={i} href={l.url} style={{ color: t.accent, fontSize: 14, margin: "0 8px" }}>{SOCIAL_NAMES[l.network]}</Link>)}
+        </Section>
+      );
+    case "html":
+      return <div dangerouslySetInnerHTML={{ __html: sanitizeBlockHtml(b.html) }} />;
+    case "columns": {
+      const n = b.columns.length;
+      return (
+        <Section style={{ margin: "0 0 8px" }}>
+          <Row>
+            {b.columns.map((c, i) => (
+              <Column key={i} className="im-col" style={{ width: `${(100 / n).toFixed(2)}%`, verticalAlign: "top", paddingLeft: i ? GAP : 0, paddingRight: i < n - 1 ? GAP : 0 }}>
+                {c.map((x) => <Framed key={x.id} b={x} t={t} width={Math.floor(width / n) - 2 * GAP} />)}
+              </Column>
+            ))}
+          </Row>
+        </Section>
+      );
+    }
   }
 }
 
+const PAD = { s: 8, m: 16, l: 32 };
+/** A block on its own background, when it has one. */
+function Framed({ b, t, width }: { b: Block; t: Theme; width: number }) {
+  const view = <BlockView b={b} t={t} width={width} />;
+  const background = b.type === "button" ? undefined : b.style?.background;
+  const pad = b.style?.pad ? PAD[b.style.pad] : background ? PAD.m : 0;
+  if (!background && !pad) return view;
+  return <Section style={{ ...(background ? { background, borderRadius: t.corners === "square" ? 0 : 8 } : {}), padding: pad, margin: "0 0 16px" }}>{view}</Section>;
+}
+
 /** Renders blocks to a complete 600px-wide HTML email. */
-export async function renderBlocks(blocks: Block[], opts: { previewText?: string }): Promise<string> {
+export async function renderBlocks(blocks: Block[], opts: { previewText?: string; styles?: ThemePatch | null; brand?: Brand }): Promise<string> {
+  const t = resolveTheme(opts.brand?.theme, opts.styles);
   return render(
     <Html lang="en">
-      <Head />
+      <Head>{blocks.some((b) => b.type === "columns") ? <style>{"@media (max-width:480px){.im-col{display:block!important;width:100%!important;padding-left:0!important;padding-right:0!important}}"}</style> : null}</Head>
       {opts.previewText ? <Preview>{opts.previewText}</Preview> : null}
-      <Body style={{ background: "#f3f5f8", margin: 0, padding: "24px 0", fontFamily: font }}>
-        <Container style={{ maxWidth: 600, background: "#ffffff", borderRadius: 12, padding: 24 }}>
-          {blocks.map((b) => <BlockView key={b.id} b={b} />)}
+      <Body style={{ background: t.background, margin: 0, padding: "24px 0", fontFamily: FONTS[t.font] }}>
+        <Container style={{ maxWidth: 600, background: t.surface, borderRadius: t.corners === "square" ? 0 : 12, padding: 24 }}>
+          {opts.brand?.logo ? <Img src={opts.brand.logo} alt="" height="48" style={{ height: 48, maxWidth: "100%", margin: "0 auto 24px", display: "block" }} /> : null}
+          {blocks.map((b) => <Framed key={b.id} b={b} t={t} width={INSIDE} />)}
         </Container>
+        {opts.brand?.footer ? <Text style={{ maxWidth: 600, margin: "16px auto 0", color: "#6b7689", fontSize: 12, lineHeight: "18px", textAlign: "center", whiteSpace: "pre-line" }}>{opts.brand.footer.split("\n").flatMap((l, i) => (i ? [<br key={i} />, l] : [l]))}</Text> : null}
       </Body>
     </Html>,
   );

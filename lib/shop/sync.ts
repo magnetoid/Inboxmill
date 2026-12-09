@@ -103,11 +103,11 @@ const TOO_OLD = 'This shop ignores the question "what changed since". Update Woo
 export async function syncShop(opts: { maxPages?: number; timeoutMs?: number } = {}): Promise<{ ok: true; products: number; orders: number; more: boolean } | { ok: false; error: string }> {
   const shop = await getShop();
   if (!shop) return { ok: false, error: "No shop is connected." };
-  const woo = wooClient(shopKeys(shop), { timeoutMs: opts.timeoutMs });
   let pagesLeft = opts.maxPages ?? 20;
   const done = { products: 0, orders: 0 };
   let more = false;
   try {
+    const woo = wooClient(await shopKeys(shop), { timeoutMs: opts.timeoutMs });
     for (const kind of ["products", "orders"] as Kind[]) {
       const column = kind === "products" ? "productsCursor" : "ordersCursor";
       const pageColumn = kind === "products" ? "productsPage" : "ordersPage";

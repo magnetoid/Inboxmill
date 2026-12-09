@@ -3,54 +3,44 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Braces, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Trash2, Type, X } from "lucide-react";
+import { ArrowLeft, Braces, LayoutTemplate, Redo2, Undo2, X } from "lucide-react";
 import type { Block } from "@/lib/email/blocks";
 import type { Filter } from "@/lib/contacts/filter-types";
 import { emptyFilter } from "@/lib/contacts/filter-types";
 import { FilterBuilder } from "@/components/filter-builder";
 import { previewCount } from "@/app/(app)/audience/actions";
 import { saveDraftAction, sendInfoAction, sendTestAction, startCampaignAction, type DraftPatch } from "../../actions";
+import { resolveTheme, type Brand, type ThemePatch } from "@/lib/email/theme";
+import { copyBlock, findBlock, replaceBlock } from "@/lib/email/tree";
+import { missing, newId } from "./blank";
+import { Canvas } from "./canvas";
+import { Inspector, ThemeFields } from "./inspector";
 import { Preview } from "./preview";
+import { TemplatesDialog } from "./templates-dialog";
 
-type Draft = { id: string; name: string; subject: string; previewText: string; mode: "blocks" | "html"; blocks: Block[]; html: string; filter: Filter | null };
+type Draft = { id: string; name: string; subject: string; previewText: string; mode: "blocks" | "html"; blocks: Block[]; html: string; styles: ThemePatch | null; filter: Filter | null };
 type Saved = { id: string; name: string; filter: Filter; count: number };
 
 const input = "h-9 w-full rounded-lg border border-line bg-surface px-3 text-[13px]";
 const area = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px] leading-relaxed";
-const newId = () => Math.random().toString(36).slice(2, 10);
+type Content = { blocks: Block[]; styles: ThemePatch | null };
 
-const blank: Record<Block["type"], () => Block> = {
-  heading: () => ({ id: newId(), type: "heading", text: "", align: "left" }),
-  text: () => ({ id: newId(), type: "text", text: "" }),
-  image: () => ({ id: newId(), type: "image", src: "", alt: "" }),
-  button: () => ({ id: newId(), type: "button", label: "Shop now", href: "" }),
-  divider: () => ({ id: newId(), type: "divider" }),
-  spacer: () => ({ id: newId(), type: "spacer", size: "m" }),
-};
-const blockMeta: Record<Block["type"], [string, typeof Type]> = {
-  heading: ["Heading", Heading],
-  text: ["Text", Type],
-  image: ["Image", ImageIcon],
-  button: ["Button", RectangleHorizontal],
-  divider: ["Divider", Minus],
-  spacer: ["Space", MoveVertical],
-};
+/** Which blocks there are, and in what order. */
+const shape = (blocks: Block[]): string => JSON.stringify(blocks.map((b) => (b.type === "columns" ? [b.id, b.columns.map((x) => x.map((y) => y.id))] : b.id)));
 
-const isUrl = (u: string | undefined) => !!u && /^https?:\/\/\S+$/i.test(u);
-const validBlock = (b: Block) =>
-  b.type === "image" ? isUrl(b.src) && (!b.href || isUrl(b.href)) : b.type === "button" ? isUrl(b.href) && b.label.trim() !== "" : true;
-
-/** Where "Insert personal field" puts the tag: the last text box the owner typed in. */
-type Target = { el: HTMLInputElement | HTMLTextAreaElement; set: (v: string) => void } | null;
-
-export function Editor({ campaign, savedFilters, fields, flow = null }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; flow?: { id: string; name: string } | null }) {
+export function Editor({ campaign, savedFilters, fields, brand, flow = null }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null }) {
   const [d, setD] = useState<Draft>(campaign);
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | { error: string }>("saved");
   const [test, setTest] = useState<{ ok: string } | { error: string } | null>(null);
   const [testing, startTest] = useTransition();
   const [sending, setSending] = useState(false);
-  const target = useRef<Target>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [view, setView] = useState<"design" | "preview">("design");
+  const [templates, setTemplates] = useState(false);
+  /** Puts a personal field where the owner last wrote. */
+  const insert = useRef<((tag: string) => void) | null>(null);
   const first = useRef(true);
+  const unsaved = useRef<Draft | null>(null);
 
   const initialAudience = (): string => {
     if (!campaign.filter) return "all";
@@ -66,42 +56,104 @@ export function Editor({ campaign, savedFilters, fields, flow = null }: { campai
       return;
     }
     setStatus("dirty");
+    unsaved.current = d;
     const t = setTimeout(async () => {
+      unsaved.current = null;
       setStatus("saving");
-      const ok = d.blocks.every(validBlock);
-      const patch: DraftPatch = { name: d.name, subject: d.subject, previewText: d.previewText, mode: d.mode, html: d.html, filter: d.filter, ...(ok ? { blocks: d.blocks } : {}) };
-      const r = await saveDraftAction(d.id, patch);
+      const bad = d.blocks.map(missing).find(Boolean);
+      const ok = !bad;
+      const patch: DraftPatch = { name: d.name, subject: d.subject, previewText: d.previewText, mode: d.mode, html: d.html, styles: d.styles, filter: d.filter, ...(ok ? { blocks: d.blocks } : {}) };
+      const r = await saveDraftAction(d.id, patch).catch(() => ({ error: "Not saved. Check your connection, then change something to try again." }));
       if ("error" in r) setStatus({ error: r.error });
-      else setStatus(ok ? "saved" : { error: "Blocks not saved: give every image and button a link that starts with https://." });
+      else setStatus(ok ? "saved" : { error: `Blocks not saved. ${bad}` });
     }, 1000);
     return () => clearTimeout(t);
   }, [d]);
 
+  // Leaving within that second must not lose it.
+  useEffect(
+    () => () => {
+      const x = unsaved.current;
+      if (x) void saveDraftAction(x.id, { name: x.name, subject: x.subject, previewText: x.previewText, mode: x.mode, html: x.html, styles: x.styles, filter: x.filter, ...(x.blocks.some(missing) ? {} : { blocks: x.blocks }) }).catch(() => {});
+    },
+    [],
+  );
+
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
-  const setBlock = (i: number, b: Block) => setD((x) => ({ ...x, blocks: x.blocks.map((o, j) => (j === i ? b : o)) }));
-  const move = (i: number, by: number) =>
-    setD((x) => {
-      const b = [...x.blocks];
-      const j = i + by;
-      if (j < 0 || j >= b.length) return x;
-      [b[i], b[j]] = [b[j], b[i]];
-      return { ...x, blocks: b };
+
+  // Undo and redo. Changes close together, like typing a word, are one step. Adding, moving or deleting a block is always its own.
+  const past = useRef<Content[]>([]);
+  const future = useRef<Content[]>([]);
+  const lastChange = useRef(0);
+  /** What is in the email this moment, also for something that was set up a while ago. */
+  const latest = useRef<Content>(campaign);
+  latest.current = { blocks: d.blocks, styles: d.styles };
+  const put = (c: Content) => {
+    latest.current = c;
+    setD((x) => ({ ...x, ...c }));
+  };
+  const change = (c: Partial<Content>) => {
+    const now = latest.current;
+    const moved = !!c.blocks && shape(c.blocks) !== shape(now.blocks);
+    if (moved || Date.now() - lastChange.current > 700) past.current = [...past.current.slice(-99), now];
+    lastChange.current = moved ? 0 : Date.now();
+    future.current = [];
+    put({ ...now, ...c });
+  };
+  const undo = () => {
+    const c = past.current.pop();
+    if (!c) return;
+    future.current.push(latest.current);
+    lastChange.current = 0;
+    put(c);
+  };
+  const redo = () => {
+    const c = future.current.pop();
+    if (!c) return;
+    past.current.push(latest.current);
+    lastChange.current = 0;
+    put(c);
+  };
+  const keys = useRef({ undo, redo });
+  keys.current = { undo, redo };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      // In a text box, the browser's own undo is the right one.
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z" || el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+      e.preventDefault();
+      if (e.shiftKey) keys.current.redo();
+      else keys.current.undo();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const theme = resolveTheme(brand.theme, d.styles);
+  const chosen = selected ? (findBlock(d.blocks, selected)?.block ?? null) : null;
+  const trackInsert = (fn: (tag: string) => void) => {
+    insert.current = fn;
+  };
+  /** The same for a block's own box. It is looked up again when the field is put in: it may have changed, or be gone. */
+  const trackBlock = (id: string, add: (b: Block, tag: string) => Block) =>
+    trackInsert((tag) => {
+      const hit = findBlock(latest.current.blocks, id);
+      if (hit) change({ blocks: replaceBlock(latest.current.blocks, add(hit.block, tag)) });
     });
   const track = (set: (v: string) => void) => ({
-    onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => (target.current = { el: e.currentTarget, set }),
+    onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      const el = e.currentTarget;
+      insert.current = (tag) => {
+        const at = el.selectionStart ?? el.value.length;
+        set(el.value.slice(0, at) + tag + el.value.slice(el.selectionEnd ?? at));
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(at + tag.length, at + tag.length);
+        });
+      };
+    },
   });
-  const insertTag = (tag: string) => {
-    const t = target.current;
-    if (!t) return;
-    const { el } = t;
-    const at = el.selectionStart ?? el.value.length;
-    const end = el.selectionEnd ?? at;
-    t.set(el.value.slice(0, at) + tag + el.value.slice(end));
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(at + tag.length, at + tag.length);
-    });
-  };
+  const insertTag = (tag: string) => insert.current?.(tag);
 
   const chooseAudience = (v: string) => {
     setAudience(v);
@@ -155,14 +207,15 @@ export function Editor({ campaign, savedFilters, fields, flow = null }: { campai
           id={d.id}
           onClose={() => setSending(false)}
           save={async () => {
-            if (!d.blocks.every(validBlock)) return "Give every image and button a link that starts with https:// first.";
-            const r = await saveDraftAction(d.id, { name: d.name, subject: d.subject, previewText: d.previewText, mode: d.mode, blocks: d.blocks, html: d.html, filter: d.filter });
+            const bad = d.blocks.map(missing).find(Boolean);
+            if (bad) return bad;
+            const r = await saveDraftAction(d.id, { name: d.name, subject: d.subject, previewText: d.previewText, mode: d.mode, blocks: d.blocks, html: d.html, styles: d.styles, filter: d.filter });
             return "error" in r ? r.error : null;
           }}
         />
       )}
 
-      <div className="grid gap-5 xl:grid-cols-[300px_minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_260px]">
         {/* Left: envelope and audience */}
         <section aria-label="Details" className="space-y-4 self-start rounded-2xl border border-line bg-surface p-5">
           <label className="block">
@@ -209,7 +262,7 @@ export function Editor({ campaign, savedFilters, fields, flow = null }: { campai
 
         {/* Middle: content */}
         <section aria-label="Content" className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label="Content type">
               {(["blocks", "html"] as const).map((m) => (
                 <button
@@ -223,10 +276,24 @@ export function Editor({ campaign, savedFilters, fields, flow = null }: { campai
                 </button>
               ))}
             </div>
-            <FieldMenu fields={fields} onPick={insertTag} />
+            <div className="flex flex-wrap items-center gap-1.5">
+              {d.mode === "blocks" && (
+                <>
+                  <button aria-label="Undo" title="Undo" disabled={!past.current.length} onClick={undo} className={iconButton}><Undo2 size={15} /></button>
+                  <button aria-label="Redo" title="Redo" disabled={!future.current.length} onClick={redo} className={iconButton}><Redo2 size={15} /></button>
+                  <button onClick={() => setTemplates(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist"><LayoutTemplate size={14} /> Templates</button>
+                </>
+              )}
+              <FieldMenu fields={fields} onPick={insertTag} />
+              <button aria-pressed={view === "preview"} onClick={() => setView(view === "preview" ? "design" : "preview")} className="inline-flex h-8 items-center rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist">
+                {view === "preview" ? "Back to editing" : "Preview"}
+              </button>
+            </div>
           </div>
 
-          {d.mode === "html" ? (
+          {view === "preview" ? (
+            <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} />
+          ) : d.mode === "html" ? (
             <label className="block">
               <span className="sr-only">HTML</span>
               <textarea
@@ -243,47 +310,43 @@ export function Editor({ campaign, savedFilters, fields, flow = null }: { campai
               </span>
             </label>
           ) : (
-            <>
-              {d.blocks.map((b, i) => (
-                <BlockCard
-                  key={b.id}
-                  b={b}
-                  onChange={(nb) => setBlock(i, nb)}
-                  track={track}
-                  onUp={i > 0 ? () => move(i, -1) : undefined}
-                  onDown={i < d.blocks.length - 1 ? () => move(i, 1) : undefined}
-                  onDelete={() => setD((x) => ({ ...x, blocks: x.blocks.filter((_, j) => j !== i) }))}
-                />
-              ))}
-              <div className="rounded-2xl border border-dashed border-line p-3">
-                <p className="mb-2 text-xs font-medium text-muted">Add a block</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {(Object.keys(blank) as Block["type"][]).map((t) => {
-                    const [label, Icon] = blockMeta[t];
-                    return (
-                      <button
-                        key={t}
-                        onClick={() => setD((x) => ({ ...x, blocks: [...x.blocks, blank[t]()] }))}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:border-blue hover:text-blue"
-                      >
-                        <Icon size={14} /> {label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
+            <Canvas blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} />
           )}
         </section>
 
-        {/* Right: preview */}
-        <section aria-label="Preview">
-          <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} />
-        </section>
+        {/* Right: what can be set */}
+        {d.mode === "blocks" && view === "design" && (
+          <aside className="self-start rounded-2xl border border-line bg-surface p-5 lg:col-start-2 xl:sticky xl:top-20 xl:col-start-3">
+            {chosen ? (
+              <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} />
+            ) : (
+              <section aria-label="Look">
+                <h2 className="mb-3 font-display text-base font-semibold">Look of this email</h2>
+                <ThemeFields value={d.styles ?? {}} base={resolveTheme(brand.theme)} onChange={(v) => change({ styles: Object.keys(v).length ? v : null })} />
+                <p className="mt-3 text-xs text-muted">What you leave alone comes from your brand, in <Link href="/settings#brand" className="underline">Settings</Link>.</p>
+              </section>
+            )}
+          </aside>
+        )}
       </div>
+      {templates && (
+        <TemplatesDialog
+          blocks={d.blocks}
+          styles={d.styles}
+          onClose={() => setTemplates(false)}
+          onUse={(t) => {
+            lastChange.current = 0;
+            change({ blocks: t.blocks.map((b) => copyBlock(b, newId)), styles: t.styles });
+            setSelected(null);
+            setTemplates(false);
+          }}
+        />
+      )}
     </div>
   );
 }
+
+const iconButton = "grid h-8 w-8 place-items-center rounded-lg border border-line bg-surface hover:bg-mist disabled:opacity-40";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -441,70 +504,6 @@ function FieldMenu({ fields, onPick }: { fields: string[]; onPick: (tag: string)
           ))}
         </ul>
       )}
-    </div>
-  );
-}
-
-type Track = (set: (v: string) => void) => { onFocus: (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => void };
-
-function BlockCard({ b, onChange, track, onUp, onDown, onDelete }: { b: Block; onChange: (b: Block) => void; track: Track; onUp?: () => void; onDown?: () => void; onDelete: () => void }) {
-  const [label, Icon] = blockMeta[b.type];
-  const tool = "grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-mist hover:text-ink disabled:opacity-30";
-  const badUrl = (u: string | undefined) => !!u && !/^https?:\/\/\S+$/i.test(u);
-  const urlHint = <span className="mt-1 block text-xs text-stamp">Use a link that starts with http:// or https://.</span>;
-
-  return (
-    <div className="rounded-2xl border border-line bg-surface p-4">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted">
-          <Icon size={13} /> {label}
-        </span>
-        <span className="flex gap-0.5">
-          <button aria-label="Move up" disabled={!onUp} onClick={onUp} className={tool}><ArrowUp size={14} /></button>
-          <button aria-label="Move down" disabled={!onDown} onClick={onDown} className={tool}><ArrowDown size={14} /></button>
-          <button aria-label="Delete block" onClick={onDelete} className={tool}><Trash2 size={14} /></button>
-        </span>
-      </div>
-
-      {b.type === "heading" && (
-        <div className="flex gap-2">
-          <input aria-label="Heading" value={b.text} onChange={(e) => onChange({ ...b, text: e.target.value })} {...track((v) => onChange({ ...b, text: v }))} className={`${input} font-semibold`} />
-          <select aria-label="Alignment" value={b.align} onChange={(e) => onChange({ ...b, align: e.target.value as "left" | "center" })} className={`${input} w-28`}>
-            <option value="left">Left</option>
-            <option value="center">Centre</option>
-          </select>
-        </div>
-      )}
-      {b.type === "text" && (
-        <>
-          <textarea aria-label="Text" value={b.text} rows={Math.max(3, b.text.split("\n").length + 1)} onChange={(e) => onChange({ ...b, text: e.target.value })} {...track((v) => onChange({ ...b, text: v }))} className={area} />
-          <span className="mt-1 block text-xs text-muted">Leave an empty line between paragraphs. Write links as [label](https://…).</span>
-        </>
-      )}
-      {b.type === "image" && (
-        <div className="grid gap-2">
-          <input aria-label="Image address" placeholder="https://… image address" value={b.src} onChange={(e) => onChange({ ...b, src: e.target.value })} className={input} />
-          {badUrl(b.src) && urlHint}
-          <input aria-label="Image description" placeholder="Describe the image for people who cannot see it" value={b.alt} onChange={(e) => onChange({ ...b, alt: e.target.value })} className={input} />
-          <input aria-label="Image link" placeholder="Link when clicked (optional)" value={b.href ?? ""} onChange={(e) => onChange({ ...b, href: e.target.value || undefined })} className={input} />
-          {badUrl(b.href) && urlHint}
-        </div>
-      )}
-      {b.type === "button" && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          <input aria-label="Button label" value={b.label} onChange={(e) => onChange({ ...b, label: e.target.value })} {...track((v) => onChange({ ...b, label: v }))} className={input} />
-          <input aria-label="Button link" placeholder="https://…" value={b.href} onChange={(e) => onChange({ ...b, href: e.target.value })} className={input} />
-          {badUrl(b.href) && <span className="sm:col-span-2">{urlHint}</span>}
-        </div>
-      )}
-      {b.type === "spacer" && (
-        <select aria-label="Space size" value={b.size} onChange={(e) => onChange({ ...b, size: e.target.value as "s" | "m" | "l" })} className={`${input} w-40`}>
-          <option value="s">Small</option>
-          <option value="m">Medium</option>
-          <option value="l">Large</option>
-        </select>
-      )}
-      {b.type === "divider" && <hr className="border-line" />}
     </div>
   );
 }

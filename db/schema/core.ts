@@ -1,9 +1,8 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
-const id = () => uuid("id").primaryKey().defaultRandom();
-const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
-const ts = (name: string) => timestamp(name, { withTimezone: true });
+import { createdAt, id, ts } from "./columns";
+import { connections } from "./connections";
 
 export const contactStatus = pgEnum("contact_status", ["subscribed", "unsubscribed", "bounced", "complained", "pending"]);
 export const formKind = pgEnum("form_kind", ["popup", "slide_in", "bar", "embedded"]);
@@ -129,6 +128,8 @@ export const campaigns = pgTable("campaigns", {
   mode: campaignMode("mode").notNull().default("blocks"),
   blocks: jsonb("blocks").$type<unknown[]>().notNull().default([]),
   html: text("html").notNull().default(""),
+  /** Where this email looks different from the brand. */
+  styles: jsonb("styles").$type<Record<string, string>>(),
   filter: jsonb("filter").$type<unknown>(),
   status: campaignStatus("status").notNull().default("draft"),
   scheduledAt: ts("scheduled_at"),
@@ -184,6 +185,7 @@ export const savedFilters = pgTable("saved_filters", {
   createdAt: createdAt(),
 });
 
+/** No longer used: mail providers are in `connections`. Dropped in a later release. */
 export const providers = pgTable(
   "providers",
   {
@@ -306,9 +308,12 @@ export const shops = pgTable("shops", {
   id: id(),
   kind: text("kind").notNull().default("woocommerce"),
   url: text("url").notNull(),
-  consumerKey: text("consumer_key").notNull(),
-  /** The consumer secret, encrypted. */
-  secret: text("secret").notNull(),
+  /** The keys used to talk to the shop. */
+  connectionId: uuid("connection_id").references(() => connections.id, { onDelete: "set null" }),
+  /** No longer used: the keys are in `connections`. Dropped in a later release. */
+  consumerKey: text("consumer_key"),
+  /** No longer used, see above. */
+  secret: text("secret"),
   currency: text("currency").notNull().default("EUR"),
   /** True if the shop tells Inboxmill about changes itself. Otherwise only the regular check does. */
   webhooks: boolean("webhooks").notNull().default(false),
@@ -377,7 +382,7 @@ export const predictions = pgTable(
   (t) => [index("predictions_risk").on(t.risk), index("predictions_next").on(t.nextOrderAt)],
 );
 
-/** Small settings kept as one row each: "twilio", "quiet", "vapid". Secrets inside are encrypted. */
+/** Small settings kept as one row each: "quiet", "vapid", "janus". Secrets inside are encrypted. */
 export const settings = pgTable("settings", { key: text("key").primaryKey(), value: jsonb("value").$type<Record<string, unknown>>().notNull() });
 
 /** Every SMS, WhatsApp message and push that was tried. Written before the provider is called, so a step is never sent twice. */

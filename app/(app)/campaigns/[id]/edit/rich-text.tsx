@@ -1,0 +1,70 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
+import StarterKit from "@tiptap/starter-kit";
+import { Bold, Italic, Link as LinkIcon, List, ListOrdered, Underline } from "lucide-react";
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+/** Text written before the visual editor, as the editor wants it. */
+export const textToHtml = (text: string) =>
+  text
+    .split(/\n\s*\n/)
+    .map((p) => `<p>${esc(p).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\n/g, "<br>")}</p>`)
+    .join("");
+
+/** Writing in place. Reports its cursor through `onActive`, so a personal field can be put there. */
+export function RichText({ html, onChange, onActive }: { html: string; onChange: (html: string, words: string) => void; onActive: (insert: (tag: string) => void) => void }) {
+  const change = useRef(onChange);
+  change.current = onChange;
+  const editor = useEditor({
+    immediatelyRender: false,
+    extensions: [StarterKit.configure({ heading: false, blockquote: false, code: false, codeBlock: false, horizontalRule: false, link: { openOnClick: false, protocols: ["http", "https", "mailto", "tel"] } })],
+    content: html,
+    editorProps: { attributes: { "aria-label": "Text", role: "textbox", "aria-multiline": "true", class: "outline-none min-h-[1.6em]" } },
+    onUpdate: ({ editor: e }) => change.current(e.getHTML(), e.getText({ blockSeparator: "\n\n" })),
+    onFocus: ({ editor: e }) => onActive((tag) => e.isDestroyed || e.chain().focus().insertContent({ type: "text", text: tag }).run()),
+  });
+  // Undo, or a template, changed the words from outside. Never while someone types here: the page may be a letter behind.
+  useEffect(() => {
+    if (editor && !editor.isFocused && html !== editor.getHTML()) editor.commands.setContent(html, { emitUpdate: false });
+  }, [editor, html]);
+  const on = useEditorState({ editor, selector: ({ editor: e }) => (e ? { bold: e.isActive("bold"), italic: e.isActive("italic"), underline: e.isActive("underline"), link: e.isActive("link"), list: e.isActive("bulletList"), numbers: e.isActive("orderedList") } : null) });
+  if (!editor) return null;
+  const tools = [
+    ["Bold", Bold, on?.bold, () => editor.chain().focus().toggleBold().run()],
+    ["Italic", Italic, on?.italic, () => editor.chain().focus().toggleItalic().run()],
+    ["Underline", Underline, on?.underline, () => editor.chain().focus().toggleUnderline().run()],
+    ["List", List, on?.list, () => editor.chain().focus().toggleBulletList().run()],
+    ["Numbered list", ListOrdered, on?.numbers, () => editor.chain().focus().toggleOrderedList().run()],
+    [
+      "Link",
+      LinkIcon,
+      on?.link,
+      () => {
+        const url = prompt("Link address. Leave it empty to remove the link.", editor.getAttributes("link").href ?? "https://");
+        if (url === null) return;
+        if (!/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url)) editor.chain().focus().extendMarkRange("link").unsetLink().run();
+        else editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+      },
+    ],
+  ] as const;
+  return (
+    <div>
+      <div role="toolbar" aria-label="Text formatting" className="mb-2 inline-flex rounded-lg border border-line bg-white p-0.5 shadow-sm">
+        {tools.map(([label, Icon, active, run]) => (
+          <button key={label} type="button" aria-label={label} aria-pressed={!!active} onMouseDown={(e) => e.preventDefault()} onClick={run} className={`grid h-7 w-7 place-items-center rounded-md ${active ? "bg-blue-soft text-blue" : "text-ink hover:bg-mist"}`}>
+            <Icon size={14} />
+          </button>
+        ))}
+      </div>
+      <EditorContent editor={editor} className="rich" />
+    </div>
+  );
+}
+
+// Shown while the block is not being edited. Built from the editor's own format, so nothing but plain text formatting gets through.
+RichText.View = function View({ html }: { html: string }) {
+  const editor = useEditor({ immediatelyRender: false, editable: false, extensions: [StarterKit.configure({ heading: false, blockquote: false, code: false, codeBlock: false, horizontalRule: false, link: { openOnClick: false } })], content: html }, [html]);
+  return <EditorContent editor={editor} className="rich pointer-events-none" />;
+};

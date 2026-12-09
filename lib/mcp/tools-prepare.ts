@@ -34,13 +34,21 @@ const fieldsArg = z
   .describe('Extra fields as text, for example { "country": "IE" }.');
 
 const BLOCKS_HELP =
-  'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center" }, { "type": "text", "text": "..." }, ' +
+  'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center" }, { "type": "text", "text": "..." } (a text block may also hold "html", which is sent in place of "text": leave "html" out when you rewrite the text), ' +
   '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://..." }, { "type": "divider" }, ' +
-  '{ "type": "spacer", "size": "s" | "m" | "l" }. Links must start with http:// or https://. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}.';
+  '{ "type": "spacer", "size": "s" | "m" | "l" }, { "type": "product", "name": "...", "price": "...", "image": "https://...", "href": "https://...", "label": "Shop now" }, ' +
+  '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]] } (two or three columns, no columns inside). ' +
+  'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}.';
 
 function readBlocks(raw: unknown) {
   if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCKS_HELP}`);
-  const withIds = raw.map((b, i) => (b && typeof b === "object" && !("id" in b) ? { ...b, id: `b${i + 1}` } : b));
+  const name = (list: unknown[], prefix: string): unknown[] =>
+    list.map((b, i) => {
+      if (!b || typeof b !== "object") return b;
+      const id = "id" in b ? b.id : `${prefix}${i + 1}`;
+      return { ...b, id, ...("columns" in b && Array.isArray(b.columns) ? { columns: b.columns.map((c, n) => (Array.isArray(c) ? name(c, `${prefix}${i + 1}c${n + 1}b`) : c)) } : {}) };
+    });
+  const withIds = name(raw, "b");
   try {
     return parseBlocks(withIds);
   } catch (e) {

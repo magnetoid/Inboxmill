@@ -9,6 +9,8 @@ services:
       DATABASE_URL: postgres://inboxmill:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/inboxmill
       APP_URL: ${APP_URL:?Set APP_URL in .env}
       APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
+    volumes:
+      - media-data:/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -20,6 +22,8 @@ services:
     # Time to finish the email in hand when stopping.
     stop_grace_period: 30s
     environment: *app-env
+    volumes:
+      - media-data:/data
     depends_on:
       app:
         condition: service_started
@@ -49,4 +53,5 @@ services:
       - "127.0.0.1:1025:1025"
 
 volumes:
+  media-data:
   postgres-data:

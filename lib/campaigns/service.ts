@@ -3,13 +3,15 @@ import { db } from "@/db";
 import { campaigns } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
+import { getBrand } from "@/lib/email/brand";
+import { themeSchema, type ThemePatch } from "@/lib/email/theme";
 import { renderBlocks } from "@/lib/email/render";
 import { prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider, type SendResult } from "@/lib/providers";
 
 export type CampaignStatus = (typeof campaigns.$inferSelect)["status"];
-export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks"> & { blocks: Block[] };
-type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter">>;
+export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks" | "styles"> & { blocks: Block[]; styles: ThemePatch | null };
+type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter">> & { styles?: ThemePatch | null };
 
 export const ALREADY_SENT = "This campaign has already been sent and cannot be changed.";
 export const FLOW_EMAIL = "This email belongs to a flow. It is sent by the flow.";
@@ -19,7 +21,7 @@ export const NO_PROVIDER = "Connect a mail provider in Settings first.";
 const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
 
 const starter = (): Block[] => [{ id: crypto.randomUUID().slice(0, 8), type: "text", text: "Hi {{first_name|there}},\n\nWrite your message here." }];
-const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[] });
+const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[], styles: row.styles as ThemePatch | null });
 
 /** Said to anyone, agent or owner, who tries to change a campaign that waits for approval. */
 export const WAITING = "This campaign waits for the owner's approval and cannot be changed. Withdraw the request first.";
@@ -60,6 +62,7 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   if (patch.previewText !== undefined) set.previewText = patch.previewText.slice(0, 300);
   if (patch.mode !== undefined) set.mode = patch.mode === "html" ? "html" : "blocks";
   if (patch.blocks !== undefined) set.blocks = parseBlocks(patch.blocks);
+  if (patch.styles !== undefined) set.styles = patch.styles === null ? null : themeSchema.parse(patch.styles);
   if (patch.html !== undefined) set.html = patch.html.slice(0, 1_000_000);
   if (patch.filter !== undefined) set.filter = patch.filter === null ? null : parseFilter(patch.filter);
   if (!Object.keys(set).length) return c;
@@ -73,7 +76,7 @@ export async function duplicateCampaign(id: string): Promise<Campaign> {
   const c = await mustGet(id);
   const [row] = await db
     .insert(campaigns)
-    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, filter: c.filter })
+    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter })
     .returning();
   return toCampaign(row);
 }
@@ -97,8 +100,8 @@ export async function listCampaigns(status?: CampaignStatus | CampaignStatus[]):
 }
 
 /** The campaign's HTML before personal fields and tracking are added. */
-export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText">): Promise<string> {
-  return c.mode === "html" ? c.html : renderBlocks(c.blocks, { previewText: c.previewText });
+export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & { styles?: ThemePatch | null }): Promise<string> {
+  return c.mode === "html" ? c.html : renderBlocks(c.blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand() });
 }
 
 /** Sends one copy to `to` with sample personal fields. Writes nothing to the database. */

@@ -43,6 +43,9 @@ next-env.d.ts
 .superpowers/
 !.env.example
 
+# uploaded files
+/data/
+
 # playwright
 /test-results/
 /playwright-report/
