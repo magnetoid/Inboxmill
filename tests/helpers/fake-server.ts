@@ -5,7 +5,7 @@ export type FakeRequest = { method: string; path: string; query: URLSearchParams
 export type FakeReply = { status?: number; body?: unknown; headers?: Record<string, string> };
 
 /** A stand-in for an outside JSON service on this machine. `handle` answers each request; anything it leaves out gets 404. */
-export async function startFake(handle: (req: FakeRequest) => FakeReply | undefined, port = 0) {
+export async function startFake(handle: (req: FakeRequest) => FakeReply | undefined | Promise<FakeReply | undefined>, port = 0) {
   const requests: FakeRequest[] = [];
   const server = createServer((req, res) => {
     const parts: Buffer[] = [];
@@ -19,9 +19,11 @@ export async function startFake(handle: (req: FakeRequest) => FakeReply | undefi
       } catch {}
       const r: FakeRequest = { method: req.method ?? "GET", path: u.pathname, query: u.searchParams, headers: req.headers, raw, body };
       requests.push(r);
-      const out = handle(r) ?? { status: 404, body: { error: "Not found" } };
-      res.writeHead(out.status ?? 200, { "content-type": "application/json", ...out.headers });
-      res.end(out.body === undefined ? "" : typeof out.body === "string" ? out.body : JSON.stringify(out.body));
+      void Promise.resolve(handle(r)).then((given) => {
+        const out = given ?? { status: 404, body: { error: "Not found" } };
+        res.writeHead(out.status ?? 200, { "content-type": "application/json", ...out.headers });
+        res.end(out.body === undefined ? "" : typeof out.body === "string" ? out.body : JSON.stringify(out.body));
+      });
     });
   });
   await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));

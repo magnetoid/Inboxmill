@@ -84,6 +84,16 @@ describe("the social inbox", () => {
     expect((await item("message")).status).toBe("done");
     expect(await reply((await item("mention")).id, "Thanks")).toMatchObject({ ok: false });
   });
+  it("leaves a newer message open when it arrives while the answer goes out", async () => {
+    await pollInbox();
+    const i = await item("message");
+    z.state.meanwhile = async () => {
+      z.state.routes["GET /conversations"] = page([{ id: "conv1", accountId: "a-ig", participantName: "Bo", lastMessage: "One more thing", updatedTime: "2026-12-08T14:00:00Z", unreadCount: 1 }]);
+      await pollInbox();
+    };
+    expect(await reply(i.id, "Hello")).toEqual({ ok: true });
+    expect(await item("message")).toMatchObject({ status: "open", text: "One more thing" });
+  });
   it("does not call an unclear answer sent or failed", async () => {
     await pollInbox();
     z.state.routes["POST /messages"] = { status: 502, body: {} };

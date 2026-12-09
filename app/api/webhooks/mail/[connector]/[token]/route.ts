@@ -11,5 +11,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ connect
   } catch {
     return new Response("Bad request", { status: 400 });
   }
-  return (await handleMailHook(connector, token, body, req.headers)) ? new Response("OK") : new Response("Not found", { status: 404 });
+  const done = await handleMailHook(connector, token, body, req.headers);
+  if (done === "retry") return new Response("Try again later", { status: 503, headers: { "Retry-After": "60" } });
+  return done ? new Response("OK") : new Response("Not found", { status: 404 });
 }

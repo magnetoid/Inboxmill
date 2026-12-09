@@ -170,7 +170,8 @@ async function deliver(replyId: string): Promise<R> {
     return { ok: false, error };
   }
   await db.update(socialReplies).set({ status: "sent", sentAt: new Date(), error: null }).where(eq(socialReplies.id, replyId));
-  await setDone(item.id, true);
+  // A newer message that arrived while the answer went out stays open: the answer was to the older one.
+  await db.update(socialInbox).set({ status: "done" }).where(and(eq(socialInbox.id, item.id), eq(socialInbox.receivedAt, item.receivedAt)));
   return { ok: true };
 }
 

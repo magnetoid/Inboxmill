@@ -73,6 +73,11 @@ export async function firstDelivery(connector: string, externalId: string): Prom
   return rows.length > 0;
 }
 
+/** Forgets a delivery, so the service's next attempt is handled again. */
+export async function forgetDelivery(connector: string, externalId: string): Promise<void> {
+  await db.delete(webhookEvents).where(and(eq(webhookEvents.connector, connector), eq(webhookEvents.externalId, externalId)));
+}
+
 /** Services stop repeating a delivery after a few days at most. */
 export async function pruneWebhookEvents(): Promise<void> {
   await db.delete(webhookEvents).where(sql`${webhookEvents.createdAt} < now() - interval '30 days'`);

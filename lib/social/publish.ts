@@ -121,7 +121,13 @@ export async function publishRound(now: Date = new Date()): Promise<void> {
     await hand(claimed.rows[0].id, now);
   }
 
-  for (const t of await db.select().from(socialPostTargets).where(eq(socialPostTargets.status, "publishing")).orderBy(asc(socialPostTargets.handedAt)).limit(50)) await follow(t, now);
+  // The 50 asked about longest ago. Each is stamped a moment after this round when asked, so it goes
+  // behind those handed over in this round, and the next round asks the ones this round left out.
+  const asked = new Date(now.getTime() + 1);
+  for (const t of await db.select().from(socialPostTargets).where(eq(socialPostTargets.status, "publishing")).orderBy(asc(socialPostTargets.handedAt), asc(socialPostTargets.id)).limit(50)) {
+    await db.update(socialPostTargets).set({ handedAt: asked }).where(and(eq(socialPostTargets.id, t.id), eq(socialPostTargets.status, "publishing")));
+    await follow(t, now);
+  }
   await settle();
 }
 

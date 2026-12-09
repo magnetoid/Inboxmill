@@ -208,6 +208,21 @@ describe("bounce and complaint reports", () => {
     expect((await getActiveProviderRow())!.lastNotificationAt).toBeInstanceOf(Date);
   });
 
+  it("asks for a report again when it comes before the email's id is stored, and for one it failed to handle", async () => {
+    await saveProvider({ kind: "postmark", serverToken: "t", messageStream: "broadcast", ...sender });
+    const { contact, send } = await seed("pm-9");
+    await db.update(sends).set({ status: "handing", handedAt: new Date(), providerMessageId: null }).where(eq(sends.id, send.id));
+    const bounce = { RecordType: "Bounce", ID: 90, Type: "HardBounce", MessageID: "pm-9", Email: "ana@example.com", Inactive: true };
+    const early = await post(mailHookUrl("postmark"), bounce);
+    expect(early.status).toBe(503);
+    expect(await status(contact.id)).toBe("subscribed");
+    await db.update(sends).set({ status: "sent", providerMessageId: "pm-9" }).where(eq(sends.id, send.id));
+    expect((await post(mailHookUrl("postmark"), bounce)).status).toBe(200);
+    expect(await status(contact.id)).toBe("bounced");
+    // A report about an email we never sent is accepted and dropped, not asked for again.
+    expect((await post(mailHookUrl("postmark"), { ...bounce, ID: 91, MessageID: "elsewhere", Email: "zed@example.com" })).status).toBe(200);
+  });
+
   it("Resend: a complaint unsubscribes for good", async () => {
     await saveProvider({ kind: "resend", apiKey: "k", ...sender });
     const s = await seed("re-1");

@@ -20,10 +20,18 @@ export async function startFakeZernio(port = 0) {
     posts: [] as { id: string; key: string; body: any; leg: Leg }[],
     /** How a new post fares. */
     leg: { status: "published", platformPostUrl: "https://example.com/post/1" } as Leg,
+    /** Runs before a request is answered, for something to happen meanwhile. */
+    meanwhile: null as null | ((req: FakeRequest) => Promise<void>),
   };
   const page = (data: unknown[]) => ({ body: { data, pagination: { nextCursor: null, hasMore: false } } });
   const view = (p: (typeof state.posts)[number]) => ({ id: p.id, status: p.leg.status, platforms: [{ accountId: p.body.platforms[0].accountId, publishedAt: null, platformPostUrl: null, error: null, ...p.leg }] });
   const fake = await startFake((req: FakeRequest) => {
+    const go = state.meanwhile;
+    if (!go) return answer(req);
+    state.meanwhile = null;
+    return go(req).then(() => answer(req));
+  }, port);
+  function answer(req: FakeRequest): FakeReply | undefined {
     if (req.headers.authorization !== `Bearer ${ZERNIO_KEY}`) return { status: 401, body: { error: { code: "unauthorized", message: "Invalid API key" } } };
     if (state.next) {
       const r = state.next;
@@ -52,7 +60,7 @@ export async function startFakeZernio(port = 0) {
     }
     const p = req.method === "GET" && state.posts.find((x) => req.path === `/posts/${x.id}`);
     if (p) return { body: view(p) };
-  }, port);
+  }
   process.env.ZERNIO_API_BASE = fake.url;
   return {
     ...fake,

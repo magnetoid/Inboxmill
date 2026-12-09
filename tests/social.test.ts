@@ -230,6 +230,17 @@ describe("publishing", () => {
     expect((await listAccounts()).every((a) => a.status === "reconnect")).toBe(true);
     expect(await schedulePost((await draft()).id, null)).toMatchObject({ ok: false, error: expect.stringContaining("new login") });
   });
+  it("asks about every slow post in turn, not only the oldest fifty", async () => {
+    z.state.leg = { status: "processing" };
+    const posts = [];
+    for (let i = 0; i < 30; i++) posts.push(await draft({ text: `Post ${i}` }));
+    for (const p of posts) await schedulePost(p.id, null);
+    const asked = () => new Set(z.requests.filter((r) => r.method === "GET" && r.path.startsWith("/posts/")).map((r) => r.path));
+    await publishRound(later(1));
+    expect(asked().size).toBe(50);
+    await publishRound(later(2));
+    expect(asked().size).toBe(60);
+  });
   it("does not change what is already on its way", async () => {
     const p = await draft();
     await schedulePost(p.id, later(30));

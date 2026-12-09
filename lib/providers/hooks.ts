@@ -4,7 +4,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { env } from "@/lib/env";
 import { webhookUrl } from "@/lib/public-ref";
-import { firstDelivery, getConnection, noteState } from "@/lib/connectors/store";
+import { and, eq, gt } from "drizzle-orm";
+import { db } from "@/db";
+import { sends } from "@/db/schema";
+import { firstDelivery, forgetDelivery, getConnection, noteState } from "@/lib/connectors/store";
 import { recordBounce } from "@/lib/campaigns/events";
 import { bare } from "./mailgun";
 
@@ -55,19 +58,39 @@ export function readReports(connector: HookKind, body: unknown, headers: Headers
   });
 }
 
-/** Handles one delivery. False when the address is not ours or the service is not the one in use. */
-export async function handleMailHook(connector: string, given: string, body: unknown, headers: Headers): Promise<boolean> {
+/** True while an email to this address has been handed to the service but its message id is not stored yet. */
+async function stillHanding(email: string): Promise<boolean> {
+  const since = new Date(Date.now() - 60 * 60_000);
+  const [row] = await db.select({ id: sends.id }).from(sends).where(and(eq(sends.email, email.trim().toLowerCase()), eq(sends.status, "handing"), gt(sends.handedAt, since))).limit(1);
+  return !!row;
+}
+
+/**
+ * Handles one delivery. "retry" asks the service to send it again later: a report arrived before the
+ * email's message id was stored, or handling it failed. A report is marked as seen only once it is handled.
+ * False when the address is not ours or the service is not the one in use.
+ */
+export async function handleMailHook(connector: string, given: string, body: unknown, headers: Headers): Promise<"ok" | "retry" | false> {
   if (!(HOOK_KINDS as readonly string[]).includes(connector)) return false;
   const want = Buffer.from(token(connector));
   const got = Buffer.from(given);
   if (want.length !== got.length || !timingSafeEqual(want, got)) return false;
   const active = await getConnection("mail");
   if (active?.connector !== connector) return false;
+  let retry = false;
   for (const r of readReports(connector as HookKind, body, headers)) {
     if (!r.email || !r.messageId || !r.id) continue;
     if (!(await firstDelivery(connector, r.id))) continue;
-    await recordBounce(r.email, r.messageId, r.kind, { permanent: r.permanent, detail: r.detail });
+    try {
+      if (await recordBounce(r.email, r.messageId, r.kind, { permanent: r.permanent, detail: r.detail })) continue;
+      // Not one of ours, unless the email is still being handed over and its id is not stored yet.
+      if (!(await stillHanding(r.email))) continue;
+    } catch (e) {
+      console.error("mail webhook:", e);
+    }
+    await forgetDelivery(connector, r.id);
+    retry = true;
   }
   await noteState(active.id, { lastNotificationAt: new Date().toISOString() });
-  return true;
+  return retry ? "retry" : "ok";
 }
