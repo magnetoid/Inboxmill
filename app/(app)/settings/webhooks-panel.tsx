@@ -230,7 +230,9 @@ function DetailsDialog({ row, onClose, onEdit }: { row: WebhookRow; onClose: () 
 }
 
 export function WebhooksPanel({ rows, choices }: { rows: WebhookRow[]; choices: EventChoice[] }) {
-  const [dialog, setDialog] = useState<{ kind: "add" } | { kind: "edit" | "details"; row: WebhookRow } | null>(null);
+  // Keep only the id, so an open dialog shows the row as it is after each change.
+  const [dialog, setDialog] = useState<{ kind: "add" } | { kind: "edit" | "details"; id: string } | null>(null);
+  const open = dialog && dialog.kind !== "add" ? rows.find((w) => w.id === dialog.id) : undefined;
   return (
     <div className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -249,7 +251,7 @@ export function WebhooksPanel({ rows, choices }: { rows: WebhookRow[]; choices: 
               </div>
               <div className="flex items-center gap-3">
                 {health(w)}
-                <button type="button" className="text-blue hover:underline" onClick={() => setDialog({ kind: "details", row: w })} aria-label={`Open webhook ${w.url}`}>
+                <button type="button" className="text-blue hover:underline" onClick={() => setDialog({ kind: "details", id: w.id })} aria-label={`Open webhook ${w.url}`}>
                   Open
                 </button>
               </div>
@@ -258,8 +260,8 @@ export function WebhooksPanel({ rows, choices }: { rows: WebhookRow[]; choices: 
         </ul>
       )}
       {dialog?.kind === "add" && <EditDialog row={null} choices={choices} onClose={() => setDialog(null)} />}
-      {dialog?.kind === "edit" && <EditDialog row={dialog.row} choices={choices} onClose={() => setDialog(null)} />}
-      {dialog?.kind === "details" && <DetailsDialog row={dialog.row} onClose={() => setDialog(null)} onEdit={() => setDialog({ kind: "edit", row: dialog.row })} />}
+      {dialog?.kind === "edit" && open && <EditDialog row={open} choices={choices} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "details" && open && <DetailsDialog key={open.id} row={open} onClose={() => setDialog(null)} onEdit={() => setDialog({ kind: "edit", id: open.id })} />}
     </div>
   );
 }

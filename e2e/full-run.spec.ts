@@ -795,6 +795,10 @@ test("the owner adds a webhook, and a key works with the REST API", async ({ pag
     await details.getByRole("button", { name: "Send a test" }).click();
     await expect.poll(() => got.map((g) => g.body.type), { timeout: 60_000 }).toContain("ping");
     expect(String(got[0].headers["inboxmill-signature"])).toMatch(/^t=\d+,v1=[0-9a-f]{64}$/);
+    // Pause and start again without closing the dialog
+    await details.getByRole("button", { name: "Pause" }).click();
+    await details.getByRole("button", { name: "Start again" }).click();
+    await expect(details.getByRole("button", { name: "Pause" })).toBeVisible();
     await details.getByRole("button", { name: "Close" }).click();
     if (shots) await page.screenshot({ path: `${shots}/settings-webhooks.png`, fullPage: true });
 

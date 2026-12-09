@@ -119,6 +119,14 @@ describe("the REST API", () => {
     expect((await api("POST", "/events", { key: read, body: { email: "a@example.com", name: "x" } })).status).toBe(403);
   });
 
+  it("an event that lost a race with its contact being added still shows on that contact", async () => {
+    const c = await makeContact({ email: "race@example.com" });
+    // As if the event was stored, unlinked, just after the contact's own linking ran.
+    await db.insert(customEvents).values({ contactId: null, email: "race@example.com", name: "Raced", properties: {}, occurredAt: new Date() });
+    const list = await api("GET", `/contacts/${c.id}/events`, { key: read });
+    expect(list.body.events.map((x: { name: string }) => x.name)).toEqual(["Raced"]);
+  });
+
   it("says which methods a path takes, and that an unknown path does not exist", async () => {
     const c = await createCampaign("X");
     const wrong = await api("DELETE", `/campaigns/${c.id}`, { key: read });

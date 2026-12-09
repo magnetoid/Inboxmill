@@ -1,6 +1,6 @@
 // Events about contacts that come in through the API, such as "Started trial". Kept for 180 days.
 // They never create a contact: an address Inboxmill does not know is stored with the event only.
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, customEvents } from "@/db/schema";
 import { normalizeEmail, INVALID_EMAIL } from "@/lib/contacts/service";
@@ -24,15 +24,26 @@ export async function trackEvent(input: TrackInput, now: Date = new Date()): Pro
   if (Number.isNaN(at.getTime()) || at.getTime() > now.getTime() + 3600_000 || at.getTime() < now.getTime() - KEEP_DAYS * 86_400_000)
     return { ok: false, error: `The time must be within the last ${KEEP_DAYS} days and not in the future.` };
   const [c] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, email));
-  const [row] = await db.insert(customEvents).values({ contactId: c?.id ?? null, email, name, properties, occurredAt: at, keyId: input.keyId ?? null }).returning();
+  let [row] = await db.insert(customEvents).values({ contactId: c?.id ?? null, email, name, properties, occurredAt: at, keyId: input.keyId ?? null }).returning();
+  if (!c) {
+    // The contact may have been added, and its own linking run, between the lookup and the insert.
+    const [linked] = await db
+      .update(customEvents)
+      .set({ contactId: sql`(select ${contacts.id} from ${contacts} where ${contacts.email} = ${email})` })
+      .where(and(eq(customEvents.id, row.id), isNull(customEvents.contactId)))
+      .returning();
+    if (linked) row = linked;
+  }
+  const contactId = row.contactId;
   const event: Tracked = { id: row.id, contact_id: row.contactId, name: row.name, occurred_at: row.occurredAt.toISOString() };
-  await emit("event.tracked", { event: { ...event, email, properties }, contact: c ? await contactData(c.id) : null });
+  await emit("event.tracked", { event: { ...event, email, properties }, contact: contactId ? await contactData(contactId) : null });
   return { ok: true, event };
 }
 
-/** A contact's latest events, newest first. */
+/** A contact's latest events, newest first. Also finds one stored unlinked for the same address, which a race with adding the contact can leave. */
 export async function eventsOf(contactId: string, limit = 50) {
-  return db.select().from(customEvents).where(eq(customEvents.contactId, contactId)).orderBy(desc(customEvents.occurredAt)).limit(limit);
+  const sameAddress = and(isNull(customEvents.contactId), eq(customEvents.email, sql`(select ${contacts.email} from ${contacts} where ${contacts.id} = ${contactId})`));
+  return db.select().from(customEvents).where(or(eq(customEvents.contactId, contactId), sameAddress)).orderBy(desc(customEvents.occurredAt)).limit(limit);
 }
 
 export async function pruneCustomEvents(): Promise<void> {
