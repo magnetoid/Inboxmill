@@ -966,3 +966,64 @@ test("the owner builds an abandoned-cart flow with a yes and a no branch, and a 
   await expect(page.getByText(/^Step 1, yes branch, step 1: /)).toBeVisible();
   await expect(page.getByText("Draft", { exact: true })).toBeVisible();
 });
+
+test("the owner connects Meta ads and sends a saved filter as an ad audience", async ({ page }) => {
+  const { startFakeMeta, META_TOKEN } = await import("../tests/helpers/ads");
+  const meta = await startFakeMeta(Number(new URL(E2E.env.META_API_BASE).port));
+  const shots = process.env.E2E_SHOTS;
+  try {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+
+    // Nothing to send to yet: the page says where to connect
+    await page.getByRole("link", { name: "Ad audiences" }).click();
+    await expect(page.getByText(/Connect Meta ads or Google Ads/)).toBeVisible();
+    await page.getByRole("link", { name: "Settings" }).last().click();
+    await page.getByRole("button", { name: "Connect Meta ads" }).click();
+    const dialog = page.getByRole("dialog", { name: "Meta ads" });
+    await dialog.getByLabel("Ad account ID").fill("act_1234567890");
+    await dialog.getByLabel("System user access token").fill("wrong");
+    await dialog.getByRole("button", { name: "Connect" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("refused this token");
+    await dialog.getByLabel("System user access token").fill(META_TOKEN);
+    await dialog.getByRole("button", { name: "Connect" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // A saved filter of everyone, sent as an audience
+    await page.goto("/audience?tab=filters");
+    await page.getByRole("button", { name: "New filter" }).click();
+    const editor = page.getByRole("dialog", { name: "Saved filter" });
+    await editor.getByPlaceholder("VIP customers in Ireland").fill("Everyone for ads");
+    await editor.getByRole("button", { name: "Save filter" }).click();
+    await expect(editor).toHaveCount(0);
+
+    await page.goto("/ads");
+    await page.getByRole("button", { name: "New ad audience" }).click();
+    const made = page.getByRole("dialog", { name: "New ad audience" });
+    await made.getByLabel("Who").selectOption({ label: "Everyone for ads" });
+    await made.getByLabel("Name in the ad account").fill("Newsletter readers");
+    await expect(made.getByText(/subscribed (person|people) match now/)).toBeVisible();
+    await made.getByRole("button", { name: "Make and send" }).click();
+    await expect(made).toHaveCount(0);
+    const card = page.getByRole("region", { name: "Newsletter readers" });
+    await expect(card.getByText("Syncing nightly")).toBeVisible();
+    // The worker sends it in the background.
+    await expect(async () => {
+      await page.reload();
+      await expect(card.getByText(/in it, \d+ added, 0 taken out/)).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 3 * 60_000 });
+    expect(meta.state.audiences.size).toBe(1);
+    const [list] = [...meta.state.audiences.values()];
+    expect(list.size).toBeGreaterThan(0);
+    expect([...list].every((h) => /^[0-9a-f]{64}$/.test(h))).toBe(true);
+    if (shots) await page.screenshot({ path: `${shots}/ad-audiences.png`, fullPage: true });
+
+    await card.getByRole("button", { name: "Pause" }).click();
+    await expect(card.getByText("Paused", { exact: true })).toBeVisible();
+  } finally {
+    await meta.stop();
+  }
+});

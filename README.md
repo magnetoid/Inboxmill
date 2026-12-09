@@ -59,7 +59,7 @@ Write once and post to eleven networks through Zernio. Calendar, inbox for comme
 <td valign="top">
 
 ### Audience and segments
-Contacts, tags, custom fields and CSV import. Filter on orders, money spent, products bought, site visits, email activity and predictions.
+Contacts, tags, custom fields and CSV import. Filter on orders, money spent, products bought, site visits, email activity and predictions. Send a saved filter to Meta or Google Ads as an audience, kept in step every night.
 
 </td>
 </tr>
@@ -218,6 +218,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 | [SMS, WhatsApp and browser notifications](docs/channels.md) | Twilio, consent per channel, quiet hours, web push |
 | [Forms and tracking on your site](docs/website.md) | The script tag, forms, cookies and consent, reverse proxies |
 | [Social posts](docs/social.md) | Zernio, channels, calendar, inbox, boosts |
+| [Ad audiences](docs/ads.md) | Saved filters sent to Meta and Google Ads as hashed emails, kept in step nightly |
 | [Predictions](docs/predictions.md) | How the numbers are worked out |
 | [AI agents](docs/ai-agents.md) | The MCP server, access keys, what an agent can and cannot do |
 | [REST API and webhooks](docs/api.md) | Endpoints, events about contacts, signed webhooks and retries |

@@ -12,6 +12,8 @@ export const E2E = {
     ZERNIO_API_BASE: "http://127.0.0.1:3996",
     // And the stand-in for Twilio.
     TWILIO_API_BASE: "http://127.0.0.1:3995",
+    // And the stand-in for Meta's ads API.
+    META_API_BASE: "http://127.0.0.1:3994",
     MEDIA_DIR: process.env.E2E_MEDIA_DIR ?? `${tmpdir()}/inboxmill-e2e-media`,
     // The webhook receiver in the run listens on this machine.
     WEBHOOK_ALLOW_PRIVATE: "1",

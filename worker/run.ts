@@ -20,6 +20,7 @@ import { pruneWebhookEvents } from "@/lib/connectors/store";
 import { computePredictions } from "@/lib/predictions/compute";
 import { deliverRound, deliveriesDue, pruneDeliveries, recoverDeliveries } from "@/lib/events/deliver";
 import { pruneCustomEvents } from "@/lib/events/custom";
+import { queueNightlySyncs, recoverAudienceApprovals, syncAudience } from "@/lib/ads/service";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
 
@@ -41,6 +42,7 @@ export const handlers: Handlers = {
     if (d.numbers) await readMetrics();
   },
   [JOBS.webhookDeliver]: async () => void (await deliverRound()),
+  [JOBS.adsSync]: async (d) => void (await syncAudience(d.id)),
   [JOBS.recover]: async () => minuteRound(),
 };
 
@@ -78,6 +80,7 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   await recoverApprovals();
   await recoverReplies();
   await recoverBoosts();
+  await recoverAudienceApprovals();
   // Comments, messages and boosts every ten minutes, numbers once an hour.
   if (now.getUTCMinutes() % 10 === 3 && (await zernioConnection())) await enqueue(JOBS.socialRead, now.getUTCMinutes() < 10 ? { numbers: "yes" } : {}, { singletonKey: "round" }).catch(() => {});
   if (await workWaiting(now)) await enqueue(JOBS.socialPublish, {}, { singletonKey: "round" }).catch(() => {});
@@ -98,6 +101,8 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   const today = now.toISOString().slice(0, 10);
   if (now.getUTCHours() >= 3 && (await readSetting<{ day: string }>("nightly"))?.day !== today) {
     await writeSetting("nightly", { day: today });
+    // Ad audiences first, so a failed tidy-up below cannot skip a night of them.
+    await queueNightlySyncs().catch((e) => console.error("[ads] nightly syncs failed", e instanceof Error ? e.message : e));
     await pruneActions();
     await pruneSiteEvents();
     await prunePending();

@@ -10,6 +10,7 @@ Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI
 - Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns (email, SMS or WhatsApp, with a topic or an A/B test of the subject), send a test email to you, pause a campaign that is sending, cancel a schedule, and build or change flows and signup forms that are not live (it can pause them, only you turn them on).
 - Ask for a connection change (mail provider, Twilio, shop). It waits in Settings until you approve or decline it; at most three requests per key wait at a time.
 - Ask for a send. The campaign then waits under **Campaigns → Waiting for approval** and cannot be changed by anyone until you answer.
+- Suggest an ad audience: a saved filter sent to Meta or Google Ads as hashed emails. It waits on the **Ad audiences** page and nothing is sent until you approve it.
 
 **What an agent cannot do**
 

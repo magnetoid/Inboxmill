@@ -9,6 +9,7 @@ import {
   Send,
   Workflow,
   Users,
+  Target,
   PanelsTopLeft,
   Images,
   Megaphone,
@@ -40,6 +41,7 @@ const groups = [
     label: "Customers",
     items: [
       { href: "/audience", label: "Audience", icon: Users },
+      { href: "/ads", label: "Ad audiences", icon: Target },
       { href: "/reports", label: "Reports", icon: ChartNoAxesCombined },
     ],
   },
