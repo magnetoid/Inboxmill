@@ -7,7 +7,7 @@ import { makeContacts } from "./helpers/factory";
 import { startFakeSmtp } from "./helpers/smtp";
 import { saveProvider } from "@/lib/providers";
 import { createCampaign, getCampaign, updateCampaign } from "@/lib/campaigns/service";
-import { runCampaign, startCampaign } from "@/lib/campaigns/send";
+import { recoverStuckSends, runCampaign, startCampaign } from "@/lib/campaigns/send";
 import { abResults } from "@/lib/campaigns/ab";
 import { stopBoss } from "@/lib/queue";
 
@@ -75,6 +75,16 @@ describe("A/B tests of the subject", () => {
     await run(c.id);
     expect((await getCampaign(c.id))!.abWinner).toBe("a");
     expect(smtp.messages.slice(10).every((m) => m.subject === "A: new teas")).toBe(true);
+  });
+
+  it("recovery before the first batch sends the test group now, not at decision time", async () => {
+    const c = await campaign(40);
+    await startCampaign(c.id);
+    await recoverStuckSends();
+    const soon = await db.execute<{ n: string }>(
+      sql`select count(*) as n from pgboss.job where name = 'campaign.send' and singleton_key = ${c.id} and state = 'created' and start_after <= now() + interval '5 seconds'`,
+    );
+    expect(Number(soon.rows[0].n)).toBe(1);
   });
 
   it("needs enough people and a second subject", async () => {

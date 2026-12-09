@@ -258,17 +258,20 @@ async function claimBatch(campaignId: string): Promise<Claimed[]> {
 
 /** Marks the campaign finished, or queues the job again for rows waiting on a retry. */
 async function finishOrWait(campaignId: string) {
-  const res = await db.execute<{ open: string; waiting: string; next: Date | null }>(
+  const res = await db.execute<{ open: string; waiting: string; ready: string; next: Date | null; held: string }>(
     sql`select count(*) filter (where status in ('sending', 'handing')) as open,
                count(*) filter (where status = 'queued') as waiting,
-               min(next_attempt_at) filter (where status = 'queued') as next
+               count(*) filter (where status = 'queued' and ${releasedSql(campaignId)} and (next_attempt_at is null or next_attempt_at <= now())) as ready,
+               min(next_attempt_at) filter (where status = 'queued' and ${releasedSql(campaignId)}) as next,
+               count(*) filter (where status = 'queued' and not ${releasedSql(campaignId)}) as held
         from sends where campaign_id = ${campaignId}`,
   );
   const r = res.rows[0];
   if (Number(r.waiting) > 0) {
-    // Rows held for an A/B winner wake the job when the test is due, unless a retry comes sooner.
+    // Rows that may go now go now. Otherwise wake at the next retry, or when the A/B test is due for rows held for its winner.
+    if (Number(r.ready) > 0) return enqueueSend(campaignId);
     const c = await getCampaign(campaignId);
-    const due = c && testing(c) && !c.abWinner ? decideAt(c) : null;
+    const due = Number(r.held) > 0 && c && testing(c) && !c.abWinner ? decideAt(c) : null;
     const next = r.next ? new Date(r.next) : null;
     const at = due && (!next || due < next) ? due : next;
     await enqueueSend(campaignId, at && at.getTime() > Date.now() ? at : undefined);
