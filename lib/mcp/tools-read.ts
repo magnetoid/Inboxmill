@@ -3,13 +3,14 @@ import { z } from "zod";
 import { getFlow, listFlows } from "@/lib/flows/service";
 import { describeTrigger, type Step } from "@/lib/flows/types";
 
+/** Every step carries its id: passing the steps back to update_flow with their ids keeps each waiting person's place. */
 function readStepOut(s: Step): Record<string, unknown> {
   if (s.type === "wait") return { id: s.id, type: "wait", for: `${s.amount} ${s.unit}` };
-  if (s.type === "email") return { type: "email", campaign_id: s.campaignId };
-  if (s.type === "check") return { type: "continue only if", filter: describeFilter(s.filter) };
-  if (s.type === "split") return { type: "split", if: describeFilter(s.filter), yes: s.yes.map(readStepOut), no: s.no.map(readStepOut) };
-  if (s.type === "push") return { type: "push", title: s.title, text: s.text, url: s.url };
-  return { type: s.type, text: s.text };
+  if (s.type === "email") return { id: s.id, type: "email", campaign_id: s.campaignId };
+  if (s.type === "check") return { id: s.id, type: "continue only if", filter: describeFilter(s.filter) };
+  if (s.type === "split") return { id: s.id, type: "split", if: describeFilter(s.filter), yes: s.yes.map(readStepOut), no: s.no.map(readStepOut) };
+  if (s.type === "push") return { id: s.id, type: "push", title: s.title, text: s.text, url: s.url };
+  return { id: s.id, type: s.type, text: s.text };
 }
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { count, desc, eq, ilike, or, sql } from "drizzle-orm";

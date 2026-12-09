@@ -49,6 +49,12 @@ describe("an agent builds flows and forms, the owner switches them on", () => {
     const mail = await call(agent, "update_campaign", { id: split.yes[0].campaign_id, subject: "Your cart", blocks: [{ type: "text", text: "Use {{coupon}}" }], coupon: { type: "percent", amount: 10, days: 7 } });
     expect(mail.ok).toBe(true);
     expect(mail.data.coupon).toEqual({ type: "percent", amount: 10, days: 7, code: null });
+    // Reading the flow back gives every step its id, so passing the steps back keeps each person's place.
+    const read = await call(agent, "get_flow", { id });
+    const ids = (steps: { id?: string; yes?: unknown[]; no?: unknown[] }[]): (string | undefined)[] =>
+      steps.flatMap((s) => [s.id, ...ids((s.yes ?? []) as never), ...ids((s.no ?? []) as never)]);
+    expect(ids(read.data.steps)).toEqual(ids(r.data.steps));
+    expect(ids(read.data.steps).every(Boolean)).toBe(true);
     const dated = await call(agent, "create_flow", { name: "Birthday", trigger: { type: "date", field: "birthday", days_before: 3 } });
     expect(dated.data.trigger).toBe('3 days before the date in "birthday", every year');
     expect((await getFlow(dated.data.id))!.trigger).toEqual({ type: "date", field: "birthday", daysBefore: 3 });
