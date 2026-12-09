@@ -31,7 +31,14 @@ async function createAndSend(page: Page, name: string, expectPeople: string) {
   await page.getByRole("button", { name: "Create and edit" }).click();
   await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
 
+  // Step 1: subject and audience
+  await expect(page.getByRole("button", { name: "1 Setup" })).toHaveAttribute("aria-current", "step");
   await page.getByRole("textbox", { name: "Subject", exact: true }).fill("New teas for {{first_name|there}}");
+  await expect(page.getByText(`${expectPeople} people will get this`)).toBeVisible();
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/campaign-step-setup.png`, fullPage: true });
+  await page.getByRole("button", { name: "Next: design" }).click();
+
+  // Step 2: the email itself
   const add = page.getByText("Add a block").locator("..");
   await add.getByRole("button", { name: "Heading", exact: true }).click();
   await page.getByLabel("Heading", { exact: true }).last().fill("Winter teas are here");
@@ -72,9 +79,13 @@ async function createAndSend(page: Page, name: string, expectPeople: string) {
   await expect.poll(async () => (await top(button)) > (await top(heading))).toBe(true);
   if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/email-editor.png`, fullPage: true });
 
-  await page.getByRole("button", { name: "Continue to send" }).click();
-  const dialog = page.getByRole("dialog", { name: "Send campaign" });
-  const send = dialog.getByRole("button", { name: `Send to ${expectPeople} people` });
+  // Step 3: check, then send
+  await page.getByRole("button", { name: "Next: review and send" }).click();
+  const check = page.getByRole("region", { name: "Check" });
+  await expect(check.getByText("New teas for {{first_name|there}}")).toBeVisible();
+  await expect(check.getByText(/^\d+ blocks$/)).toBeVisible();
+  const send = page.getByRole("region", { name: "Send" }).getByRole("button", { name: `Send to ${expectPeople} people` });
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/campaign-step-review.png`, fullPage: true });
   await expect(send).toBeEnabled();
   await send.click();
   await page.waitForURL(/\/campaigns\/[^/]+$/);
@@ -462,8 +473,9 @@ test("the owner builds a flow, a tagged person gets its email, and phone consent
   await page.getByRole("link", { name: "Write the email" }).click();
   await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
   await expect(page.getByText(/belongs to the flow/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continue to send" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "3 Review", exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Subject", exact: true }).fill("Welcome aboard");
+  await page.getByRole("button", { name: "Next: design" }).click();
   const add = page.getByText("Add a block").locator("..");
   await add.getByRole("button", { name: "Text", exact: true }).click();
   await page.getByLabel("Text", { exact: true }).last().fill("Good to have you with us.");
@@ -762,6 +774,11 @@ test("the owner adds a webhook, and a key works with the REST API", async ({ pag
   await new Promise<void>((r) => receiver.listen(0, "127.0.0.1", r));
   const hook = `http://127.0.0.1:${(receiver.address() as AddressInfo).port}/hook`;
   try {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
     await page.goto("/settings");
     const panel = page.locator("#webhooks");
     await panel.getByRole("button", { name: "Add a webhook" }).click();

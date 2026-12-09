@@ -39,7 +39,7 @@ A self-hosted alternative to Klaviyo and Omnisend. Your contacts, your sending r
 <td width="50%" valign="top">
 
 ### Email campaigns
-Drag-and-drop editor with columns, products from your shop, social links and rich text. Templates, brand colours, personal fields such as `{{first_name|there}}`, preview, test send, schedule, pause and resume.
+Made in three steps: setup, design, review and send. Drag-and-drop editor with columns, products from your shop, social links and rich text. Templates, brand colours, personal fields such as `{{first_name|there}}`, preview, test send, schedule, pause and resume.
 
 </td>
 <td width="50%" valign="top">
@@ -183,7 +183,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
    <script async src="https://your-address/s.js"></script>
    ```
 
-6. **Send a campaign.** Campaigns → **New campaign**. Drag blocks into the email, choose who gets it, send yourself a test, then send now or pick a time.
+6. **Send a campaign.** Campaigns → **New campaign**, then three steps: **1 Setup** (subject and who gets it), **2 Design** (drag blocks into the email), **3 Review and send** (check everything, send yourself a test, then send now or pick a time).
 7. **Let it run by itself.** Flows → **New flow** for a welcome series or an order follow-up. → [Flows](docs/flows.md)
 
 <details>

@@ -7,9 +7,10 @@ import { getBrand } from "@/lib/email/brand";
 import { getFlow } from "@/lib/flows/service";
 import { Editor } from "./editor";
 
-export default async function EditCampaign({ params }: { params: Promise<{ id: string }> }) {
+export default async function EditCampaign({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ step?: string }> }) {
   await requireOwner();
   const { id } = await params;
+  const { step } = await searchParams;
   const c = await getCampaign(id).catch(() => null);
   if (!c) notFound();
   if (c.status !== "draft" && c.status !== "scheduled") redirect(`/campaigns/${c.id}`);
@@ -28,6 +29,7 @@ export default async function EditCampaign({ params }: { params: Promise<{ id: s
       fields={fields}
       brand={brand}
       flow={flow ? { id: flow.id, name: flow.name } : null}
+      initialStep={typeof step === "string" ? step : undefined}
     />
     </>
   );
