@@ -1,4 +1,5 @@
 import { isNull, and, desc, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/db";
 import { campaigns } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
@@ -8,10 +9,29 @@ import { themeSchema, type ThemePatch } from "@/lib/email/theme";
 import { renderBlocks } from "@/lib/email/render";
 import { prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider, type SendResult } from "@/lib/providers";
+import { normalizeEmail } from "@/lib/contacts/service";
+import { topicExists } from "@/lib/contacts/topics";
+import { isChannel, type Channel } from "./audience";
+import { normalizePhone } from "@/lib/channels/consent";
+import { textCredentials } from "@/lib/channels/settings";
+import { sendText } from "@/lib/channels/twilio";
+import { applyMerge } from "@/lib/email/merge";
 
 export type CampaignStatus = (typeof campaigns.$inferSelect)["status"];
 export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks" | "styles"> & { blocks: Block[]; styles: ThemePatch | null };
-type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter">> & { styles?: ThemePatch | null };
+type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter" | "topicId" | "text" | "abTest">> & { styles?: ThemePatch | null };
+
+const abTestSchema = z
+  .object({
+    subjectB: z.string().max(300),
+    previewTextB: z.string().max(300).default(""),
+    testPercent: z.number().int().min(10).max(50),
+    waitHours: z.number().int().min(1).max(48),
+    metric: z.enum(["opens", "clicks"]),
+  })
+  .strict();
+/** At least this many people, or the test proves nothing. */
+export const AB_MIN_RECIPIENTS = 20;
 
 export const ALREADY_SENT = "This campaign has already been sent and cannot be changed.";
 export const FLOW_EMAIL = "This email belongs to a flow. It is sent by the flow.";
@@ -37,10 +57,11 @@ async function mustGet(id: string) {
   return c;
 }
 
-export async function createCampaign(name: string): Promise<Campaign> {
+export async function createCampaign(name: string, channel: Channel = "email"): Promise<Campaign> {
+  if (!isChannel(channel)) throw new Error("Choose email, SMS or WhatsApp.");
   const [row] = await db
     .insert(campaigns)
-    .values({ name: name.trim().slice(0, 200) || "Untitled campaign", blocks: starter() })
+    .values({ name: name.trim().slice(0, 200) || "Untitled campaign", blocks: starter(), channel })
     .returning();
   return toCampaign(row);
 }
@@ -65,6 +86,22 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   if (patch.styles !== undefined) set.styles = patch.styles === null ? null : themeSchema.parse(patch.styles);
   if (patch.html !== undefined) set.html = patch.html.slice(0, 1_000_000);
   if (patch.filter !== undefined) set.filter = patch.filter === null ? null : parseFilter(patch.filter);
+  // A flow sends one person at a time: there is no group to test and no list to leave a topic out of.
+  if (c.flowId && patch.abTest) throw new Error("A flow email cannot have an A/B test.");
+  if (c.flowId && patch.topicId) throw new Error("A flow email cannot have a topic.");
+  if (patch.text !== undefined) set.text = patch.text.slice(0, 1600);
+  if (patch.abTest !== undefined) {
+    if (patch.abTest === null) set.abTest = null;
+    else {
+      const t = abTestSchema.safeParse(patch.abTest);
+      if (!t.success) throw new Error("The A/B test settings are not valid: test 10 to 50% of people and wait 1 to 48 hours.");
+      set.abTest = t.data;
+    }
+  }
+  if (patch.topicId !== undefined) {
+    if (patch.topicId !== null && !(await topicExists(patch.topicId))) throw new Error("That topic no longer exists.");
+    set.topicId = patch.topicId;
+  }
   if (!Object.keys(set).length) return c;
   // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
   const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, allowed))).returning();
@@ -76,7 +113,7 @@ export async function duplicateCampaign(id: string): Promise<Campaign> {
   const c = await mustGet(id);
   const [row] = await db
     .insert(campaigns)
-    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter })
+    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter, topicId: c.topicId, channel: c.channel, text: c.text, abTest: c.abTest })
     .returning();
   return toCampaign(row);
 }
@@ -118,3 +155,39 @@ export async function sendTest(campaignId: string, to: string): Promise<SendResu
   });
   return active.provider.send({ to, subject: `[Test] ${email.subject}`, html: email.html, text: email.text, headers: email.headers });
 }
+
+const MAX_TEST_ADDRESSES = 5;
+
+/** A test to up to five addresses, separated by commas, semicolons or spaces. Each one is checked before anything is sent. */
+export async function sendTests(campaignId: string, raw: string): Promise<{ ok: true; to: string[] } | { ok: false; error: string }> {
+  const parts = String(raw ?? "").split(/[\s,;]+/).filter(Boolean);
+  if (!parts.length) return { ok: false, error: "Enter an email address." };
+  const to: string[] = [];
+  for (const p of parts) {
+    const e = normalizeEmail(p);
+    if (!e) return { ok: false, error: `This is not an email address: ${p.slice(0, 100)}` };
+    if (!to.includes(e)) to.push(e);
+  }
+  if (to.length > MAX_TEST_ADDRESSES) return { ok: false, error: `Send a test to at most ${MAX_TEST_ADDRESSES} addresses at a time.` };
+  for (const address of to) {
+    const r = await sendTest(campaignId, address);
+    if (!r.ok) return { ok: false, error: r.error };
+  }
+  return { ok: true, to };
+}
+
+/** A test of an SMS or WhatsApp campaign to one number the owner types, with sample personal fields. */
+export async function sendTextTest(campaignId: string, raw: string): Promise<{ ok: true; to: string } | { ok: false; error: string }> {
+  const c = await mustGet(campaignId);
+  if (c.channel !== "sms" && c.channel !== "whatsapp") return { ok: false, error: "This is an email campaign." };
+  const to = normalizePhone(raw);
+  if (!to) return { ok: false, error: "Enter the number with its country code, for example +353 86 123 4567." };
+  const creds = await textCredentials();
+  if (!creds) return { ok: false, error: "Connect Twilio in Settings first." };
+  if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
+  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} }, "none");
+  const r = await sendText(creds, c.channel, to, `[Test] ${body}`);
+  return r.ok ? { ok: true, to } : { ok: false, error: r.error };
+}
+
+export const senderMissing = (channel: "sms" | "whatsapp") => (channel === "sms" ? "Add an SMS sender number in Settings first." : "Add a WhatsApp sender number in Settings first.");

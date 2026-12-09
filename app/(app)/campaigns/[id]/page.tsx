@@ -1,13 +1,16 @@
+import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import Link from "next/link";
 import { ApprovalButtons } from "./approval";
 import { Preview } from "./edit/preview";
-import { countRecipients, parseFilter } from "@/lib/contacts/filter";
+import { parseFilter } from "@/lib/contacts/filter";
+import { abResults } from "@/lib/campaigns/ab";
+import { listTopics } from "@/lib/contacts/topics";
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { personalFields } from "@/lib/email/merge";
 import { sampleHtml } from "@/lib/email/merge";
 import { htmlToText } from "@/lib/email/render";
 import { listKeys } from "@/lib/mcp/keys";
-import { personalValues } from "@/lib/campaigns/approval";
+import { campaignWords, personalValues } from "@/lib/campaigns/approval";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
@@ -55,9 +58,11 @@ export default async function CampaignReport({ params, searchParams }: { params:
 
   if (c.status === "awaiting_approval") {
     const filter = c.filter == null ? null : parseFilter(c.filter);
-    const [now, keys, html] = await Promise.all([countRecipients(filter), listKeys(), campaignHtml(c)]);
-    const personal = personalFields(c.subject, html);
-    const values = await personalValues(filter, personal.used.filter((f) => f !== "email"));
+    const [now, keys, html, words, topics] = await Promise.all([countCampaignRecipients(c), listKeys(), campaignHtml(c), campaignWords(c), listTopics()]);
+    const personal = personalFields(words.subject, words.html);
+    const isText = words.text !== null;
+    const topic = c.topicId ? (topics.find((t) => t.id === c.topicId)?.name ?? null) : null;
+    const values = await personalValues(c, personal.used.filter((f) => f !== "email"));
     const short = (v: string) => (v.length > 160 ? `${v.slice(0, 160)}…` : v);
     const asker = keys.find((k) => k.id === c.requestedByKeyId)?.name ?? "An agent";
     const people = `${int(now)} ${now === 1 ? "person" : "people"}`;
@@ -74,8 +79,35 @@ export default async function CampaignReport({ params, searchParams }: { params:
           <p className="font-semibold">{asker} asks to send this campaign.</p>
           {c.requestNote && <p className="mt-1 text-[13.5px]">“{c.requestNote}”</p>}
           <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-xl bg-mist p-4 text-[13px]">
-            <dt className="text-muted">Subject</dt>
-            <dd className="font-medium">{c.subject}</dd>
+            {isText ? (
+              <>
+                <dt className="text-muted">Sent as</dt>
+                <dd className="font-medium">{c.channel === "sms" ? "SMS" : "WhatsApp"}</dd>
+                <dt className="text-muted">Message</dt>
+                <dd className="whitespace-pre-wrap break-words font-medium">{words.text}</dd>
+              </>
+            ) : (
+              <>
+                <dt className="text-muted">Subject</dt>
+                <dd className="font-medium">{c.subject}</dd>
+                {c.abTest && (
+                  <>
+                    <dt className="text-muted">A/B test</dt>
+                    <dd className="font-medium">
+                      Subject B: {c.abTest.subjectB}
+                      {c.abTest.previewTextB ? `. Preview text B: ${c.abTest.previewTextB}` : ""}. {c.abTest.testPercent}% get A or B; after {c.abTest.waitHours}{" "}
+                      {c.abTest.waitHours === 1 ? "hour" : "hours"} everyone else gets the one with more {c.abTest.metric}.
+                    </dd>
+                  </>
+                )}
+              </>
+            )}
+            {topic && (
+              <>
+                <dt className="text-muted">Topic</dt>
+                <dd className="font-medium">{topic}: people who said no to it are left out</dd>
+              </>
+            )}
             <dt className="text-muted">To</dt>
             <dd className="font-medium">
               {people} right now
@@ -90,7 +122,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
           </dl>
           {personal.used.length > 0 && (
             <div className="mt-3 rounded-xl border border-wheat bg-wheat-soft p-4 text-[13px]">
-              <p className="font-semibold">This email uses personal fields: {personal.used.join(", ")}</p>
+              <p className="font-semibold">This {isText ? "message" : "email"} uses personal fields: {personal.used.join(", ")}</p>
               <p className="mt-1">
                 Each person gets the value from their own contact record, so the preview below (shown for a sample person, Alex) is not word for word what everyone gets. Here is
                 what these fields hold for the people on this list. Agents cannot change them while this request waits or after you approve.
@@ -117,25 +149,29 @@ export default async function CampaignReport({ params, searchParams }: { params:
             <ApprovalButtons id={id} seen={{ requestedAt: c.requestedAt?.toISOString() ?? "", recipients: now }} people={people} later={c.requestedSendAt ? dateTime(c.requestedSendAt) : null} timePassed={timePassed} />
           </div>
         </Panel>
-        <Panel>
-          <div className="h-[640px]">
-            <Preview mode={c.mode} blocks={c.blocks} html={c.html} previewText={c.previewText} styles={c.styles} subject={c.subject} exact={sampleHtml(html)} />
-          </div>
-        </Panel>
-        <Panel className="mt-5">
-          <details className="text-[13px]">
-            <summary className="cursor-pointer font-semibold">Plain text version</summary>
-            <p className="mt-2 text-muted">Every email also carries this text-only copy. It shows all the words, including any that the design above hides.</p>
-            <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-mist p-4 font-sans">{htmlToText(html)}</pre>
-          </details>
-        </Panel>
+        {!isText && (
+          <>
+            <Panel>
+              <div className="h-[640px]">
+                <Preview mode={c.mode} blocks={c.blocks} html={c.html} previewText={c.previewText} styles={c.styles} subject={c.subject} exact={sampleHtml(html)} />
+              </div>
+            </Panel>
+            <Panel className="mt-5">
+              <details className="text-[13px]">
+                <summary className="cursor-pointer font-semibold">Plain text version</summary>
+                <p className="mt-2 text-muted">Every email also carries this text-only copy. It shows all the words, including any that the design above hides.</p>
+                <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-mist p-4 font-sans">{htmlToText(html)}</pre>
+              </details>
+            </Panel>
+          </>
+        )}
       </>
     );
   }
 
   const outcome = (OUTCOMES as readonly string[]).includes(sp.outcome ?? "") ? (sp.outcome as Outcome) : "all";
   const page = Math.max(1, Number(sp.page) || 1);
-  const [s, linksClicked, recipients, earned, shop] = await Promise.all([campaignStats(id), linkStats(id), listRecipients(id, outcome, page, PAGE), campaignRevenue([id]), getShop()]);
+  const [s, linksClicked, recipients, earned, shop, ab] = await Promise.all([campaignStats(id), linkStats(id), listRecipients(id, outcome, page, PAGE), campaignRevenue([id]), getShop(), abResults(id)]);
   const revenue = earned.get(id) ?? { orders: 0, revenueCents: 0 };
   const [label, tone] = statusLabel[c.status];
   const done = s.recipients - s.queued;
@@ -186,6 +222,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
       ) : (
         <>
           {s.unconfirmed > 0 && c.status !== "cancelled" && <ResendUnconfirmed id={id} count={s.unconfirmed} />}
+
+          {ab && <AbPanel ab={ab} />}
 
           <Panel className="mb-5">
             <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4 xl:grid-cols-7">
@@ -302,5 +340,48 @@ export default async function CampaignReport({ params, searchParams }: { params:
         </>
       )}
     </>
+  );
+}
+
+function AbPanel({ ab }: { ab: NonNullable<Awaited<ReturnType<typeof abResults>>> }) {
+  const measure = ab.metric === "clicks" ? "clicked" : "opened";
+  const row = (v: "a" | "b", subject: string) => {
+    const k = ab[v];
+    const n = k[measure];
+    return (
+      <tr key={v} className={ab.winner === v ? "bg-leaf-soft/60" : ""}>
+        <td className="py-2 pr-3 font-semibold uppercase">{v}</td>
+        <td className="break-words py-2 pr-3">{subject}</td>
+        <td className="num py-2 pr-3 text-right">{int(k.sent)}</td>
+        <td className="num py-2 pr-3 text-right">
+          {int(n)} ({pct(n, k.sent)})
+        </td>
+        <td className="py-2 text-right">{ab.winner === v && <Badge tone="leaf">Winner</Badge>}</td>
+      </tr>
+    );
+  };
+  return (
+    <Panel className="mb-5" title="A/B test">
+      <table className="w-full text-[13px]">
+        <thead>
+          <tr className="text-left text-xs text-muted">
+            <th className="pb-2 pr-3 font-medium" />
+            <th className="pb-2 pr-3 font-medium">Subject</th>
+            <th className="pb-2 pr-3 text-right font-medium">Sent</th>
+            <th className="pb-2 pr-3 text-right font-medium">{ab.metric === "clicks" ? "Clicked" : "Opened"}</th>
+            <th className="pb-2" />
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {row("a", ab.subjectA)}
+          {row("b", ab.subjectB)}
+        </tbody>
+      </table>
+      <p className="mt-3 text-[13px] text-muted">
+        {ab.winner
+          ? `${ab.winner.toUpperCase()} won on ${ab.metric}. ${int(ab.rest.sent)} more ${ab.rest.sent === 1 ? "person" : "people"} got it.`
+          : `The rest get the version with more ${ab.metric} after ${dateTime(ab.decideAt)}. A tie goes to A.`}
+      </p>
+    </Panel>
   );
 }

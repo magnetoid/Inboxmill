@@ -1,7 +1,13 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, type Tx } from "@/db";
-import { campaigns, contacts, links, sends, suppressions } from "@/db/schema";
-import { countRecipients, parseFilter, recipientsWhere } from "@/lib/contacts/filter";
+import { campaigns, contacts, links, sends, suppressions, topicOptouts } from "@/db/schema";
+import { campaignRecipientsWhere, countCampaignRecipients } from "./audience";
+import { assignVariants, decideAt, decideIfDue, releasedSql, testing } from "./ab";
+import { AB_MIN_RECIPIENTS, senderMissing } from "./service";
+import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings";
+import { sendText, STOPPED } from "@/lib/channels/twilio";
+import { withdrawByPhone } from "@/lib/channels/consent";
+import { applyMerge } from "@/lib/email/merge";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
@@ -15,8 +21,6 @@ const RETRY_MINUTES = [1, 5, 30, 120];
 const STUCK_MS = 5 * 60_000;
 /** This many failures in a row means the provider is in trouble, not the recipients. */
 const MAX_FAILURES_IN_A_ROW = 10;
-
-const filterOf = (c: Campaign) => (c.filter == null ? null : parseFilter(c.filter));
 
 /**
  * Queues the campaign job. One job per campaign; a failed enqueue is picked up by recovery within a minute.
@@ -69,6 +73,13 @@ const checkPeople = (n: number, seen?: Seen) => {
   return n;
 };
 const OWNER_START: From = ["draft", "scheduled"];
+/** The person said no to the campaign's topic, perhaps after the list was fixed. */
+async function saidNo(c: Pick<Campaign, "topicId">, contactId: string | null): Promise<boolean> {
+  if (!c.topicId || !contactId) return false;
+  const [hit] = await db.select({ id: topicOptouts.contactId }).from(topicOptouts).where(and(eq(topicOptouts.contactId, contactId), eq(topicOptouts.topicId, c.topicId))).limit(1);
+  return !!hit;
+}
+const isText = (c: Pick<Campaign, "channel">): c is Campaign & { channel: "sms" | "whatsapp" } => c.channel === "sms" || c.channel === "whatsapp";
 
 /** Moves the campaign to "sending" and fixes who gets it, unless that was already fixed at approval. */
 async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen): Promise<number | null> {
@@ -79,6 +90,9 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
     .returning({ id: campaigns.id });
   if (!claimed) return null;
   if (c.recipientsFixedAt) {
+    // The owner may have added an A/B test to the approved schedule: pick its test group now.
+    const [picked] = await tx.select({ id: sends.id }).from(sends).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`)).limit(1);
+    if (!picked) await assignVariants(tx, c);
     const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(sends).where(eq(sends.campaignId, c.id));
     return n.n;
   }
@@ -87,14 +101,26 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
 
 /** Writes the recipient list and the tracked links. After this, nobody new joins the campaign. */
 async function fixRecipients(tx: Tx, c: Campaign): Promise<number> {
-  const urls = extractLinks(await campaignHtml(c));
-  if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
-  const res = await tx.execute(
-    sql`insert into sends (campaign_id, contact_id, email)
-        select ${c.id}, ${contacts.id}, ${contacts.email} from ${contacts}
-        where ${recipientsWhere(filterOf(c))}
-        on conflict do nothing`,
-  );
+  if (!isText(c)) {
+    const urls = extractLinks(await campaignHtml(c));
+    if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
+  }
+  // A text goes once to each number: the contact added first stands for everyone who shares it.
+  const res = isText(c)
+    ? await tx.execute(
+        sql`insert into sends (campaign_id, contact_id, email, phone)
+            select distinct on (${contacts.phone}) ${c.id}, ${contacts.id}, ${contacts.email}, ${contacts.phone} from ${contacts}
+            where ${campaignRecipientsWhere(c)}
+            order by ${contacts.phone}, ${contacts.createdAt}, ${contacts.id}
+            on conflict do nothing`,
+      )
+    : await tx.execute(
+        sql`insert into sends (campaign_id, contact_id, email)
+            select ${c.id}, ${contacts.id}, ${contacts.email} from ${contacts}
+            where ${campaignRecipientsWhere(c)}
+            on conflict do nothing`,
+      );
+  await assignVariants(tx, c);
   return res.rowCount ?? 0;
 }
 
@@ -103,10 +129,21 @@ export async function checkReady(c: Campaign | null, from: From, at?: Date): Pro
   if (!c) return { ok: false, error: "This campaign no longer exists." };
   if (c.flowId) return { ok: false, error: FLOW_EMAIL };
   if (!from.includes(c.status as From[number])) return { ok: false, error: c.status === "awaiting_approval" ? WAITING : ALREADY_SENT };
-  if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
-  if (!c.subject.trim()) return { ok: false, error: "Add a subject line." };
-  const recipients = await countRecipients(filterOf(c));
+  if (isText(c)) {
+    if (!c.text.trim()) return { ok: false, error: "Write the message first." };
+    const creds = await textCredentials();
+    if (!creds) return { ok: false, error: "Connect Twilio in Settings first." };
+    if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
+  } else {
+    if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
+    if (!c.subject.trim()) return { ok: false, error: "Add a subject line." };
+  }
+  const recipients = await countCampaignRecipients(c);
   if (recipients === 0) return { ok: false, error: "Nobody matches. Choose who gets this campaign." };
+  if (testing(c)) {
+    if (!c.abTest.subjectB.trim()) return { ok: false, error: "Write the second subject line for the A/B test." };
+    if (recipients < AB_MIN_RECIPIENTS) return { ok: false, error: `An A/B test needs at least ${AB_MIN_RECIPIENTS} people. Turn the test off, or choose more people.` };
+  }
   if (at && at.getTime() <= Date.now()) return { ok: false, error: "Choose a time in the future." };
   return { ok: true, recipients };
 }
@@ -201,7 +238,7 @@ export async function cancelCampaign(id: string): Promise<void> {
   await dropWaiting(JOBS.sendCampaign, id).catch((e) => console.error("[send] could not remove the scheduled job", id, e));
 }
 
-type Claimed = { id: string; contact_id: string | null; email: string; attempts: number };
+type Claimed = { id: string; contact_id: string | null; email: string; attempts: number; variant: string | null; phone: string | null };
 
 async function claimBatch(campaignId: string): Promise<Claimed[]> {
   const res = await db.execute<Claimed>(
@@ -209,11 +246,12 @@ async function claimBatch(campaignId: string): Promise<Claimed[]> {
         where id in (
           select id from sends
           where campaign_id = ${campaignId} and status = 'queued' and (next_attempt_at is null or next_attempt_at <= now())
-          order by created_at, id
+            and ${releasedSql(campaignId)}
+          order by variant nulls last, created_at, id
           for update skip locked
           limit ${BATCH}
         )
-        returning id, contact_id, email, attempts`,
+        returning id, contact_id, email, attempts, variant, phone`,
   );
   return res.rows;
 }
@@ -228,7 +266,12 @@ async function finishOrWait(campaignId: string) {
   );
   const r = res.rows[0];
   if (Number(r.waiting) > 0) {
-    await enqueueSend(campaignId, r.next ? new Date(r.next) : undefined);
+    // Rows held for an A/B winner wake the job when the test is due, unless a retry comes sooner.
+    const c = await getCampaign(campaignId);
+    const due = c && testing(c) && !c.abWinner ? decideAt(c) : null;
+    const next = r.next ? new Date(r.next) : null;
+    const at = due && (!next || due < next) ? due : next;
+    await enqueueSend(campaignId, at && at.getTime() > Date.now() ? at : undefined);
     return;
   }
   if (Number(r.open) > 0) return; // another worker, or recovery, deals with these
@@ -251,7 +294,7 @@ async function finishOrWait(campaignId: string) {
  * with SKIP LOCKED, and a row is marked "handing" before the provider is called, so
  * a crash can never lead to a second email without the owner asking for it.
  */
-export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs?: number; sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
+export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => Date } = {}): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let c = await getCampaign(id);
   if (!c) return;
@@ -263,6 +306,8 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
     c = (await getCampaign(id))!;
   }
   if (c.status !== "sending") return;
+  if (testing(c) && !c.abWinner && (await decideIfDue(c))) c = (await getCampaign(id))!;
+  if (isText(c)) return textLoop(c, opts, sleep);
 
   const active = await getActiveProvider({ keepOpen: true });
   if (!active) {
@@ -277,11 +322,12 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
 }
 
 async function sendLoop(
-  c: Campaign,
+  campaign: Campaign,
   active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>,
   opts: { maxBatches?: number; maxMs?: number },
   sleep: (ms: number) => Promise<void>,
 ): Promise<void> {
+  let c = campaign;
   const id = c.id;
   let failuresInARow = 0;
   /** Stops the run because the provider is in trouble: rows claimed but not sent go back in the queue. */
@@ -293,6 +339,12 @@ async function sendLoop(
     await pauseCampaign(id, reason);
   };
   const html = await campaignHtml(c);
+  // B may have its own preview text, which is part of the HTML.
+  const htmlB = testing(c) && c.abTest.previewTextB.trim() ? await campaignHtml({ ...c, previewText: c.abTest.previewTextB }) : html;
+  const version = (variant: string | null) => {
+    const v = variant ?? (testing(c) ? c.abWinner : null);
+    return v === "b" && testing(c) ? { subject: c.abTest.subjectB, html: htmlB } : { subject: c.subject, html };
+  };
   const linkIds = new Map((await db.select().from(links).where(eq(links.campaignId, id))).map((l) => [l.url, l.id]));
   const gap = 1000 / Math.max(1, active.ratePerSecond);
   const started = Date.now();
@@ -305,6 +357,8 @@ async function sendLoop(
 
     const rows = await claimBatch(id);
     if (rows.length === 0) return finishOrWait(id);
+    // Another run may have picked the A/B winner since this one started.
+    if (testing(c) && !c.abWinner) c = (await getCampaign(id)) ?? c;
 
     for (const [at, row] of rows.entries()) {
       const began = Date.now();
@@ -318,14 +372,13 @@ async function sendLoop(
             .where(eq(contacts.id, row.contact_id))
         : [];
       const [blocked] = await db.select({ email: suppressions.email }).from(suppressions).where(eq(suppressions.email, row.email));
-      if (!contact || contact.status !== "subscribed" || blocked) {
+      if (!contact || contact.status !== "subscribed" || blocked || (await saidNo(c, row.contact_id))) {
         await db.update(sends).set({ status: "skipped" }).where(mine);
         continue;
       }
 
       const email = prepareForRecipient({
-        html,
-        subject: c.subject,
+        ...version(row.variant),
         contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string> },
         sendId: row.id,
         linkIds,
@@ -397,8 +450,9 @@ export async function recoverStuckSends(now: Date = new Date()): Promise<{ reque
   for (const row of due.rows) {
     const [waiting] = await db.select({ id: sends.id }).from(sends).where(and(eq(sends.campaignId, row.id), eq(sends.status, "queued"))).limit(1);
     const c = await getCampaign(row.id);
-    if (c?.status === "sending" && !waiting) await finishOrWait(row.id);
-    else await enqueueSend(row.id);
+    // A sending campaign is woken when its next row is due (a retry, or an A/B winner), not every minute.
+    if (c?.status === "sending") await finishOrWait(row.id);
+    else if (waiting || c?.status === "scheduled") await enqueueSend(row.id);
   }
   return { requeued: requeued.rowCount ?? 0, unconfirmed: unconfirmed.rowCount ?? 0 };
 }
@@ -418,4 +472,95 @@ export async function resendUnconfirmed(campaignId: string): Promise<number> {
     if (n > 0) await enqueueSend(campaignId);
     return n;
   });
+}
+
+/** Texts go one a second: the limit of an ordinary Twilio number. */
+const TEXT_GAP_MS = 1000;
+
+/**
+ * The SMS or WhatsApp version of sendLoop: the same claiming and "handing" safety, quiet hours,
+ * consent looked at again for each person, and a STOP reply taking consent back.
+ */
+async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { maxBatches?: number; maxMs?: number; now?: () => Date }, sleep: (ms: number) => Promise<void>): Promise<void> {
+  const id = c.id;
+  const now = opts.now ?? (() => new Date());
+  const creds = await textCredentials();
+  if (!creds || !(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return pauseCampaign(id, creds ? senderMissing(c.channel) : "Twilio is not connected.");
+  const zone = await quietZone();
+  const consent = c.channel === "sms" ? contacts.smsConsentAt : contacts.whatsappConsentAt;
+  const started = Date.now();
+  let failuresInARow = 0;
+
+  for (let batch = 0; ; batch++) {
+    if (opts.maxBatches !== undefined && batch >= opts.maxBatches) return;
+    if (opts.maxMs !== undefined && Date.now() - started > opts.maxMs) return enqueueSend(id);
+    const wait = quietUntil(now(), zone);
+    if (wait) return enqueueSend(id, wait);
+    const [state] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, id));
+    if (state?.status !== "sending") return;
+
+    const rows = await claimBatch(id);
+    if (rows.length === 0) return finishOrWait(id);
+    const back = (unsent: Claimed[]) => (unsent.length ? db.update(sends).set({ status: "queued", claimedAt: null }).where(and(inArray(sends.id, unsent.map((r) => r.id)), eq(sends.status, "sending"))) : null);
+
+    for (const [at, row] of rows.entries()) {
+      const began = Date.now();
+      // Quiet hours can begin in the middle of a batch.
+      const late = quietUntil(now(), zone);
+      if (late) {
+        await back(rows.slice(at));
+        return enqueueSend(id, late);
+      }
+      const mine = and(eq(sends.id, row.id), eq(sends.status, "sending"));
+      const going = sql`exists (select 1 from ${campaigns} where ${campaigns.id} = ${id} and ${campaigns.status} = 'sending')`;
+      const [person] = row.contact_id
+        ? await db
+            .select({ email: contacts.email, firstName: contacts.firstName, lastName: contacts.lastName, fields: contacts.fields, status: contacts.status, phone: contacts.phone, consent })
+            .from(contacts)
+            .where(eq(contacts.id, row.contact_id))
+        : [];
+      // Consent is looked at now: someone may have withdrawn it, or changed their number, since the list was fixed.
+      if (!person || !person.consent || !person.phone || person.phone !== row.phone || person.status === "complained" || person.status === "pending" || (await saidNo(c, row.contact_id))) {
+        await db.update(sends).set({ status: "skipped" }).where(mine);
+        continue;
+      }
+      const body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string> }, "none");
+      const [handing] = await db.update(sends).set({ status: "handing", handedAt: new Date() }).where(and(mine, going)).returning({ id: sends.id });
+      if (!handing) {
+        const [s] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, id));
+        if (s?.status === "sending") continue;
+        await back(rows.slice(at));
+        return;
+      }
+      const r = await sendText(creds, c.channel, person.phone, body);
+      const handed = and(eq(sends.id, row.id), eq(sends.status, "handing"));
+      failuresInARow = r.ok ? 0 : failuresInARow + 1;
+      if (r.ok) await db.update(sends).set({ status: "sent", sentAt: new Date(), providerMessageId: r.id, error: null }).where(handed);
+      else if (r.status === 429 || (r.status ?? 0) >= 500) {
+        // Twilio is busy or down: try this person again later, not a failure of theirs.
+        const attempts = row.attempts + 1;
+        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: r.error }).where(handed);
+        else
+          await db
+            .update(sends)
+            .set({ status: "queued", attempts, error: r.error, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
+            .where(handed);
+      } else if (r.error === "Could not reach Twilio.") {
+        // It may have gone out. Never send again without the owner asking.
+        await db.update(sends).set({ status: "unconfirmed", error: r.error }).where(handed);
+      } else if (/refused the Account SID/.test(r.error)) {
+        await db.update(sends).set({ status: "queued", error: r.error, claimedAt: null, handedAt: null }).where(handed);
+        await back(rows.slice(at + 1));
+        return pauseCampaign(id, `${r.error} Check Twilio in Settings, then resume.`);
+      } else {
+        await db.update(sends).set({ status: "failed", error: r.error }).where(handed);
+        if (r.code === STOPPED) await withdrawByPhone(person.phone, c.channel);
+      }
+      if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+        await back(rows.slice(at + 1));
+        return pauseCampaign(id, `Stopped after ${MAX_FAILURES_IN_A_ROW} failures in a row. Last error: ${!r.ok ? r.error : ""}`);
+      }
+      await sleep(Math.max(0, TEXT_GAP_MS - (Date.now() - began)));
+    }
+  }
 }

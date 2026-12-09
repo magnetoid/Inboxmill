@@ -1,3 +1,4 @@
+import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -10,6 +11,7 @@ import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
 import { parseBlocks } from "@/lib/email/blocks";
 import { personalFields } from "@/lib/email/merge";
+import { campaignWords } from "@/lib/campaigns/approval";
 import { idArg, tool, ToolError } from "./tool";
 import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
@@ -72,7 +74,8 @@ async function refuseIfListed(contactId: string) {
   if (hit) throw new ToolError(LISTED);
   // While the owner is looking at a request, the words its personal fields will produce must hold still too.
   for (const c of await listCampaigns(["awaiting_approval"])) {
-    if (personalFields(c.subject, await campaignHtml(c)).used.some((f) => f !== "email")) throw new ToolError(WAITING_FIELDS);
+    const w = await campaignWords(c);
+    if (personalFields(w.subject, w.html).used.some((f) => f !== "email")) throw new ToolError(WAITING_FIELDS);
   }
 }
 const WAITING_FIELDS = "A campaign that uses personal fields waits for the owner's approval. Contact details cannot be changed until the owner decides.";
@@ -207,18 +210,20 @@ export const prepareTools = [
   tool({
     name: "create_campaign",
     title: "Create a campaign",
-    description: "Makes a new draft with a starter layout. Fill it in with update_campaign. Nothing is sent.",
+    description:
+      "Makes a new draft. channel is email (the default), sms or whatsapp; a text campaign goes only to people with a phone number who agreed to that channel, and its message is set with update_campaign's text. Fill it in with update_campaign. Nothing is sent.",
     access: "prepare",
-    input: { name: name200 },
-    summary: (a) => `"${a.name}"`,
-    run: async (a) => campaignOut(await createCampaign(a.name)),
+    input: { name: name200, channel: z.enum(["email", "sms", "whatsapp"]).optional() },
+    summary: (a) => `"${a.name}"${a.channel && a.channel !== "email" ? ` (${a.channel})` : ""}`,
+    run: async (a) => campaignOut(await createCampaign(a.name, a.channel ?? "email")),
   }),
   tool({
     name: "update_campaign",
     title: "Update a draft campaign",
     description:
       "Changes a draft, or the email of a flow that is not live: name, subject, preview text, content and audience. Content is either blocks (mode \"blocks\") or your own HTML (mode \"html\", which must contain {{unsubscribe_url}}). " +
-      "filter: null means everyone subscribed. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
+      "filter: null means everyone subscribed. text is the message of an SMS or WhatsApp campaign (at most 1,600 characters, personal fields allowed). topic_id (from list_topics) leaves out people who said no to that topic; null removes it. " +
+      "ab_test tests a second subject line: test_percent (10-50) of people get A or B, and after wait_hours (1-48) the rest get the one with more opens or clicks; null turns it off. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
     access: "prepare",
     input: {
       id: idArg("campaign"),
@@ -229,19 +234,51 @@ export const prepareTools = [
       blocks: z.unknown().optional().describe(BLOCKS_HELP),
       html: z.string().max(500_000).optional(),
       filter: filterArg.nullable().optional(),
+      text: z.string().max(1600).optional(),
+      topic_id: z.string().uuid().nullable().optional(),
+      ab_test: z
+        .object({
+          subject_b: z.string().max(300),
+          preview_text_b: z.string().max(300).optional(),
+          test_percent: z.number().int().min(10).max(50).optional(),
+          wait_hours: z.number().int().min(1).max(48).optional(),
+          metric: z.enum(["opens", "clicks"]).optional(),
+        })
+        .nullable()
+        .optional(),
     },
     summary: (a) => `campaign ${a.id}: ${Object.keys(a).filter((k) => k !== "id" && (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
     async run(a, key) {
       await mustGetCampaign(a.id);
       const blocks = a.blocks === undefined ? undefined : readBlocks(a.blocks);
       const filter = a.filter === undefined ? undefined : a.filter === null ? null : readFilter(a.filter);
-      const c = await plain(() => updateCampaign(a.id, { name: a.name, subject: a.subject, previewText: a.preview_text, mode: a.mode, blocks, html: a.html, filter }, { allowed: ["draft"], byAgent: true })).catch((e) => {
+      const c = await plain(() => updateCampaign(
+          a.id,
+          {
+            name: a.name,
+            subject: a.subject,
+            previewText: a.preview_text,
+            mode: a.mode,
+            blocks,
+            html: a.html,
+            filter,
+            text: a.text,
+            topicId: a.topic_id,
+            abTest:
+              a.ab_test === undefined
+                ? undefined
+                : a.ab_test === null
+                  ? null
+                  : { subjectB: a.ab_test.subject_b, previewTextB: a.ab_test.preview_text_b ?? "", testPercent: a.ab_test.test_percent ?? 20, waitHours: a.ab_test.wait_hours ?? 4, metric: a.ab_test.metric ?? "opens" },
+          },
+          { allowed: ["draft"], byAgent: true },
+        )).catch((e) => {
         if (e instanceof ToolError && e.message === DRAFT_ONLY) throw new ToolError(`${DRAFT_ONLY} Cancel the schedule first, then ask for a send again.`);
         throw e;
       });
       // An email that is a step of a flow: the owner is told an agent changed it before they turn the flow on.
       if (c.flowId) await noteAgentChange(c.flowId, key.name);
-      return { ...campaignOut(c), people: await countRecipients(c.filter == null ? null : readFilter(c.filter)) };
+      return { ...campaignOut(c), people: await countCampaignRecipients(c) };
     },
   }),
   tool({

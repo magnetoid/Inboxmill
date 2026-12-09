@@ -38,8 +38,8 @@ A self-hosted alternative to Klaviyo and Omnisend. Your contacts, your sending r
 <tr>
 <td width="50%" valign="top">
 
-### Email campaigns
-Made in three steps: setup, design, review and send. Drag-and-drop editor with columns, products from your shop, social links and rich text. Templates, brand colours, personal fields such as `{{first_name|there}}`, preview, test send, schedule, pause and resume.
+### Campaigns
+Email, SMS and WhatsApp, made in three steps: setup, design, review and send. Drag-and-drop editor with columns, products from your shop, social links and rich text. Templates, brand colours, personal fields such as `{{first_name|there}}`, A/B tests of the subject line, topics people can choose, test sends, schedule, pause and resume.
 
 </td>
 <td width="50%" valign="top">
@@ -213,6 +213,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 |---|---|
 | [Mail providers and sending domains](docs/mail-providers.md) | SMTP, Amazon SES, Postmark, Resend, Mailgun, SendGrid, bounce reports, DNS checks |
 | [Connecting your shop](docs/shop.md) | WooCommerce, what counts as an order, revenue per campaign, segments |
+| [Campaigns](docs/campaigns.md) | The three steps, test sends, topics, A/B tests, SMS and WhatsApp campaigns, CSV export |
 | [Flows](docs/flows.md) | Triggers, steps, turning on and pausing |
 | [SMS, WhatsApp and browser notifications](docs/channels.md) | Twilio, consent per channel, quiet hours, web push |
 | [Forms and tracking on your site](docs/website.md) | The script tag, forms, cookies and consent, reverse proxies |
@@ -224,7 +225,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 
 ## AI agents, with you in charge
 
-Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server with 59 tools, so an agent such as Claude Code can work in it the way you do in the screens.
+Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server with 60 tools, so an agent such as Claude Code can work in it the way you do in the screens.
 
 ```bash
 claude mcp add --transport http inboxmill https://your-address/api/mcp --header "Authorization: Bearer <key>"

@@ -18,6 +18,8 @@ Settings → **Text messages and notifications**.
 
 This needs an https site and the visitor's agreement to cookies (see below). A notification reaches a browser once Inboxmill knows whose it is: after the visitor signed up through a form or clicked a link in one of your emails.
 
+**Campaigns.** Besides flow steps, you can send a whole SMS or WhatsApp campaign: Campaigns → **New campaign** → **SMS** or **WhatsApp**. See [Campaigns](campaigns.md#sms-and-whatsapp-campaigns).
+
 **Quiet hours.** Text messages and notifications are held between 21:00 and 08:00 and go out at 08:00. Choose your customers' time zone under **Change time zone**. Email is not held.
 
 ---

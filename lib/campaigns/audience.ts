@@ -1,0 +1,35 @@
+// Who a campaign goes to: the one rule used for counting, freezing the list and approvals.
+import { count, sql, type SQL } from "drizzle-orm";
+import { db } from "@/db";
+import { contacts } from "@/db/schema";
+import { filterToSql, parseFilter, recipientsWhere, type Filter } from "@/lib/contacts/filter";
+
+export type Channel = "email" | "sms" | "whatsapp";
+export const CHANNELS: Channel[] = ["email", "sms", "whatsapp"];
+export const isChannel = (v: unknown): v is Channel => typeof v === "string" && (CHANNELS as string[]).includes(v);
+
+type Audience = { filter: unknown; topicId?: string | null; channel?: string };
+
+const filterOf = (c: Audience): Filter | null => (c.filter == null ? null : parseFilter(c.filter));
+
+/** The contacts a campaign may go to. Email: subscribed and not suppressed. Text: a number and consent for that channel. */
+export function campaignRecipientsWhere(c: Audience): SQL {
+  const filter = filterOf(c);
+  const topic = c.topicId ? sql` and not exists (select 1 from topic_optouts o where o.contact_id = ${contacts.id} and o.topic_id = ${c.topicId})` : sql``;
+  if (c.channel === "sms" || c.channel === "whatsapp") {
+    const consent = c.channel === "sms" ? contacts.smsConsentAt : contacts.whatsappConsentAt;
+    // A spam complaint ends every channel, and someone who has not confirmed their signup is not a contact yet.
+    return sql`${contacts.phone} is not null and ${consent} is not null and ${contacts.status} not in ('complained', 'pending') and ${filterToSql(filter)}${topic}`;
+  }
+  return sql`${recipientsWhere(filter)}${topic}`;
+}
+
+/** A text goes once to each number, however many contacts share it. */
+export async function countCampaignRecipients(c: Audience): Promise<number> {
+  if (c.channel === "sms" || c.channel === "whatsapp") {
+    const [t] = await db.select({ n: sql<number>`count(distinct ${contacts.phone})::int` }).from(contacts).where(campaignRecipientsWhere(c));
+    return t.n;
+  }
+  const [r] = await db.select({ n: count() }).from(contacts).where(campaignRecipientsWhere(c));
+  return r.n;
+}

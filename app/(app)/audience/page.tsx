@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Search, Upload } from "lucide-react";
+import { Download, Search, Upload } from "lucide-react";
 import { Badge, Meter, PageHeader, Panel, td, th } from "@/components/ui";
 import { PreviewMark } from "@/components/preview-mark";
 import { StatusBadge } from "@/components/status-badge";
@@ -9,6 +9,11 @@ import { getSavedFilter, listSavedFilters } from "@/lib/contacts/saved-filters";
 import { contacts as sample, eur } from "@/lib/data";
 import { AddContactButton } from "./contact-dialog";
 import { SavedFilterEditor } from "./saved-filter-editor";
+import { TopicsPanel } from "./topics-panel";
+import { listTopics, topicUse } from "@/lib/contacts/topics";
+import { db } from "@/db";
+import { topicOptouts } from "@/db/schema";
+import { sql } from "drizzle-orm";
 
 const PAGE_SIZE = 50;
 const fmt = (n: number) => n.toLocaleString("en-IE");
@@ -19,7 +24,7 @@ type Search = { tab?: string; q?: string; page?: string; filter?: string };
 export default async function Audience({ searchParams }: { searchParams: Promise<Search> }) {
   await requireOwner();
   const sp = await searchParams;
-  const tab = sp.tab === "filters" ? "filters" : "contacts";
+  const tab = sp.tab === "filters" ? "filters" : sp.tab === "topics" ? "topics" : "contacts";
   const counts = await audienceCounts();
 
   return (
@@ -32,6 +37,10 @@ export default async function Audience({ searchParams }: { searchParams: Promise
             <Link href="/audience/import" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
               <Upload size={15} /> Import CSV
             </Link>
+            {/* A plain link: the browser downloads the file as it streams in. */}
+            <a href="/api/export/contacts" download className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
+              <Download size={15} /> Export CSV
+            </a>
             <AddContactButton />
           </>
         }
@@ -41,10 +50,11 @@ export default async function Audience({ searchParams }: { searchParams: Promise
         {[
           ["contacts", "Contacts"],
           ["filters", "Saved filters"],
+          ["topics", "Topics"],
         ].map(([k, l]) => (
           <Link
             key={k}
-            href={k === "contacts" ? "/audience" : "/audience?tab=filters"}
+            href={k === "contacts" ? "/audience" : `/audience?tab=${k}`}
             role="tab"
             aria-selected={tab === k}
             className={`rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab === k ? "bg-ink text-white" : "text-muted hover:bg-surface"}`}
@@ -54,7 +64,7 @@ export default async function Audience({ searchParams }: { searchParams: Promise
         ))}
       </div>
 
-      {tab === "contacts" ? <ContactsTab sp={sp} empty={counts.total === 0} /> : <FiltersTab />}
+      {tab === "contacts" ? <ContactsTab sp={sp} empty={counts.total === 0} /> : tab === "filters" ? <FiltersTab /> : <TopicsTab />}
     </>
   );
 }
@@ -76,6 +86,10 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
             <Link href="/audience/import" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
               <Upload size={15} /> Import CSV
             </Link>
+            {/* A plain link: the browser downloads the file as it streams in. */}
+            <a href="/api/export/contacts" download className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
+              <Download size={15} /> Export CSV
+            </a>
             <AddContactButton />
           </div>
         </div>
@@ -228,6 +242,9 @@ async function FiltersTab() {
                 </td>
                 <td className={`${td} num text-right font-semibold`}>{fmt(f.count)}</td>
                 <td className={`${td} text-right`}>
+                  <a href={`/api/export/contacts?filter=${f.id}`} download aria-label={`Export ${f.name} as CSV`} className="mr-3 text-[13px] font-medium text-blue hover:underline">
+                    Export
+                  </a>
                   <SavedFilterEditor trigger="edit" initial={f} fields={fields} />
                 </td>
               </tr>
@@ -237,6 +254,20 @@ async function FiltersTab() {
       ) : (
         <p className="px-5 py-10 text-center text-muted">No saved filters yet. Create one to send a campaign to part of your list.</p>
       )}
+    </Panel>
+  );
+}
+
+async function TopicsTab() {
+  const [topics, use, out] = await Promise.all([
+    listTopics(),
+    topicUse(),
+    db.select({ id: topicOptouts.topicId, n: sql<number>`count(*)::int` }).from(topicOptouts).groupBy(topicOptouts.topicId),
+  ]);
+  const no = new Map(out.map((o) => [o.id, o.n]));
+  return (
+    <Panel id="topics" title="Topics" flush>
+      <TopicsPanel rows={topics.map((t) => ({ ...t, campaigns: use.get(t.id) ?? 0, optedOut: no.get(t.id) ?? 0 }))} />
     </Panel>
   );
 }
