@@ -18,6 +18,8 @@ import { zernioConnection } from "@/lib/social/zernio";
 import { publishRound, workWaiting } from "@/lib/social/publish";
 import { pruneWebhookEvents } from "@/lib/connectors/store";
 import { computePredictions } from "@/lib/predictions/compute";
+import { deliverRound, deliveriesDue, pruneDeliveries, recoverDeliveries } from "@/lib/events/deliver";
+import { pruneCustomEvents } from "@/lib/events/custom";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
 
@@ -38,6 +40,7 @@ export const handlers: Handlers = {
     await followBoosts();
     if (d.numbers) await readMetrics();
   },
+  [JOBS.webhookDeliver]: async () => void (await deliverRound()),
   [JOBS.recover]: async () => minuteRound(),
 };
 
@@ -78,6 +81,9 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   // Comments, messages and boosts every ten minutes, numbers once an hour.
   if (now.getUTCMinutes() % 10 === 3 && (await zernioConnection())) await enqueue(JOBS.socialRead, now.getUTCMinutes() < 10 ? { numbers: "yes" } : {}, { singletonKey: "round" }).catch(() => {});
   if (await workWaiting(now)) await enqueue(JOBS.socialPublish, {}, { singletonKey: "round" }).catch(() => {});
+  // Webhook deliveries whose pause is over, or whose worker died.
+  await recoverDeliveries(now);
+  if (await deliveriesDue(now)) await enqueue(JOBS.webhookDeliver, {}, { singletonKey: "round" }).catch(() => {});
   // Confirmation emails that were held back, or whose job was lost.
   await deliverConfirms();
   // Whatever a webhook missed is picked up every 15 minutes.
@@ -94,6 +100,8 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
     await pruneSiteEvents();
     await prunePending();
     await pruneWebhookEvents();
+    await pruneDeliveries();
+    await pruneCustomEvents();
     await enterWinback();
   }
   // Everyone in a live flow whose wait is over takes their next step.

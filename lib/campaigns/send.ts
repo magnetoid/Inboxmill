@@ -5,6 +5,7 @@ import { countRecipients, parseFilter, recipientsWhere } from "@/lib/contacts/fi
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
+import { emit } from "@/lib/events/emit";
 import { ALREADY_SENT, FLOW_EMAIL, campaignHtml, getCampaign, NO_PROVIDER, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
@@ -234,7 +235,15 @@ async function finishOrWait(campaignId: string) {
   // A flow's email is never finished: the flow keeps adding people to it.
   const [own] = await db.select({ flowId: campaigns.flowId }).from(campaigns).where(eq(campaigns.id, campaignId));
   if (own?.flowId) return;
-  await db.update(campaigns).set({ status: "sent", finishedAt: new Date() }).where(and(eq(campaigns.id, campaignId), eq(campaigns.status, "sending")));
+  const [done] = await db
+    .update(campaigns)
+    .set({ status: "sent", finishedAt: new Date() })
+    .where(and(eq(campaigns.id, campaignId), eq(campaigns.status, "sending")))
+    .returning({ id: campaigns.id, name: campaigns.name, subject: campaigns.subject, finishedAt: campaigns.finishedAt });
+  if (done) {
+    const [n] = (await db.execute<{ sent: string; failed: string }>(sql`select count(*) filter (where status in ('sent', 'bounced', 'complained')) as sent, count(*) filter (where status = 'failed') as failed from sends where campaign_id = ${campaignId}`)).rows;
+    await emit("campaign.sent", { campaign: { id: done.id, name: done.name, subject: done.subject, finished_at: done.finishedAt?.toISOString() ?? null, sent: Number(n?.sent ?? 0), failed: Number(n?.failed ?? 0) } });
+  }
 }
 
 /**

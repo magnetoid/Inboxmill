@@ -2,7 +2,8 @@ import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle
 import { linkOrders } from "@/lib/shop/link";
 import { enterFlows } from "@/lib/flows/enter";
 import { db } from "@/db";
-import { contacts, contactTags, tags } from "@/db/schema";
+import { contacts, contactTags, customEvents, tags } from "@/db/schema";
+import { emitContact, type EventType } from "@/lib/events/emit";
 import { filterToSql, type Filter } from "./filter";
 import { addSuppression, getSuppression, isSuppressed, removeSuppression } from "./suppression";
 
@@ -84,8 +85,9 @@ export async function upsertContact(input: {
       })
       .returning();
     outcome = "added";
-    // Orders this person placed in the shop before they were a contact are theirs now.
+    // Orders this person placed in the shop, and events about them, from before they were a contact are theirs now.
     await linkOrders(email);
+    await db.update(customEvents).set({ contactId: contact.id }).where(and(eq(customEvents.email, email), sql`${customEvents.contactId} is null`));
   }
   if (input.tags?.length) {
     const added = await addTags(contact.id, input.tags);
@@ -93,6 +95,8 @@ export async function upsertContact(input: {
     if (!input.fromImport && !input.noFlows && contact.status !== "pending") for (const tag of added) await enterFlows({ type: "tag_added", tag }, contact.id);
   }
   if (outcome === "added" && contact.status === "subscribed" && !input.fromImport && !input.noFlows) await enterFlows({ type: "subscribed" }, contact.id);
+  // An import of thousands is not thousands of webhook calls.
+  if (outcome === "added" && contact.status === "subscribed" && !input.fromImport) await emitContact("contact.subscribed", contact.id, { how: "added" });
   return { contact, outcome };
 }
 
@@ -129,6 +133,7 @@ export async function setStatus(contactId: string, status: ContactStatus, opts: 
     await addSuppression(c.email, status, opts.campaignId);
   }
   await db.update(contacts).set({ status, statusChangedAt: new Date() }).where(eq(contacts.id, contactId));
+  if (c.status !== status) await emitContact(`contact.${status}` as EventType, contactId, status === "subscribed" ? { how: "resubscribed" } : opts.campaignId ? { campaign_id: opts.campaignId } : {});
 }
 
 /** Deletes the contact. Its suppression entry stays, so re-adding the address keeps it unmailable. */

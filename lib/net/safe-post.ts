@@ -1,0 +1,106 @@
+// Posting to an address the owner typed in. The address must lead to the public internet: never to this
+// server, the local network, or a cloud's metadata service. The check runs on the address the connection
+// actually uses, so a name that resolves to a public address when saved and a private one later is caught.
+import { BlockList, isIP } from "node:net";
+import { lookup as dnsLookup, type LookupAddress } from "node:dns";
+import http from "node:http";
+import https from "node:https";
+
+const blocked = new BlockList();
+for (const [net, bits] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
+  ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24], ["203.0.113.0", 24], ["224.0.0.0", 3],
+] as const) blocked.addSubnet(net, bits, "ipv4");
+for (const [net, bits] of [["::", 128], ["::1", 128], ["fc00::", 7], ["fe80::", 10], ["ff00::", 8], ["64:ff9b::", 96], ["2001:db8::", 32]] as const) blocked.addSubnet(net, bits, "ipv6");
+
+/** Tests and a local setup post to this machine. Never set on a public server. */
+const allowPrivate = () => process.env.WEBHOOK_ALLOW_PRIVATE === "1";
+
+export function isPrivateAddress(address: string): boolean {
+  const v = isIP(address);
+  if (v === 0) return true;
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (mapped) return blocked.check(mapped[1], "ipv4");
+  return blocked.check(address, v === 4 ? "ipv4" : "ipv6");
+}
+
+/** Why this address cannot be used, or null when it can. Looks the name up. */
+export async function checkUrl(raw: string): Promise<string | null> {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "Enter a full address, starting with https://";
+  }
+  if (u.protocol !== "https:" && !(allowPrivate() && u.protocol === "http:")) return "The address must start with https://";
+  if (u.username || u.password) return "Leave the user name and password out of the address.";
+  if (raw.length > 2000) return "The address is too long.";
+  if (allowPrivate()) return null;
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  const found = await new Promise<LookupAddress[] | null>((r) => dnsLookup(host, { all: true }, (e, a) => r(e ? null : a)));
+  if (!found?.length) return "That address cannot be found.";
+  if (found.some((a) => isPrivateAddress(a.address))) return "That address leads to a private network. Use an address on the public internet.";
+  return null;
+}
+
+/** Only connects to public addresses, whatever the name says when it is looked up again. */
+const guardedLookup: typeof dnsLookup = ((host: string, opts: object, cb: (e: Error | null, a: string | LookupAddress[], f?: number) => void) => {
+  dnsLookup(host, { ...opts, all: true }, (e, list) => {
+    if (e) return cb(e, []);
+    const ok = (list as LookupAddress[]).filter((a) => allowPrivate() || !isPrivateAddress(a.address));
+    if (!ok.length) return cb(Object.assign(new Error("That address leads to a private network."), { code: "EPRIVATE" }), []);
+    if ((opts as { all?: boolean }).all) cb(null, ok);
+    else cb(null, ok[0].address, ok[0].family);
+  });
+}) as typeof dnsLookup;
+
+export type PostResult = { status: number | null; body: string; error?: string };
+
+/** Posts JSON. Never follows a redirect. Reads at most 4 KB of the answer. */
+export function postJson(url: string, body: string, headers: Record<string, string>, timeoutMs = 10_000): Promise<PostResult> {
+  return new Promise((resolve) => {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      return resolve({ status: null, body: "", error: "Not a valid address." });
+    }
+    const literal = u.hostname.replace(/^\[|\]$/g, "");
+    if (isIP(literal) && !allowPrivate() && isPrivateAddress(literal)) return resolve({ status: null, body: "", error: "That address leads to a private network." });
+    const mod = u.protocol === "https:" ? https : http;
+    let settled = false;
+    const finish = (r: PostResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      resolve(r);
+    };
+    const req = mod.request(
+      u,
+      { method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body).toString(), ...headers }, lookup: guardedLookup, timeout: timeoutMs },
+      (res) => {
+        let got = "";
+        res.setEncoding("utf8");
+        res.on("data", (c: string) => {
+          got += c;
+          // Enough to show what went wrong; the rest is not read.
+          if (got.length >= 4096) {
+            finish({ status: res.statusCode ?? null, body: got.slice(0, 4096) });
+            res.destroy();
+          }
+        });
+        res.on("end", () => finish({ status: res.statusCode ?? null, body: got.slice(0, 4096) }));
+        res.on("error", (e) => finish({ status: res.statusCode ?? null, body: got.slice(0, 4096), error: e.message }));
+      },
+    );
+    const late = `No answer within ${Math.round(timeoutMs / 1000)} seconds.`;
+    // One deadline for the whole exchange: an address that answers a byte at a time is cut off too.
+    const deadline = setTimeout(() => {
+      finish({ status: null, body: "", error: late });
+      req.destroy(new Error(late));
+    }, timeoutMs);
+    req.on("timeout", () => req.destroy(new Error(late)));
+    req.on("error", (e) => finish({ status: null, body: "", error: e.message }));
+    req.end(body);
+  });
+}

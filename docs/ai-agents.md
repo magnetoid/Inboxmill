@@ -19,7 +19,7 @@ Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI
 
 **Connect an agent**
 
-1. Settings → **Agent access** → **Create a key**. Give it a name and choose **Read only** or **Read and prepare**.
+1. Settings → **Agent and API access** → **Create a key**. Give it a name and choose **Read only** or **Read and prepare**.
 2. Copy the key. It is shown once; Inboxmill stores only a fingerprint of it.
 3. Give the agent the address `https://your-address/api/mcp` and the key as a bearer token. For Claude Code:
 
@@ -29,9 +29,11 @@ claude mcp add --transport http inboxmill https://your-address/api/mcp --header 
 
 Any MCP client that can send a request header works the same way. Clients that only accept OAuth sign-in are not supported.
 
+The same key also works with the [REST API](api.md), for systems that do not speak MCP.
+
 **Keeping watch**
 
-- Settings → Agent access → **Activity** lists every call each key made in the last 90 days.
+- Settings → Agent and API access → **Activity** lists every call each key made in the last 90 days.
 - **Revoke** stops a key at once. Sends it asked for that you have not approved go back to drafts.
 - Each key may make 120 requests a minute.
 - Use HTTPS: the key travels in every request.

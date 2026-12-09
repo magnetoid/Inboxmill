@@ -28,6 +28,9 @@ import { pushWorkerLine } from "@/lib/site/push-worker";
 import { siteSeen } from "@/lib/site/events";
 import { listSites } from "@/lib/site/sites";
 import { InstallButton } from "../forms/forms-client";
+import { listEndpoints } from "@/lib/events/endpoints";
+import { EVENT_TYPES } from "@/lib/events/emit";
+import { WebhooksPanel, type WebhookRow } from "./webhooks-panel";
 
 
 export default async function Settings() {
@@ -57,6 +60,7 @@ export default async function Settings() {
   const [text, push, timeZone] = await Promise.all([getTextSettings(), pushCounts(), quietZone()]);
   const janus = await getJanusSettings();
   const [seen, sites] = await Promise.all([siteSeen(true), listSites()]);
+  const webhooks: WebhookRow[] = (await listEndpoints()).map((w) => ({ id: w.id, url: w.url, events: w.events, status: w.status, lastSuccessAt: w.lastSuccessAt?.toISOString() ?? null, lastFailureAt: w.lastFailureAt?.toISOString() ?? null, lastError: w.lastError }));
   const requests = (await listRequests()).filter((r) => r.status === "pending").map((r) => ({ id: r.id, kind: KIND_LABEL[r.kind], summary: r.summary, keyName: r.keyName, warning: r.warning, error: r.error, at: r.createdAt.toISOString() }));
   const zones = [...new Set(["UTC", timeZone, ...Intl.supportedValuesOf("timeZone")])];
   const active = keys.filter((k) => !k.revoked).length;
@@ -99,8 +103,12 @@ export default async function Settings() {
         <JanusPanel url={janus.url} hasKey={janus.hasKey} door={`${env.APP_URL}/api/mcp`} />
       </Panel>
 
-      <Panel title="Agent access" aside={active ? <Badge tone="leaf">{active === 1 ? "1 key" : `${active} keys`}</Badge> : <Badge tone="grey">No keys</Badge>} className="mb-5" flush>
-        <AgentAccessPanel keys={keys} address={`${env.APP_URL}/api/mcp`} />
+      <Panel id="agents" title="Agent and API access" aside={active ? <Badge tone="leaf">{active === 1 ? "1 key" : `${active} keys`}</Badge> : <Badge tone="grey">No keys</Badge>} className="mb-5" flush>
+        <AgentAccessPanel keys={keys} address={`${env.APP_URL}/api/mcp`} api={`${env.APP_URL}/api/v1`} />
+      </Panel>
+
+      <Panel id="webhooks" title="Webhooks" aside={webhooks.length ? <Badge tone="leaf">{webhooks.length === 1 ? "1 address" : `${webhooks.length} addresses`}</Badge> : <Badge tone="grey">None</Badge>} className="mb-5" flush>
+        <WebhooksPanel rows={webhooks} choices={Object.entries(EVENT_TYPES).map(([type, help]) => ({ type, help }))} />
       </Panel>
 
       <Panel id="brand" title="Brand" className="mb-5" flush>

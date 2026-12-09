@@ -5,6 +5,10 @@ import { prepareTools } from "./tools-prepare";
 import { readTools } from "./tools-read";
 import { buildTools } from "./tools-build";
 import { socialTools } from "./tools-social";
+import { eventTools } from "./tools-events";
+
+/** Every tool, for agents and for the REST API alike. */
+export const ALL_TOOLS = [...readTools, ...prepareTools, ...buildTools, ...socialTools, ...eventTools];
 
 /** An MCP server for one request, acting for one key. */
 export function buildServer(key: AgentKey): McpServer {
@@ -16,6 +20,6 @@ export function buildServer(key: AgentKey): McpServer {
         "You cannot send to real people: call request_send and the owner approves or declines in Inboxmill. You can build flows and signup forms, but only the owner switches them on. You can write social posts, but only the owner lets them out: call request_social_post. Start with get_overview.",
     },
   );
-  for (const def of [...readTools, ...prepareTools, ...buildTools, ...socialTools]) register(server, key, def);
+  for (const def of ALL_TOOLS) register(server, key, def);
   return server;
 }
