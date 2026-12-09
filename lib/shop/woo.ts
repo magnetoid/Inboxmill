@@ -1,59 +1,31 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { normalizeEmail } from "@/lib/contacts/service";
+import type { OrderItem } from "@/db/schema";
+import { cents, quantity, ShopError, shopFetch, text, TOO_SLOW, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
 
-/** A problem talking to the shop, in words the owner can act on. */
-export class ShopError extends Error {}
-
+export { ShopError, TOO_SLOW, type ShopKeys };
 export const NOT_A_SHOP = "That address did not answer like a WooCommerce shop.";
-export type ShopKeys = { url: string; key: string; secret: string };
+const REFUSED = "The shop refused these keys. Check the consumer key and secret.";
+const TOO_OLD = 'This shop ignores the question "what changed since". Update WooCommerce to version 5.8 or newer.';
 
 /** The shop's address as stored: no trailing slash. HTTPS only, except on this machine for development. */
 export function normalizeShopUrl(input: string): { ok: true; url: string } | { ok: false; error: string } {
-  const bad = { ok: false as const, error: "Enter your shop's address, for example https://shop.example.com." };
-  const raw = String(input ?? "").trim();
-  if (!raw || /\s/.test(raw)) return bad;
-  let u: URL;
-  try {
-    u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
-  } catch {
-    return bad;
-  }
-  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
-  if (!local && !u.hostname.includes(".")) return bad;
-  if (u.protocol !== "https:" && !local) return { ok: false, error: "The shop's address must start with https://." };
-  if (u.username || u.password) return bad;
-  return { ok: true, url: `${u.origin}${u.pathname.replace(/\/+$/, "")}` };
+  const a = webAddress(input, "https://shop.example.com");
+  return a.ok ? { ok: true, url: `${a.url.origin}${a.url.pathname.replace(/\/+$/, "")}` } : a;
 }
 
 /** Calls the shop's WooCommerce REST API. Throws ShopError with a plain message. */
-export const TOO_SLOW = "The shop took too long to answer. Inboxmill tries again by itself.";
-
 export function wooClient(k: ShopKeys, opts: { timeoutMs?: number } = {}) {
   const auth = `Basic ${Buffer.from(`${k.key}:${k.secret}`).toString("base64")}`;
   async function call<T>(method: "GET" | "POST", path: string, params: Record<string, string | number> = {}, body?: unknown): Promise<T> {
     const u = new URL(`${k.url}/wp-json/wc/v3${path}`);
     for (const [name, v] of Object.entries(params)) u.searchParams.set(name, String(v));
-    let res: Response;
-    try {
-      res = await fetch(u, {
-        method,
-        headers: { authorization: auth, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
-        body: body ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(opts.timeoutMs ?? 45_000),
-        cache: "no-store",
-      });
-    } catch (e) {
-      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
-      throw new ShopError("Could not reach the shop. Check the address.");
-    }
-    if (res.status === 401 || res.status === 403) throw new ShopError("The shop refused these keys. Check the consumer key and secret.");
-    if (res.status === 404) throw new ShopError(NOT_A_SHOP);
-    if (!res.ok) throw new ShopError(`The shop answered with an error (${res.status}).`);
-    try {
-      return (await res.json()) as T;
-    } catch (e) {
-      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
-      throw new ShopError(NOT_A_SHOP);
-    }
+    return (await shopFetch(
+      u,
+      { method, headers: { authorization: auth, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, timeoutMs: opts.timeoutMs },
+      { refused: REFUSED, notShop: NOT_A_SHOP },
+    )) as T;
   }
   return {
     get: <T>(path: string, params?: Record<string, string | number>) => call<T>("GET", path, params),
@@ -68,3 +40,114 @@ export function verifyWebhook(raw: string, signature: string | null, secret: str
   const given = Buffer.from(signature.trim());
   return given.length === want.length && timingSafeEqual(given, want);
 }
+
+const extId = z.union([z.number().int().positive(), z.string().regex(/^\d{1,20}$/)]).transform(String);
+const productShape = z.object({ id: extId, name: z.string() }).loose();
+const orderShape = z.object({ id: extId, status: z.string().min(1).max(40) }).loose();
+const onlyId = z.object({ id: extId }).loose();
+
+/** A WooCommerce product as Inboxmill keeps it. Null for anything that is not a product. */
+export function wooProductOf(raw: unknown): ShopProduct | null {
+  const p = productShape.safeParse(raw);
+  if (!p.success) return null;
+  const r = p.data as Record<string, unknown>;
+  const images = Array.isArray(r.images) ? (r.images as { src?: unknown }[]) : [];
+  return { externalId: p.data.id, name: p.data.name.trim().slice(0, 300) || `Product ${p.data.id}`, sku: text(r.sku, 200), priceCents: cents(r.price), url: webUrl(r.permalink), image: webUrl(images[0]?.src), status: text(r.status, 40) ?? "publish" };
+}
+
+/** A WooCommerce order as Inboxmill keeps it. Null for anything that is not an order. */
+export function wooOrderOf(raw: unknown): ShopOrder | null {
+  const o = orderShape.safeParse(raw);
+  if (!o.success) return null;
+  const r = o.data as Record<string, unknown>;
+  const placedAt = when(r.date_created_gmt) ?? when(r.date_created);
+  const totalCents = cents(r.total);
+  if (o.data.status === "trash") return { externalId: o.data.id, number: o.data.id, email: null, status: "trash", totalCents: 0, currency: "EUR", placedAt: placedAt ?? new Date(), items: [] };
+  if (!placedAt || totalCents === null) return null;
+  const items: OrderItem[] = (Array.isArray(r.line_items) ? (r.line_items as Record<string, unknown>[]) : []).slice(0, 200).map((i) => ({
+    productId: String(i.product_id ?? ""),
+    name: text(i.name, 300) ?? "",
+    sku: text(i.sku, 200) ?? undefined,
+    quantity: quantity(i.quantity),
+    totalCents: cents(i.total) ?? 0,
+  }));
+  const email = normalizeEmail(String((r.billing as { email?: unknown } | undefined)?.email ?? ""));
+  return { externalId: o.data.id, number: text(r.number, 60) ?? o.data.id, email, status: o.data.status, totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "EUR", placedAt, items };
+}
+export const wooIdOf = (raw: unknown): string | null => {
+  const p = onlyId.safeParse(raw);
+  return p.success ? p.data.id : null;
+};
+
+const FIELDS = {
+  products: "id,name,sku,price,permalink,images,status,date_modified_gmt",
+  orders: "id,number,status,currency,total,date_created_gmt,date_created,date_modified_gmt,billing,line_items",
+};
+const TOPICS = ["order.created", "order.updated", "order.deleted", "product.created", "product.updated", "product.deleted"] as const;
+/** WooCommerce writes change times without a zone: "2026-11-20T10:00:00", in GMT when asked for _gmt. */
+const WOO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/;
+/** One second earlier: two changes in the same second must not hide each other. */
+const justBefore = (cursor: string) => new Date(new Date(`${cursor}Z`).getTime() - 1000).toISOString().slice(0, 19);
+const modifiedOf = (row: unknown) => (row && typeof row === "object" && typeof (row as { date_modified_gmt?: unknown }).date_modified_gmt === "string" ? (row as { date_modified_gmt: string }).date_modified_gmt : "");
+
+export const woocommerce: ShopConnector = {
+  platform: "woocommerce",
+  label: "WooCommerce",
+  normalizeUrl: normalizeShopUrl,
+  async check(k) {
+    const woo = wooClient(k);
+    if (!Array.isArray(await woo.get("/products", { per_page: 1 }))) throw new ShopError(NOT_A_SHOP);
+    const c = await woo.get<{ value?: unknown }>("/settings/general/woocommerce_currency").catch(() => null);
+    return { currency: c && typeof c.value === "string" && /^[A-Z]{3}$/.test(c.value) ? c.value : "EUR" };
+  },
+  async list(k, kind, { cursor, offset, limit, timeoutMs }) {
+    const from = cursor && WOO_TIME.test(cursor) ? justBefore(cursor) : null;
+    const rows = await wooClient(k, { timeoutMs }).get<unknown[]>(`/${kind}`, {
+      per_page: limit,
+      page: Math.floor(offset / limit) + 1,
+      orderby: "modified",
+      order: "asc",
+      dates_are_gmt: "true",
+      _fields: FIELDS[kind],
+      ...(kind === "orders" ? { status: "any" } : {}),
+      ...(from ? { modified_after: from } : {}),
+    });
+    if (!Array.isArray(rows)) throw new ShopError(NOT_A_SHOP);
+    return rows.map((row) => {
+      const modified = modifiedOf(row);
+      // An old WooCommerce ignores "changed since" and sends everything, every time.
+      if (from && modified && modified < from) throw new ShopError(TOO_OLD);
+      return { item: kind === "products" ? wooProductOf(row) : wooOrderOf(row), modified };
+    });
+  },
+  webhooks: {
+    async register(k, url, secret) {
+      const woo = wooClient(k);
+      try {
+        const existing = await woo.get<{ topic?: string; delivery_url?: string }[]>("/webhooks", { per_page: 100 });
+        const have = new Set((Array.isArray(existing) ? existing : []).filter((h) => h.delivery_url === url).map((h) => h.topic));
+        for (const topic of TOPICS) if (!have.has(topic)) await woo.post("/webhooks", { name: `Inboxmill: ${topic}`, topic, delivery_url: url, secret, status: "active" });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    secret: (_k, made) => made,
+    verify: (raw, headers, secret) => verifyWebhook(raw, headers.get("x-wc-webhook-signature"), secret),
+    parse(headers, body) {
+      const topic = headers.get("x-wc-webhook-topic") ?? "";
+      const kind = topic.startsWith("order.") ? "order" : topic.startsWith("product.") ? "product" : null;
+      if (!kind) return null;
+      if (topic.endsWith(".deleted")) {
+        const id = wooIdOf(body);
+        return id ? { kind, remove: id } : null;
+      }
+      if (kind === "order") {
+        const item = wooOrderOf(body);
+        return item ? (item.status === "trash" ? { kind, remove: item.externalId } : { kind, item }) : null;
+      }
+      const item = wooProductOf(body);
+      return item ? { kind, item } : null;
+    },
+  },
+};

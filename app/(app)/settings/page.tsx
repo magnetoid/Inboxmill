@@ -81,7 +81,7 @@ export default async function Settings() {
       </Panel>
 
       <Panel id="shop" title="Shop" aside={shop.connected ? shop.lastError ? <Badge tone="wheat">Needs a look</Badge> : <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
-        <ShopPanel shop={shop.connected ? { url: shop.url!, currency: shop.currency, webhooks: shop.webhooks, lastSyncAt: shop.lastSyncAt?.toISOString() ?? null, lastError: shop.lastError, products: shop.products, orders: shop.allOrders } : null} />
+        <ShopPanel shop={shop.connected ? { platform: shop.platform, url: shop.url!, currency: shop.currency, webhooks: shop.webhooks, lastSyncAt: shop.lastSyncAt?.toISOString() ?? null, lastError: shop.lastError, products: shop.products, orders: shop.allOrders } : null} />
       </Panel>
 
       <Panel id="site" title="Site tracking and popups" aside={seen.hosts.length ? <Badge tone="leaf">Recording</Badge> : sites.length ? <Badge tone="wheat">No activity yet</Badge> : <Badge tone="grey">Not set up</Badge>} className="mb-5" flush>

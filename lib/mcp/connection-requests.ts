@@ -12,7 +12,7 @@ import { connect, describeValues, DIALOG_CONNECTORS, findConnector, schemaOf } f
 import { saveProvider } from "@/lib/providers";
 import { saveTextSettings } from "@/lib/channels/settings";
 import { connectShop, getShop } from "@/lib/shop/connection";
-import { normalizeShopUrl } from "@/lib/shop/woo";
+import { shopConnector } from "@/lib/shop/connectors";
 
 const OWN_PANEL = { mail_provider: "Mail provider", text_messages: "Text messages (Twilio)", shop: "Shop" };
 /** The three with a panel of their own, then every service set up with the general dialog. */
@@ -39,13 +39,19 @@ const texts = z.object({
   sms_sender: z.string().trim().max(40).default(""),
   whatsapp_sender: z.string().trim().max(40).default(""),
 });
-const shop = z.object({ address: z.string().trim().min(1).max(500), consumer_key: z.string().trim().min(1).max(500), consumer_secret: z.string().trim().min(1).max(500) });
+const shop = z.object({
+  platform: z.enum(["woocommerce", "shopify", "vendure", "medusa"]).default("woocommerce"),
+  address: z.string().trim().min(1).max(500),
+  consumer_key: z.string().trim().max(500).default(""),
+  consumer_secret: z.string().trim().min(1).max(500),
+  storefront: z.string().trim().max(500).default(""),
+});
 
 type Payload = { kind: "mail_provider"; values: z.infer<typeof mail> } | { kind: "text_messages"; values: z.infer<typeof texts> } | { kind: "shop"; values: z.infer<typeof shop> } | { kind: "connector"; id: string; values: Record<string, string> };
 
 export const VALUES_HELP =
   'For "mail_provider": {"type":"smtp","host","port","secure","user","password","from_name","from_email","rate_per_second"} or {"type":"ses","region","access_key_id","secret_access_key","configuration_set","from_name","from_email","rate_per_second"}, or {"type":"postmark","server_token","message_stream"}, {"type":"resend","api_key"}, {"type":"mailgun","domain","region":"us"|"eu","api_key"}, {"type":"sendgrid","api_key"}, each with "from_name","from_email","rate_per_second". ' +
-  'For "text_messages": {"account_sid","auth_token","sms_sender","whatsapp_sender"} (numbers with country code). For "shop" (WooCommerce): {"address","consumer_key","consumer_secret"}. ' +
+  'For "text_messages": {"account_sid","auth_token","sms_sender","whatsapp_sender"} (numbers with country code). For "shop": {"platform":"woocommerce"|"shopify"|"vendure"|"medusa","address","consumer_key","consumer_secret","storefront"}: for WooCommerce the consumer key and secret; for Shopify the client ID and client secret of the app; for Vendure (Admin API address) and Medusa (backend address) only consumer_secret, the API key, and optionally storefront, the website of the shop, for product links. ' +
   DIALOG_CONNECTORS.map((c) => `For "${c.id}": {${c.fields!.map((f) => `"${f.name}"`).join(",")}}. `).join("") +
   "An empty password, secret or token keeps the one already saved.";
 
@@ -69,7 +75,9 @@ function summarize(p: Payload): string {
     return `Twilio account ${start(v.account_sid, 8)}. SMS sender ${v.sms_sender || "none"}, WhatsApp sender ${v.whatsapp_sender || "none"}.${v.auth_token ? "" : " Keeps the saved auth token."}`;
   }
   if (p.kind === "connector") return describeValues(findConnector(p.id)!, p.values);
-  return `WooCommerce shop at ${p.values.address}, consumer key ${start(p.values.consumer_key, 7)}.`;
+  const label = { woocommerce: "WooCommerce", shopify: "Shopify", vendure: "Vendure", medusa: "Medusa" }[p.values.platform ?? "woocommerce"];
+  const key = p.values.consumer_key ? `, ${p.values.platform === "shopify" ? "client ID" : "consumer key"} ${start(p.values.consumer_key, 7)}` : "";
+  return `${label} shop at ${p.values.address}${key}${p.values.storefront ? `, product links to ${p.values.storefront}` : ""}.`;
 }
 
 /** Checks the values and puts the request in the owner's queue. Throws RequestRefused with words for the agent. */
@@ -80,7 +88,7 @@ export async function createRequest(keyId: string, kind: string, raw: unknown): 
   if (!parsed.success) throw new RequestRefused(`Those values are not accepted: ${parsed.error.issues.map((i) => `${i.path.join(".") || "values"}: ${i.message}`).join("; ").slice(0, 400)}`);
   const payload = (def ? { kind: "connector", id: def.id, values: parsed.data } : { kind, values: parsed.data }) as Payload;
   if (payload.kind === "shop") {
-    const n = normalizeShopUrl(payload.values.address);
+    const n = shopConnector(payload.values.platform).normalizeUrl(payload.values.address);
     if (!n.ok) throw new RequestRefused(n.error);
     payload.values.address = n.url;
   }
@@ -111,10 +119,20 @@ export async function listRequests(opts: { keyId?: string } = {}): Promise<Reque
     status: r.status as RequestRow["status"],
     reason: r.reason,
     error: r.error,
-    warning: r.kind === "shop" && r.status === "pending" && current && !r.summary.includes(`${current.url},`) ? `This is a different shop from the one connected now (${current.url}). Approving removes the orders and products copied from that shop.` : null,
+    warning: r.kind === "shop" && r.status === "pending" && current && !sameShop(r.payload, current) ? `This is a different shop from the one connected now (${current.url}). Approving removes the orders and products copied from that shop.` : null,
     createdAt: r.createdAt,
     decidedAt: r.decidedAt,
   }));
+}
+
+/** The shop a request names is the connected one: same software, same address as stored. */
+function sameShop(payload: string, current: { kind: string; url: string }): boolean {
+  try {
+    const p = JSON.parse(decryptSecret(payload)) as Payload;
+    return p.kind === "shop" && (p.values.platform ?? "woocommerce") === current.kind && p.values.address === current.url;
+  } catch {
+    return false;
+  }
 }
 
 export async function waitingRequests(): Promise<number> {
@@ -142,7 +160,7 @@ async function apply(p: Payload, actor: Actor): Promise<{ ok: true } | { ok: fal
   }
   if (p.kind === "connector") return connect(p.id, p.values, actor);
   if (p.kind === "text_messages") return saveTextSettings({ accountSid: p.values.account_sid, authToken: p.values.auth_token, smsFrom: p.values.sms_sender, whatsappFrom: p.values.whatsapp_sender });
-  return connectShop({ url: p.values.address, key: p.values.consumer_key, secret: p.values.consumer_secret });
+  return connectShop({ platform: p.values.platform ?? "woocommerce", url: p.values.address, key: p.values.consumer_key, secret: p.values.consumer_secret, storefront: p.values.storefront || undefined });
 }
 
 /**

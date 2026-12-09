@@ -1,0 +1,120 @@
+// What every shop gives Inboxmill, whichever shop software it runs on.
+import type { OrderItem } from "@/db/schema";
+
+export type ShopPlatform = "woocommerce" | "shopify" | "vendure" | "medusa";
+export const PLATFORMS: ShopPlatform[] = ["woocommerce", "shopify", "vendure", "medusa"];
+export const isPlatform = (v: unknown): v is ShopPlatform => typeof v === "string" && (PLATFORMS as string[]).includes(v);
+
+/** What the owner pasted. `key` is the WooCommerce consumer key or the Shopify client ID; the others have none. */
+export type ShopKeys = { url: string; key: string; secret: string; storefront?: string };
+
+export type ShopProduct = { externalId: string; name: string; sku: string | null; priceCents: number | null; url: string | null; image: string | null; status: string };
+/**
+ * Statuses are WooCommerce's words, whatever the shop: "processing" and "completed" are paid for and count,
+ * "pending", "on-hold", "cancelled", "refunded", "failed" do not, and "trash" removes the order.
+ */
+export type ShopOrder = { externalId: string; number: string; email: string | null; status: string; totalCents: number; currency: string; placedAt: Date; items: OrderItem[] };
+
+export type Kind = "products" | "orders";
+/** One row of a page: null when it is not something to keep (an open cart), but its change time still moves the copy on. */
+export type Listed = { item: ShopProduct | ShopOrder | null; modified: string };
+/** What one webhook call means. */
+export type Change = { kind: "product" | "order"; remove: string } | { kind: "product"; item: ShopProduct } | { kind: "order"; item: ShopOrder } | null;
+
+export const PER_PAGE = 100;
+
+export interface ShopConnector {
+  platform: ShopPlatform;
+  label: string;
+  /** Rows per request, when the shop needs fewer than PER_PAGE. */
+  pageSize?: Partial<Record<Kind, number>>;
+  /** Checks the address as typed and returns it as stored. */
+  normalizeUrl(input: string): { ok: true; url: string } | { ok: false; error: string };
+  /** Checks the keys. Returns the shop's currency. Throws ShopError. */
+  check(k: ShopKeys): Promise<{ currency: string }>;
+  /**
+   * The rows changed since `cursor` (a change time as this connector writes it, compared as text), oldest first, `limit` at a time
+   * from `offset`. Rows changed in the cursor's own second come again: storing twice is harmless.
+   */
+  list(k: ShopKeys, kind: Kind, from: { cursor: string | null; offset: number; limit: number; timeoutMs?: number }): Promise<Listed[]>;
+  webhooks?: {
+    /** False if the keys may not do that. */
+    register(k: ShopKeys, url: string, secret: string): Promise<boolean>;
+    /** Who signs: a secret made by Inboxmill (WooCommerce), or the app's own client secret (Shopify). */
+    secret(k: ShopKeys, made: string): string;
+    verify(raw: string, headers: Headers, secret: string): boolean;
+    parse(headers: Headers, body: unknown, k: ShopKeys): Change;
+  };
+}
+
+/** A problem talking to the shop, in words the owner can act on. */
+export class ShopError extends Error {}
+
+export const TOO_SLOW = "The shop took too long to answer. Inboxmill tries again by itself.";
+
+// Small readers shared by the connectors.
+export const cents = (v: unknown, minor = false): number | null => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  if (!Number.isFinite(n) || Math.abs(n) >= (minor ? 1e15 : 1e13)) return null;
+  return Math.round(minor ? n : n * 100);
+};
+export const when = (v: unknown): Date | null => {
+  if (typeof v !== "string" || !v) return null;
+  const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v : `${v}Z`);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+export const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : typeof v === "number" ? String(v).slice(0, max) : null);
+export const webUrl = (v: unknown) => (typeof v === "string" && /^https?:\/\//i.test(v) ? v.slice(0, 2000) : null);
+export const quantity = (v: unknown) => Math.max(0, Math.min(100_000, Math.round(Number(v) || 0)));
+/** An id as text: numbers, or the last part of a Shopify "gid://shopify/Order/123". */
+export const idOf = (v: unknown): string | null => {
+  const s = typeof v === "number" && Number.isSafeInteger(v) ? String(v) : typeof v === "string" ? v.trim() : typeof v === "bigint" ? String(v) : "";
+  const last = s.startsWith("gid://") ? s.slice(s.lastIndexOf("/") + 1) : s;
+  return /^[A-Za-z0-9_-]{1,64}$/.test(last) ? last : null;
+};
+/** One second before a change time, in the same ISO form. */
+export const secondBefore = (iso: string): string => {
+  const t = new Date(iso).getTime();
+  return Number.isNaN(t) ? iso : new Date(t - 1000).toISOString();
+};
+/** A product page on the shop's own site, when the owner gave its address. */
+export const productPage = (storefront: string | undefined, handle: unknown) => (storefront && typeof handle === "string" && handle ? `${storefront.replace(/\/+$/, "")}/products/${encodeURIComponent(handle)}` : null);
+
+/** HTTPS, or plain HTTP on this machine for development. No trailing slash. */
+export function webAddress(input: string, example: string): { ok: true; url: URL } | { ok: false; error: string } {
+  const bad = { ok: false as const, error: `Enter your shop's address, for example ${example}.` };
+  const raw = String(input ?? "").trim();
+  if (!raw || /\s/.test(raw)) return bad;
+  let u: URL;
+  try {
+    u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return bad;
+  }
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (!local && !u.hostname.includes(".")) return bad;
+  if (u.protocol !== "https:" && !local) return { ok: false, error: "The shop's address must start with https://." };
+  if (u.username || u.password) return bad;
+  return { ok: true, url: u };
+}
+
+/** A JSON call with the shop's own words for what went wrong. */
+export async function shopFetch(url: string | URL, init: RequestInit & { timeoutMs?: number }, words: { refused: string; notShop: string; unreachable?: string }): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 45_000), cache: "no-store" });
+  } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
+    throw new ShopError(words.unreachable ?? "Could not reach the shop. Check the address.");
+  }
+  if (res.status === 401 || res.status === 403) throw new ShopError(words.refused);
+  if (res.status === 404) throw new ShopError(words.notShop);
+  if (res.status === 429) throw new ShopError("The shop asked Inboxmill to slow down. It tries again by itself.");
+  if (!res.ok) throw new ShopError(`The shop answered with an error (${res.status}).`);
+  try {
+    return await res.json();
+  } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
+    throw new ShopError(words.notShop);
+  }
+}

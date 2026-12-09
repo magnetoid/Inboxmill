@@ -1,0 +1,223 @@
+// Shopify through the Admin GraphQL API. The owner makes an app for their own store in Shopify's Dev Dashboard
+// and pastes its client ID and secret: Inboxmill asks for a token with them (it lasts a day), and Shopify signs
+// webhooks with the same secret.
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { normalizeEmail } from "@/lib/contacts/service";
+import type { OrderItem } from "@/db/schema";
+import { cents, idOf, quantity, secondBefore, ShopError, shopFetch, text, TOO_SLOW, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+
+const VERSION = () => process.env.SHOPIFY_API_VERSION || "2026-10";
+const REFUSED = "Shopify refused this client ID and secret. Check them in the app's settings in the Dev Dashboard.";
+const NOT_SHOPIFY = "That address did not answer like a Shopify shop. Use the address that ends in .myshopify.com.";
+const NO_ACCESS = "The Shopify app may not read this. Give it the read_products and read_orders access scopes (and read_all_orders for orders older than 60 days), then release a new version.";
+const TOPICS = ["ORDERS_CREATE", "ORDERS_UPDATED", "ORDERS_DELETE", "PRODUCTS_CREATE", "PRODUCTS_UPDATE", "PRODUCTS_DELETE"] as const;
+
+function normalizeUrl(input: string): { ok: true; url: string } | { ok: false; error: string } {
+  const raw = String(input ?? "").trim();
+  const a = webAddress(/^[a-z0-9][a-z0-9-]*$/i.test(raw) ? `${raw}.myshopify.com` : raw, "your-shop.myshopify.com");
+  if (!a.ok) return a;
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(a.url.hostname);
+  if (!local && !a.url.hostname.endsWith(".myshopify.com")) return { ok: false, error: "Use your shop's address that ends in .myshopify.com. You find it in Shopify under Settings → Domains." };
+  return { ok: true, url: a.url.origin };
+}
+
+const tg = globalThis as unknown as { __inboxmillShopifyTokens?: Map<string, { token: string; until: number }> };
+const tokens = (tg.__inboxmillShopifyTokens ??= new Map());
+
+async function token(k: ShopKeys, fresh = false): Promise<string> {
+  const id = `${k.url}|${k.key}|${createHmac("sha256", "inboxmill-token-cache").update(k.secret).digest("base64url")}`;
+  const have = tokens.get(id);
+  if (have && !fresh && have.until > Date.now()) return have.token;
+  let res: Response;
+  try {
+    res = await fetch(`${k.url}/admin/oauth/access_token`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      body: new URLSearchParams({ grant_type: "client_credentials", client_id: k.key, client_secret: k.secret }),
+      signal: AbortSignal.timeout(30_000),
+      cache: "no-store",
+    });
+  } catch (e) {
+    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
+    throw new ShopError("Could not reach the shop. Check the address.");
+  }
+  if (res.status === 404) throw new ShopError(NOT_SHOPIFY);
+  if (res.status >= 400 && res.status < 500) throw new ShopError(REFUSED);
+  if (!res.ok) throw new ShopError(`The shop answered with an error (${res.status}).`);
+  const body = (await res.json().catch(() => null)) as { access_token?: unknown; expires_in?: unknown } | null;
+  if (!body || typeof body.access_token !== "string") throw new ShopError(NOT_SHOPIFY);
+  const life = typeof body.expires_in === "number" ? body.expires_in : 86_399;
+  tokens.set(id, { token: body.access_token, until: Date.now() + Math.max(60, life - 300) * 1000 });
+  return body.access_token;
+}
+
+type GqlError = { message?: string; extensions?: { code?: string } };
+async function gql<T>(k: ShopKeys, query: string, variables: Record<string, unknown> = {}, retried = false): Promise<T> {
+  const t = await token(k, retried);
+  let body: { data?: T; errors?: GqlError[] | string };
+  try {
+    body = (await shopFetch(
+      `${k.url}/admin/api/${VERSION()}/graphql.json`,
+      { method: "POST", headers: { "content-type": "application/json", accept: "application/json", "x-shopify-access-token": t }, body: JSON.stringify({ query, variables }) },
+      { refused: "REFUSED", notShop: NOT_SHOPIFY },
+    )) as typeof body;
+  } catch (e) {
+    // The token ran out early: ask for a new one, once.
+    if (e instanceof ShopError && e.message === "REFUSED") {
+      if (!retried) return gql<T>(k, query, variables, true);
+      throw new ShopError(REFUSED);
+    }
+    throw e;
+  }
+  const errors = Array.isArray(body?.errors) ? body.errors : body?.errors ? [{ message: String(body.errors) }] : [];
+  if (errors.length) {
+    if (errors.some((x) => x.extensions?.code === "ACCESS_DENIED")) throw new ShopError(NO_ACCESS);
+    if (errors.some((x) => x.extensions?.code === "THROTTLED")) throw new ShopError("Shopify asked Inboxmill to slow down. It tries again by itself.");
+    throw new ShopError(`Shopify answered with an error: ${String(errors[0].message ?? "unknown").slice(0, 200)}`);
+  }
+  if (!body?.data) throw new ShopError(NOT_SHOPIFY);
+  return body.data;
+}
+
+/** Shopify's payment words, in WooCommerce's: paid orders count, the rest do not. */
+function statusOf(financial: unknown, cancelledAt: unknown): string {
+  if (cancelledAt) return "cancelled";
+  const f = String(financial ?? "").toLowerCase();
+  return ({ paid: "processing", partially_refunded: "processing", refunded: "refunded", voided: "cancelled", pending: "pending", authorized: "on-hold", partially_paid: "on-hold", expired: "failed" } as Record<string, string>)[f] ?? "pending";
+}
+const productStatus = (s: unknown) => ({ active: "publish", draft: "draft", archived: "archived", unlisted: "private" })[String(s ?? "").toLowerCase()] ?? "draft";
+const page = (k: ShopKeys, handle: unknown) => (typeof handle === "string" && handle ? `${(k.storefront || k.url).replace(/\/+$/, "")}/products/${encodeURIComponent(handle)}` : null);
+
+type GNode = Record<string, unknown>;
+const money = (v: unknown) => (v as { shopMoney?: { amount?: unknown; currencyCode?: unknown } } | null)?.shopMoney;
+
+function productFromGraph(n: GNode, k: ShopKeys): ShopProduct | null {
+  const id = idOf(n.id);
+  if (!id) return null;
+  const v = ((n.variants as { nodes?: GNode[] } | null)?.nodes ?? [])[0];
+  const image = (n.featuredMedia as { preview?: { image?: { url?: unknown } } } | null)?.preview?.image?.url;
+  return { externalId: id, name: text(n.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: webUrl(n.onlineStoreUrl) ?? page(k, n.handle), image: webUrl(image), status: productStatus(n.status) };
+}
+function orderFromGraph(n: GNode): ShopOrder | null {
+  const id = idOf(n.id);
+  const placedAt = when(n.createdAt);
+  const total = money(n.totalPriceSet);
+  const totalCents = cents(total?.amount);
+  if (!id || !placedAt || totalCents === null) return null;
+  const items: OrderItem[] = ((n.lineItems as { nodes?: GNode[] } | null)?.nodes ?? []).slice(0, 200).map((i) => ({
+    productId: idOf((i.product as { id?: unknown } | null)?.id) ?? "",
+    name: text(i.name, 300) ?? "",
+    sku: text(i.sku, 200) ?? undefined,
+    quantity: quantity(i.quantity),
+    totalCents: cents(money(i.originalTotalSet)?.amount) ?? 0,
+  }));
+  return { externalId: id, number: text(n.name, 60) ?? id, email: normalizeEmail(String(n.email ?? "")), status: statusOf(n.displayFinancialStatus, n.cancelledAt), totalCents, currency: text(total?.currencyCode, 3)?.toUpperCase() ?? "USD", placedAt, items };
+}
+
+/** Webhooks carry the REST shape of an order or a product. */
+const restId = (r: Record<string, unknown>) => idOf(r.admin_graphql_api_id) ?? idOf(r.id);
+function productFromRest(r: Record<string, unknown>, k: ShopKeys): ShopProduct | null {
+  const id = restId(r);
+  if (!id) return null;
+  const v = (Array.isArray(r.variants) ? (r.variants as GNode[]) : [])[0];
+  const image = (r.image as { src?: unknown } | null)?.src ?? (Array.isArray(r.images) ? (r.images as { src?: unknown }[])[0]?.src : undefined);
+  return { externalId: id, name: text(r.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: page(k, r.handle), image: webUrl(image), status: productStatus(r.status) };
+}
+function orderFromRest(r: Record<string, unknown>): ShopOrder | null {
+  const id = restId(r);
+  const placedAt = when(r.created_at);
+  const totalCents = cents(r.total_price);
+  if (!id || !placedAt || totalCents === null) return null;
+  const items: OrderItem[] = (Array.isArray(r.line_items) ? (r.line_items as GNode[]) : []).slice(0, 200).map((i) => ({
+    productId: idOf(i.product_id) ?? "",
+    name: text(i.title ?? i.name, 300) ?? "",
+    sku: text(i.sku, 200) ?? undefined,
+    quantity: quantity(i.quantity),
+    totalCents: Math.round((cents(i.price) ?? 0) * quantity(i.quantity)),
+  }));
+  return { externalId: id, number: text(r.name, 60) ?? id, email: normalizeEmail(String(r.email ?? r.contact_email ?? "")), status: statusOf(r.financial_status, r.cancelled_at), totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "USD", placedAt, items };
+}
+
+const QUERIES = {
+  products: `query($first: Int!, $after: String, $query: String) { products(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
+    nodes { id title handle status onlineStoreUrl updatedAt featuredMedia { preview { image { url } } } variants(first: 1) { nodes { price sku } } }
+    pageInfo { hasNextPage endCursor } } }`,
+  orders: `query($first: Int!, $after: String, $query: String) { orders(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
+    nodes { id name email createdAt updatedAt displayFinancialStatus cancelledAt totalPriceSet { shopMoney { amount currencyCode } }
+      lineItems(first: 25) { nodes { name sku quantity product { id } originalTotalSet { shopMoney { amount } } } } }
+    pageInfo { hasNextPage endCursor } } }`,
+};
+type Page = { nodes: GNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+
+export const shopify: ShopConnector = {
+  platform: "shopify",
+  label: "Shopify",
+  // A query may cost at most 1000 points, and a connection costs its size times its nodes: 10 orders of 25 lines, or 50 products.
+  pageSize: { products: 50, orders: 10 },
+  normalizeUrl,
+  async check(k) {
+    // Asking for a new token is what proves the secret is right.
+    await token(k, true);
+    const d = await gql<{ shop?: { currencyCode?: unknown } }>(k, "query { shop { currencyCode } }");
+    const c = d.shop?.currencyCode;
+    return { currency: typeof c === "string" && /^[A-Z]{3}$/.test(c) ? c : "USD" };
+  },
+  async list(k, kind, { cursor, offset, limit }) {
+    const query = cursor ? `updated_at:>='${secondBefore(cursor)}'` : null;
+    // Shopify pages with cursors, not numbers: walk to the page asked for. Only many changes in one second need this.
+    let after: string | null = null;
+    for (let skipped = 0; skipped < offset; skipped += limit) {
+      const skip: Page = (await gql<Record<string, Page>>(k, QUERIES[kind], { first: limit, after, query }))[kind];
+      if (!skip.pageInfo.hasNextPage) return [];
+      after = skip.pageInfo.endCursor;
+    }
+    const p: Page | undefined = (await gql<Record<string, Page>>(k, QUERIES[kind], { first: limit, after, query }))[kind];
+    if (!p || !Array.isArray(p.nodes)) throw new ShopError(NOT_SHOPIFY);
+    return p.nodes.map((n) => ({ item: kind === "products" ? productFromGraph(n, k) : orderFromGraph(n), modified: typeof n.updatedAt === "string" ? n.updatedAt : "" }));
+  },
+  webhooks: {
+    async register(k, url) {
+      try {
+        for (const topic of TOPICS) {
+          const d = await gql<{ webhookSubscriptionCreate?: { userErrors?: { message?: string }[] } }>(
+            k,
+            `mutation($topic: WebhookSubscriptionTopic!, $webhookSubscription: WebhookSubscriptionInput!) {
+              webhookSubscriptionCreate(topic: $topic, webhookSubscription: $webhookSubscription) { webhookSubscription { id } userErrors { field message } } }`,
+            { topic, webhookSubscription: { uri: url } },
+          );
+          const errors = d.webhookSubscriptionCreate?.userErrors ?? [];
+          if (errors.some((e) => !/already been taken/i.test(String(e.message)))) return false;
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    secret: (k) => k.secret,
+    verify(raw, headers, secret) {
+      const sig = headers.get("x-shopify-hmac-sha256");
+      if (!sig) return false;
+      const want = Buffer.from(createHmac("sha256", secret).update(raw).digest("base64"));
+      const given = Buffer.from(sig.trim());
+      return given.length === want.length && timingSafeEqual(given, want);
+    },
+    parse(headers, body, k) {
+      // Every store the app is installed on signs with the same secret: believe only the connected one.
+      if (headers.get("x-shopify-shop-domain") !== new URL(k.url).hostname) return null;
+      const topic = headers.get("x-shopify-topic") ?? "";
+      const kind = topic.startsWith("orders/") ? "order" : topic.startsWith("products/") ? "product" : null;
+      if (!kind || !body || typeof body !== "object") return null;
+      const r = body as Record<string, unknown>;
+      if (topic.endsWith("/delete")) {
+        const id = restId(r);
+        return id ? { kind, remove: id } : null;
+      }
+      if (kind === "order") {
+        const item = orderFromRest(r);
+        return item ? { kind, item } : null;
+      }
+      const item = productFromRest(r, k);
+      return item ? { kind, item } : null;
+    },
+  },
+};

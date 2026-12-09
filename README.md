@@ -67,7 +67,7 @@ Contacts, tags, custom fields and CSV import. Filter on orders, money spent, pro
 <td valign="top">
 
 ### Shop connection
-WooCommerce products and orders, kept up to date. See what each contact bought and what each campaign earned.
+WooCommerce, Shopify, Vendure or Medusa: products and orders, kept up to date. See what each contact bought and what each campaign earned.
 
 </td>
 <td valign="top">
@@ -176,7 +176,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 1. **Connect a mail provider.** Settings → **Mail provider** → **Connect a provider**. Choose SMTP, Amazon SES, Postmark, Resend, Mailgun or SendGrid, enter the key and a from address, then press **Send a test email to me**. → [Mail providers](docs/mail-providers.md)
 2. **Check your sending domain.** Settings → **Sending domains** → **Add a domain**. Fix what the SPF, DKIM and DMARC checks report, so your mail does not land in spam. → [Sending domains](docs/mail-providers.md#sending-domains)
 3. **Bring in your contacts.** Audience → **Import CSV**. Upload a CSV of up to 20 MB and choose which column is which. Importing the same file again updates people instead of doubling them.
-4. **Connect your shop.** Settings → **Shop** → **Connect a shop**, with a WooCommerce REST API key. Orders and products then show on each contact's page and in filters. → [Shop](docs/shop.md)
+4. **Connect your shop.** Settings → **Shop** → **Connect a shop**, with a WooCommerce key, a Shopify app, or a Vendure or Medusa API key. Orders and products then show on each contact's page and in filters. → [Shop](docs/shop.md)
 5. **Put a signup form on your site.** Forms → **New form**, then paste one script tag into your shop's pages. → [Forms and tracking](docs/website.md)
 
    ```html
@@ -212,7 +212,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 | Guide | What it covers |
 |---|---|
 | [Mail providers and sending domains](docs/mail-providers.md) | SMTP, Amazon SES, Postmark, Resend, Mailgun, SendGrid, bounce reports, DNS checks |
-| [Connecting your shop](docs/shop.md) | WooCommerce, what counts as an order, revenue per campaign, segments |
+| [Connecting your shop](docs/shop.md) | WooCommerce, Shopify, Vendure and Medusa, what counts as an order, revenue per campaign, segments |
 | [Campaigns](docs/campaigns.md) | The three steps, test sends, topics, A/B tests, SMS and WhatsApp campaigns, CSV export |
 | [Flows](docs/flows.md) | Triggers, steps, turning on and pausing |
 | [SMS, WhatsApp and browser notifications](docs/channels.md) | Twilio, consent per channel, quiet hours, web push |
@@ -256,8 +256,7 @@ The endpoints are listed at `/api/v1/openapi.json`. See the [API guide](docs/api
 Inboxmill is at version 0.1 and under active development.
 
 - **One owner account.** Team accounts are planned.
-- **WooCommerce** is the only shop today. Shopify, Vendure and Medusa are planned.
-- **Not yet tried with real accounts:** social posting through Zernio, and sending through Postmark, Resend, Mailgun and SendGrid. They are tested against stand-in servers only.
+- **Not yet tried with real accounts:** social posting through Zernio, sending through Postmark, Resend, Mailgun and SendGrid, and the Shopify, Vendure and Medusa shops. They are tested against stand-in servers only.
 - **Preview panels.** A few panels carry a **Preview** mark and show made-up data for an invented tea shop: the suggestions on Home and the predictions sample on Audience.
 
 ## Development

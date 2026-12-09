@@ -2,12 +2,18 @@
 
 <img src="screenshots/settings-shop.png" alt="The shop panel in Settings" width="820" />
 
-Settings → **Shop** → **Connect a shop**. Today this works with WooCommerce.
+Settings → **Shop** → **Connect a shop**, then choose what your shop runs on. Secrets are stored encrypted and never shown again.
 
-1. In your shop, open WooCommerce → Settings → Advanced → REST API and add a key with **Read/Write** access. Inboxmill only reads products and orders. It needs write access once, to ask the shop to report new orders.
-2. Enter your shop's address (it must start with `https://`), the consumer key and the consumer secret. The secret is stored encrypted and never shown again.
+| Shop | What you paste | Where you find it | New orders arrive |
+| --- | --- | --- | --- |
+| **WooCommerce** | Shop address (`https://…`), consumer key, consumer secret | WooCommerce → Settings → Advanced → REST API → add a key with **Read/Write** access. Inboxmill only reads; it needs write access once, to ask the shop to report new orders. | At once |
+| **Shopify** | Address ending in `.myshopify.com`, client ID, client secret | In Shopify's [Dev Dashboard](https://dev.shopify.com/dashboard/), in your store's organisation, create an app with the access scopes `read_products`, `read_orders` and (for orders older than 60 days) `read_all_orders`. Release it and install it on your store. The client ID and secret are in the app's settings. | At once |
+| **Vendure** | Admin API address, API key, your shop's website (optional) | Vendure 3.6 or newer, with `'api-key'` in `authOptions.tokenMethod`. Dashboard → Settings → API Keys, with a role that may read the catalog and orders. | Within 15 minutes |
+| **Medusa** (v2) | Medusa server address, secret API key, your shop's website (optional) | Medusa admin → Settings → Secret API Keys. | Within 15 minutes |
 
-Inboxmill then copies your products and orders. After that the shop reports new and changed orders itself, and Inboxmill checks every 15 minutes for anything it missed. If your shop cannot reach Inboxmill (for example while you try it on your own computer), the 15-minute check does all the work.
+Inboxmill then copies your products and orders, and checks every 15 minutes for anything new or changed. WooCommerce and Shopify also report changes themselves. If your shop cannot reach Inboxmill (for example while you try it on your own computer), the 15-minute check does all the work. Vendure and Medusa products link to your shop's website followed by `/products/` and the product's handle, so give that address if you want product blocks in emails to link anywhere.
+
+Each shop's order states are read the same way: an order is **paid for** when Shopify says paid (or partly refunded), Vendure says its payment is settled, shipped or delivered, or Medusa says its payment was captured. Open carts are not orders. Vendure and Medusa do not tell Inboxmill when a product is deleted, so a deleted product stays listed until you disconnect.
 
 What you should know:
 

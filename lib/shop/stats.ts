@@ -21,6 +21,7 @@ export async function shopOverview(days = 30) {
   return {
     connected: !!shop,
     url: shop?.url ?? null,
+    platform: shop?.kind ?? "woocommerce",
     currency: shop?.currency ?? "EUR",
     webhooks: shop?.webhooks ?? false,
     lastSyncAt: shop?.lastSyncAt ?? null,
