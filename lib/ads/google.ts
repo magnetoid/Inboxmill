@@ -97,14 +97,24 @@ export function googleClient(customer: string, secret: string): AdsClient {
   const send = async (verb: "ingest" | "remove", listId: string, hashes: string[], done: Done) => {
     for (let i = 0; i < hashes.length; i += 10_000) {
       const batch = hashes.slice(i, i + 10_000);
-      await call(`/audienceMembers:${verb}`, { method: "POST", json: members(verb, listId, batch) });
-      await done(batch);
+      const r = await call<{ requestId?: string }>(`/audienceMembers:${verb}`, { method: "POST", json: members(verb, listId, batch) });
+      // Taken is not done: Google works on it later, and says how it went when asked with this id.
+      await done(batch, typeof r?.requestId === "string" ? r.requestId : null);
     }
   };
   return {
     platform: "google",
     account: customer,
     hash: googleHash,
+    // Google keeps a member for at most 540 days unless sent again.
+    refreshDays: 30,
+    async check(requestId) {
+      const r = await call<{ requestStatusPerDestination?: { requestStatus?: string }[] }>("/requestStatus:retrieve", { query: { requestId } });
+      const all = (r.requestStatusPerDestination ?? []).map((d) => d.requestStatus);
+      if (all.length && all.every((s) => s === "SUCCESS")) return "done";
+      if (all.some((s) => s === "FAILED" || s === "PARTIAL_SUCCESS")) return "failed";
+      return "waiting";
+    },
     async findList(marker) {
       const r = await call<{ userLists?: { id?: string; name?: string; description?: string }[] }>(`/${account}/userLists`, { query: { pageSize: "1000" } });
       const found = r.userLists?.find((x) => x.description?.includes(marker));

@@ -47,7 +47,8 @@ export function metaClient(account: string, token: string): AdsClient {
         query: remove ? { method: "DELETE" } : {},
         json: { payload: { schema: "EMAIL_SHA256", data }, session: { ...session, batch_seq: n, last_batch_flag: i + 10_000 >= hashes.length } },
       });
-      await done(batch);
+      // Meta answers once it has the batch: nothing to ask about later.
+      await done(batch, null);
     }
   };
   return {

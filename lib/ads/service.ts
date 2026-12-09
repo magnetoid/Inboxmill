@@ -1,6 +1,6 @@
 // Ad audiences: a saved filter kept in step with a list in an ad account. Only subscribed people are sent,
 // as hashed emails. Each audience is approved by the owner; an agent can only ask.
-import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db, type Tx } from "@/db";
 import { adAudienceMembers, adAudiences, agentKeys, approvals, contacts } from "@/db/schema";
@@ -185,10 +185,58 @@ async function knownHashes(id: string): Promise<Set<string>> {
   const out = new Set<string>();
   let after = "";
   for (;;) {
-    const rows = await db.select({ hash: adAudienceMembers.hash }).from(adAudienceMembers).where(and(eq(adAudienceMembers.audienceId, id), gt(adAudienceMembers.hash, after))).orderBy(asc(adAudienceMembers.hash)).limit(20_000);
+    const rows = await db
+      .select({ hash: adAudienceMembers.hash })
+      .from(adAudienceMembers)
+      .where(and(eq(adAudienceMembers.audienceId, id), eq(adAudienceMembers.removing, false), gt(adAudienceMembers.hash, after)))
+      .orderBy(asc(adAudienceMembers.hash))
+      .limit(20_000);
     for (const r of rows) out.add(r.hash);
     if (rows.length < 20_000) return out;
     after = rows[rows.length - 1].hash;
+  }
+}
+
+/** Hashes of members that pass `where`, read in pages. */
+async function membersWhere(id: string, where: SQL): Promise<string[]> {
+  const out: string[] = [];
+  let after = "";
+  for (;;) {
+    const rows = await db.select({ hash: adAudienceMembers.hash }).from(adAudienceMembers).where(and(eq(adAudienceMembers.audienceId, id), where, gt(adAudienceMembers.hash, after))).orderBy(asc(adAudienceMembers.hash)).limit(20_000);
+    out.push(...rows.map((r) => r.hash));
+    if (rows.length < 20_000) return out;
+    after = rows[rows.length - 1].hash;
+  }
+}
+
+/** A request Google still says nothing about after this long is sent again: sending twice does no harm. */
+const GIVE_UP_MS = 2 * 86400_000;
+
+/**
+ * Asks how the batches a network took earlier turned out. A failed addition is forgotten, so it is added again;
+ * a failed removal stays marked, so it is sent again; one still being worked on is left alone.
+ */
+async function reconcile(id: string, client: AdsClient): Promise<void> {
+  if (!client.check) return;
+  const pending = await db
+    .select({ requestId: adAudienceMembers.requestId, removing: adAudienceMembers.removing, sentAt: sql<Date>`min(${adAudienceMembers.sentAt})`.mapWith((v) => new Date(v)) })
+    .from(adAudienceMembers)
+    .where(and(eq(adAudienceMembers.audienceId, id), isNotNull(adAudienceMembers.requestId)))
+    .groupBy(adAudienceMembers.requestId, adAudienceMembers.removing);
+  for (const p of pending) {
+    let state: "done" | "failed" | "waiting";
+    try {
+      state = await client.check(p.requestId!);
+    } catch (e) {
+      if (!(e instanceof ServiceError)) throw e;
+      // Google no longer knows the request: send it again to be sure.
+      state = e.status === 404 ? "failed" : "waiting";
+    }
+    if (state === "waiting" && Date.now() - p.sentAt.getTime() > GIVE_UP_MS) state = "failed";
+    if (state === "waiting") continue;
+    const these = and(eq(adAudienceMembers.audienceId, id), eq(adAudienceMembers.requestId, p.requestId!), eq(adAudienceMembers.removing, p.removing));
+    if (state === "done") await (p.removing ? db.delete(adAudienceMembers).where(these) : db.update(adAudienceMembers).set({ requestId: null }).where(these));
+    else await (p.removing ? db.update(adAudienceMembers).set({ requestId: null }).where(these) : db.delete(adAudienceMembers).where(these));
   }
 }
 
@@ -225,6 +273,7 @@ export async function syncAudience(id: string): Promise<R> {
       remoteId = (await client.findList(marker)) ?? (await client.createList(a.name, marker));
       await db.update(adAudiences).set({ remoteId }).where(eq(adAudiences.id, id));
     }
+    await reconcile(id, client);
     const now = await currentHashes(a, client.hash);
     const known = await knownHashes(id);
     // Taken out of the sets as they are compared, so the big lists are not held twice.
@@ -232,19 +281,41 @@ export async function syncAudience(id: string): Promise<R> {
     for (const h of known) if (!now.has(h)) gone.push(h);
     const fresh: string[] = [];
     for (const h of now) if (!known.has(h)) fresh.push(h);
+    // Removals that failed are sent again, unless the person matches again (then they are among the fresh).
+    const retry = (await membersWhere(id, and(eq(adAudienceMembers.removing, true), isNull(adAudienceMembers.requestId))!)).filter((h) => !now.has(h));
+    // Members the network forgets after a while are sent again before then.
+    const stale = client.refreshDays
+      ? (await membersWhere(id, and(eq(adAudienceMembers.removing, false), isNull(adAudienceMembers.requestId), lt(adAudienceMembers.sentAt, new Date(Date.now() - client.refreshDays * 86400_000)))!)).filter((h) => now.has(h))
+      : [];
     const members = now.size;
     known.clear();
     now.clear();
-    if (gone.length)
-      await client.remove(remoteId, gone, async (part) => {
-        for (const small of chunks(part, 1000)) await db.delete(adAudienceMembers).where(and(eq(adAudienceMembers.audienceId, id), inArray(adAudienceMembers.hash, small)));
+    const these = (part: string[]) => and(eq(adAudienceMembers.audienceId, id), inArray(adAudienceMembers.hash, part));
+    const out = [...gone, ...retry];
+    if (out.length)
+      await client.remove(remoteId, out, async (part, requestId) => {
+        for (const small of chunks(part, 1000))
+          if (requestId) await db.update(adAudienceMembers).set({ removing: true, requestId, sentAt: new Date() }).where(these(small));
+          else await db.delete(adAudienceMembers).where(these(small));
         await stillSyncing(id);
       });
-    if (fresh.length)
-      await client.add(remoteId, fresh, async (part) => {
-        await stillSyncing(id);
-        for (const small of chunks(part, 1000)) await db.insert(adAudienceMembers).values(small.map((hash) => ({ audienceId: id, hash }))).onConflictDoNothing();
-      });
+    // What the network took is written down first, then a pause is heeded: who leaves while paused is taken out later.
+    const record = async (part: string[], requestId: string | null) => {
+      try {
+        for (const small of chunks(part, 1000))
+          await db
+            .insert(adAudienceMembers)
+            .values(small.map((hash) => ({ audienceId: id, hash, requestId })))
+            .onConflictDoUpdate({ target: [adAudienceMembers.audienceId, adAudienceMembers.hash], set: { removing: false, requestId, sentAt: new Date() } });
+      } catch (e) {
+        // Deleted meanwhile: there is nothing left to write it on.
+        if (((e as { cause?: { code?: string } }).cause?.code ?? (e as { code?: string }).code) === "23503") throw new Stopped();
+        throw e;
+      }
+      await stillSyncing(id);
+    };
+    if (fresh.length) await client.add(remoteId, fresh, record);
+    if (stale.length) await client.add(remoteId, stale, record);
     const remote = await client.describe(remoteId).catch(() => a.remote);
     await db.update(adAudiences).set({ syncedAt: new Date(), members, added: fresh.length, removed: gone.length, remote, lastError: null }).where(eq(adAudiences.id, id));
     return { ok: true };

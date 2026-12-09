@@ -71,7 +71,12 @@ export async function startFakeGoogle() {
     allowed: true,
     lists: new Map<string, Set<string>>(),
     descriptions: new Map<string, string>(),
-    calls: [] as { verb: string; list: string; rows: number; body: any }[],
+    calls: [] as { verb: string; list: string; rows: number; body: any; requestId: string }[],
+    /** How the next upload or removal turns out once Google works on it: it is taken either way. */
+    outcome: "SUCCESS" as "SUCCESS" | "FAILED" | "PARTIAL_SUCCESS" | "PROCESSING",
+    statuses: new Map<string, string>(),
+    /** Work held back while PROCESSING, done when the status is set to SUCCESS. */
+    held: new Map<string, () => void>(),
     tokens: 0,
   };
   const TOKEN = "ya29.fake";
@@ -104,9 +109,21 @@ export async function startFakeGoogle() {
       const members = req.body.audienceMembers ?? [];
       if (members.length > 10_000 || req.body.encoding !== "HEX") return { status: 400, body: { error: { message: "Bad members", status: "INVALID_ARGUMENT" } } };
       if (verb === "ingest" && req.body.termsOfService?.customerMatchTermsOfServiceStatus !== "ACCEPTED") return { status: 400, body: { error: { message: "Terms", status: "INVALID_ARGUMENT" } } };
-      for (const m of members) for (const u of m.userData.userIdentifiers) verb === "ingest" ? list.add(u.emailAddress) : list.delete(u.emailAddress);
-      state.calls.push({ verb, list: d.productDestinationId, rows: members.length, body: req.body });
-      return { body: { requestId: `r${state.calls.length}` } };
+      const requestId = `r${state.calls.length + 1}`;
+      const apply = () => {
+        for (const m of members) for (const u of m.userData.userIdentifiers) verb === "ingest" ? list.add(u.emailAddress) : list.delete(u.emailAddress);
+      };
+      if (state.outcome === "SUCCESS") apply();
+      if (state.outcome === "PROCESSING") state.held.set(requestId, apply);
+      state.statuses.set(requestId, state.outcome);
+      state.outcome = "SUCCESS";
+      state.calls.push({ verb, list: d.productDestinationId, rows: members.length, body: req.body, requestId });
+      return { body: { requestId } };
+    }
+    if (req.method === "GET" && req.path === "/requestStatus:retrieve") {
+      const id = String(req.query.get("requestId"));
+      if (!state.statuses.has(id)) return { status: 404, body: { error: { message: "Request not found", status: "NOT_FOUND" } } };
+      return { body: { requestStatusPerDestination: [{ requestStatus: state.statuses.get(id), audienceMembersIngestionStatus: { userDataIngestionStatus: { recordCount: "1" } } }] } };
     }
     const one = new RegExp(`^${acct}/userLists/(\\d+)$`).exec(req.path);
     if (req.method === "GET" && one && state.lists.has(one[1])) {

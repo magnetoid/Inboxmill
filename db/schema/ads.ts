@@ -1,4 +1,4 @@
-import { index, integer, jsonb, pgTable, primaryKey, text, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, uuid } from "drizzle-orm/pg-core";
 import { createdAt, id, ts } from "./columns";
 import { savedFilters } from "./core";
 
@@ -37,6 +37,15 @@ export const adAudiences = pgTable(
 /** The hashed emails Inboxmill has put in an audience, so the next sync sends only the difference. */
 export const adAudienceMembers = pgTable(
   "ad_audience_members",
-  { audienceId: uuid("audience_id").notNull().references(() => adAudiences.id, { onDelete: "cascade" }), hash: text("hash").notNull() },
-  (t) => [primaryKey({ columns: [t.audienceId, t.hash] })],
+  {
+    audienceId: uuid("audience_id").notNull().references(() => adAudiences.id, { onDelete: "cascade" }),
+    hash: text("hash").notNull(),
+    /** Google takes a batch first and works on it later: the request to ask about, until it says it is done. */
+    requestId: text("request_id"),
+    /** Being taken out: kept until the network says it is out, so a removal that failed is sent again. */
+    removing: boolean("removing").notNull().default(false),
+    /** When it was last sent. Google forgets members after a while, so they are sent again before then. */
+    sentAt: ts("sent_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.audienceId, t.hash] }), index("ad_audience_members_request").on(t.audienceId, t.requestId)],
 );

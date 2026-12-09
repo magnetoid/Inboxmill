@@ -318,6 +318,9 @@ describe("after review", () => {
     meta.state.onBatch = async () => void (await db.update(adAudiences).set({ status: "paused" }).where(eq(adAudiences.id, id)));
     expect(await syncAudience(id)).toMatchObject({ ok: false });
     expect(meta.state.batches).toHaveLength(1);
+    // The batch Meta took is written down before the sync stops, so who leaves while paused is taken out later.
+    expect(await db.select().from(adAudienceMembers).where(eq(adAudienceMembers.audienceId, id))).toHaveLength(10_000);
+    await db.delete(adAudienceMembers).where(eq(adAudienceMembers.audienceId, id));
     meta.state.onBatch = async () => void (await db.delete(adAudiences).where(eq(adAudiences.id, id)));
     await db.update(adAudiences).set({ status: "active" }).where(eq(adAudiences.id, id));
     expect(await syncAudience(id)).toMatchObject({ ok: false });
@@ -333,5 +336,82 @@ describe("after review", () => {
     const { key } = await createKey({ name: "Janus", access: "prepare" });
     const asked = (await createAudience({ platform: "meta", name: "Later", savedFilterId: filterId }, me, key.id)) as { id: string };
     expect(await deleteAudience(asked.id, me)).toMatchObject({ ok: false });
+  });
+});
+
+describe("Google works on batches later", () => {
+  async function googleAudience(n = 1) {
+    await connectGoogle();
+    const ps = await people(n);
+    const filterId = await upsertSavedFilter({ name: "VIPs", filter: tagged("vip") });
+    const id = ((await make("google", "VIPs", filterId)) as { id: string }).id;
+    const [listId] = [...google.state.lists.keys()].slice(-1);
+    return { id, ps, list: () => google.state.lists.get([...google.state.lists.keys()].slice(-1)[0] ?? listId)! };
+  }
+  const rows = (id: string) => db.select().from(adAudienceMembers).where(eq(adAudienceMembers.audienceId, id));
+
+  it("sends an addition again when Google says it failed", async () => {
+    const { id, ps, list } = await googleAudience();
+    google.state.outcome = "FAILED";
+    expect(await syncAudience(id)).toEqual({ ok: true });
+    expect(list().size).toBe(0);
+    expect((await rows(id))[0]).toMatchObject({ requestId: "r1", removing: false });
+    expect(await syncAudience(id)).toEqual({ ok: true });
+    expect([...list()]).toEqual([googleHash(ps[0].email)]);
+    expect((await rows(id))[0]).toMatchObject({ requestId: "r2" });
+    await syncAudience(id);
+    expect((await rows(id))[0].requestId).toBeNull();
+  });
+
+  it("keeps someone who is being taken out until Google says they are out, and sends a failed removal again", async () => {
+    const { id, ps, list } = await googleAudience();
+    await syncAudience(id);
+    await db.update(contacts).set({ status: "unsubscribed" }).where(eq(contacts.id, ps[0].id));
+    google.state.outcome = "FAILED";
+    await syncAudience(id);
+    expect(list().size).toBe(1);
+    expect((await rows(id))[0]).toMatchObject({ removing: true });
+    await syncAudience(id);
+    expect(list().size).toBe(0);
+    expect(await rows(id)).toHaveLength(1);
+    await syncAudience(id);
+    expect(await rows(id)).toHaveLength(0);
+    expect(google.state.calls.filter((c) => c.verb === "remove")).toHaveLength(2);
+  });
+
+  it("waits while Google is still working, without sending the batch again", async () => {
+    const { id, list } = await googleAudience();
+    google.state.outcome = "PROCESSING";
+    await syncAudience(id);
+    await syncAudience(id);
+    expect(google.state.calls.filter((c) => c.verb === "ingest")).toHaveLength(1);
+    expect((await rows(id))[0].requestId).toBe("r1");
+    google.state.held.get("r1")!();
+    google.state.statuses.set("r1", "SUCCESS");
+    await syncAudience(id);
+    expect((await rows(id))[0].requestId).toBeNull();
+    expect(list().size).toBe(1);
+  });
+
+  it("sends Google members again every 30 days so their membership does not run out; Meta keeps them", async () => {
+    const { id } = await googleAudience(2);
+    await syncAudience(id);
+    await syncAudience(id);
+    const before = google.state.calls.length;
+    await syncAudience(id);
+    expect(google.state.calls.length).toBe(before);
+    await db.update(adAudienceMembers).set({ sentAt: new Date(Date.now() - 31 * 86400_000) }).where(eq(adAudienceMembers.audienceId, id));
+    await syncAudience(id);
+    expect(google.state.calls.slice(before).map((c) => [c.verb, c.rows])).toEqual([["ingest", 2]]);
+    expect((await rows(id)).every((r) => Date.now() - r.sentAt.getTime() < 60_000)).toBe(true);
+
+    await connectMeta();
+    const filterId = await upsertSavedFilter({ name: "VIPs 2", filter: tagged("vip") });
+    const mid = ((await make("meta", "VIPs", filterId)) as { id: string }).id;
+    await syncAudience(mid);
+    await db.update(adAudienceMembers).set({ sentAt: new Date(Date.now() - 400 * 86400_000) }).where(eq(adAudienceMembers.audienceId, mid));
+    meta.state.batches = [];
+    await syncAudience(mid);
+    expect(meta.state.batches).toEqual([]);
   });
 });

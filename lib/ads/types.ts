@@ -11,11 +11,16 @@ export type AdsClient = {
   /** Sends in batches as big as the network takes; `done` hears of each batch it took, so it can be written down. */
   add(listId: string, hashes: string[], done: Done): Promise<void>;
   remove(listId: string, hashes: string[], done: Done): Promise<void>;
+  /** For a network that works on a batch after taking it: how that batch turned out. */
+  check?(requestId: string): Promise<"done" | "failed" | "waiting">;
+  /** For a network that forgets members after a while: send each again after this many days. */
+  refreshDays?: number;
   /** What the network says about the list now: its size and whether it can be used. */
   describe(listId: string): Promise<Record<string, unknown>>;
 };
 
-export type Done = (batch: string[]) => Promise<void>;
+/** Hears of each batch the network took, with the request to ask about later if it works on it later. */
+export type Done = (batch: string[], requestId: string | null) => Promise<void>;
 
 export const PLATFORMS = { meta: { label: "Meta (Facebook and Instagram)", kind: "ads_meta" }, google: { label: "Google Ads", kind: "ads_google" } } as const;
 export type Platform = keyof typeof PLATFORMS;

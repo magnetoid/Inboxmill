@@ -39,6 +39,12 @@ and `+tags` removed. Nothing else is sent.
 - Inboxmill remembers the hashes it sent (`audience_members`). Each sync sends who is new and
   removes who left (unsubscribed, bounced, deleted, no longer matching). Diffs, not replace: the same
   for both services, and small after the first night.
+- Google works on a batch after taking it (up to 24 hours). Each member keeps the request id of its batch;
+  the next sync asks `GET /v1/requestStatus:retrieve?requestId=…`. A failed addition is forgotten and sent again;
+  a removal stays marked until Google says it is done, and a failed one is sent again. A request with no answer
+  after two days is sent again (sending twice does no harm).
+- Google forgets a member after at most 540 days, so members are sent again every 30 days.
+- A batch the network took is written down before a pause is heeded, so who leaves while paused is taken out.
 - Syncs run nightly (first round after 03:00 UTC) and when the owner presses "Sync now". Pausing stops
   syncs; deleting stops them and leaves the list in the ad account (said so on screen).
 - An audience under 100 people is still sent, with a note that the networks need more to show ads.
