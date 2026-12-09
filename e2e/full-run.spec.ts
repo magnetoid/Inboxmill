@@ -905,3 +905,64 @@ test("the owner adds a topic, exports contacts, and sends an SMS campaign", asyn
     await twilio.stop();
   }
 });
+
+test("the owner builds an abandoned-cart flow with a yes and a no branch, and a discount code", async ({ page }) => {
+  test.setTimeout(4 * 60_000);
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  await page.goto("/flows");
+  await page.getByRole("button", { name: "New flow" }).first().click();
+  const create = page.getByRole("dialog", { name: "New flow" });
+  await create.getByLabel("Name").fill("Cart reminder");
+  await create.getByLabel("Starts when").selectOption("cart_abandoned");
+  await create.getByLabel("Hours to wait for an order").fill("3");
+  await expect(create.getByText(/come back in for each new cart/)).toBeVisible();
+  await create.getByRole("button", { name: "Create flow" }).click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  await expect(page.getByText("When someone leaves items in their cart for 3 hours")).toBeVisible();
+
+  // A split: VIPs one way, everyone else another
+  await page.getByRole("button", { name: "Add a step" }).click();
+  const step = page.getByRole("dialog", { name: "Add a step" });
+  await step.getByText("Split", { exact: true }).click();
+  await step.getByRole("button", { name: "Add step" }).click();
+  await expect(step).toHaveCount(0);
+  const yes = page.getByRole("list", { name: "Step 1, yes branch" });
+  const no = page.getByRole("list", { name: "Step 1, no branch" });
+  await expect(yes).toBeVisible();
+  await expect(no).toBeVisible();
+
+  // A wait in the no branch, an email in the yes branch
+  await no.getByRole("button", { name: "Add a step" }).click();
+  const inNo = page.getByRole("dialog", { name: "Add a step" });
+  await inNo.getByText("Wait", { exact: true }).click();
+  await inNo.getByLabel("How long").fill("2");
+  await inNo.getByRole("button", { name: "Add step" }).click();
+  await expect(no.getByText("Wait 2 days")).toBeVisible();
+  await yes.getByRole("button", { name: "Add a step" }).click();
+  const inYes = page.getByRole("dialog", { name: "Add a step" });
+  await inYes.getByText("Email", { exact: true }).click();
+  await inYes.getByRole("button", { name: "Add step" }).click();
+  await expect(yes.getByText("Email without a subject yet")).toBeVisible();
+
+  // The email gets a discount code. The shop an earlier test connected is gone, so the code cannot be made yet.
+  await yes.getByRole("link", { name: "Write the email" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  await page.getByLabel("Add a discount code").check();
+  await expect(page.getByText(/made in your shop when you turn the flow on/)).toBeVisible();
+  await page.getByRole("textbox", { name: "Subject", exact: true }).fill("Still thinking? Here is {{coupon}}");
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+  await page.getByRole("button", { name: "3 Review", exact: true }).click();
+  await expect(page.getByText("Discount code", { exact: true })).toBeVisible();
+
+  // Turning it on makes the code first: the shop cannot, so the flow stays off and says which step
+  await page.getByRole("link", { name: "Back to the flow", exact: true }).last().click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByText(/^Step 1, yes branch, step 1: /)).toBeVisible();
+  await expect(page.getByText("Draft", { exact: true })).toBeVisible();
+});

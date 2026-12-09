@@ -48,6 +48,14 @@ describe("website activity", () => {
     expect(await siteSeen()).toMatchObject({ hosts: ["shop.example.com"] });
   });
 
+  it("records carts, with or without the product, and checkouts", async () => {
+    expect(await recordEvent({ visitorId: V, kind: "add_to_cart", url: "https://shop.example.com/teas/sencha", product: { id: "sku-1", name: "Sencha", price: "12.5" } })).toBe(true);
+    expect(await recordEvent({ visitorId: V, kind: "add_to_cart", url: "https://shop.example.com/teas" })).toBe(true);
+    expect(await recordEvent({ visitorId: V, kind: "checkout", url: "https://shop.example.com/checkout", product: { id: "ignored" } })).toBe(true);
+    const rows = await db.select().from(siteEvents).orderBy(siteEvents.createdAt);
+    expect(rows.map((r) => [r.kind, r.product?.id ?? null])).toEqual([["add_to_cart", "sku-1"], ["add_to_cart", null], ["checkout", null]]);
+  });
+
   it("drops what it cannot use", async () => {
     for (const bad of [
       { visitorId: "nope", kind: "page_view", url: "https://shop.example.com/" },

@@ -36,6 +36,16 @@ These go through your Twilio account (Settings → **Text messages and notificat
 - Texts are held between 21:00 and 08:00 in your customers' time zone, and go out one a second.
 - An SMS is billed per part: 160 characters (70 with emoji or other special characters), longer messages in parts of 153 (or 67). The message box counts the parts for you. Say who you are, and how to stop: for example "Reply STOP to opt out".
 
+## Discount codes
+
+Setup → **Add a discount code**: a percentage or a fixed amount off the whole order, valid for 1 to 90 days. Put `{{coupon}}` in the subject, text or a block where the code should show. Tests and previews show `SAMPLE-CODE`.
+
+- The code is made in your connected shop when you send or schedule the campaign, or when you approve an agent's request: not before. For a flow email it is made when you turn the flow on, and has no end date: the flow keeps sending it for months, and each customer can still use it once. If the shop refuses, nothing is sent and you see the shop's reason.
+- Everyone gets the same code, and each customer can use it once. A code per person would mean one shop call for each recipient, and hundreds of codes left in the shop.
+- WooCommerce and Shopify only for now. Shopify needs the app's `write_discounts` access scope.
+- Once made, the code does not change. Copy the campaign to use another one.
+- An email that shows `{{coupon}}` without a code set is not sent.
+
 ## Export contacts
 
 Audience → **Export CSV** downloads every contact. On **Saved filters**, **Export** downloads the contacts that filter keeps (whatever their status). The file has email, name, status, phone, SMS and WhatsApp consent, tags, date added and one column per custom field. Cells that start like a spreadsheet formula get a leading `'`, so opening the file never runs anything.

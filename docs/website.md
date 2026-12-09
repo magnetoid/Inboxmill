@@ -27,7 +27,9 @@ Forms → **Add to your site** gives you one script tag. Paste it into every pag
 
 If your shop needs no consent for this, add `data-consent="granted"` to the script tag and recording starts at once.
 
-What is recorded: page views (address without the part after `?`, and the page title) and product views. A product is read from the page's schema.org `Product` data, which most shop systems add by themselves, or you can send it: `inboxmill.push(["product", { id: "sku-1", name: "Sencha", price: 12.5 }])`. On a site that changes pages without reloading, call `inboxmill.push(["page"])` after each change. Activity is kept for 180 days and shows on each contact's page.
+What is recorded: page views (address without the part after `?`, and the page title) and product views. A product is read from the page's schema.org `Product` data, which most shop systems add by themselves, or you can send it: `inboxmill.push(["product", { id: "sku-1", name: "Sencha", price: 12.5 }])`. On a site that changes pages without reloading, call `inboxmill.push(["page"])` after each change.
+
+Carts, for abandoned-cart flows: on WooCommerce the script notices by itself when something goes into the cart and when the checkout page opens. On any other shop, call `inboxmill.push(["cart", { id: "sku-1", name: "Sencha", price: 12.5 }])` when something is added, and `inboxmill.push(["checkout"])` on the checkout page. Only carts of people Inboxmill knows (who signed up, or came from an email link) can start a flow. Activity is kept for 180 days and shows on each contact's page.
 
 A visitor becomes a known contact when they sign up through a form, or when they click a link in one of your emails that leads to one of your sites.
 

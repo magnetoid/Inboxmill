@@ -5,8 +5,11 @@ import { db } from "@/db";
 import { contacts, customEvents } from "@/db/schema";
 import { normalizeEmail, INVALID_EMAIL } from "@/lib/contacts/service";
 import { contactData, emit } from "./emit";
+import { enterFlows } from "@/lib/flows/enter";
 
 export const KEEP_DAYS = 180;
+/** Only events from the last 7 days start a flow, as with carts and browsing. */
+const FLOW_DAYS = 7;
 const MAX_PROPERTIES_BYTES = 8_000;
 
 export type TrackInput = { email: string; name: string; properties?: Record<string, unknown>; occurredAt?: Date; keyId?: string | null };
@@ -36,6 +39,9 @@ export async function trackEvent(input: TrackInput, now: Date = new Date()): Pro
   }
   const contactId = row.contactId;
   const event: Tracked = { id: row.id, contact_id: row.contactId, name: row.name, occurred_at: row.occurredAt.toISOString() };
+  // A flow that starts on this event takes the person in, once for every time it happens.
+  // An event sent in later, as when an app fills in its history, is not a reason to write to someone now.
+  if (contactId && at.getTime() >= now.getTime() - FLOW_DAYS * 86_400_000) await enterFlows({ type: "event", name }, contactId, `event:${row.id}`);
   await emit("event.tracked", { event: { ...event, email, properties }, contact: contactId ? await contactData(contactId) : null });
   return { ok: true, event };
 }

@@ -2,7 +2,7 @@
 // only the owner switches a flow or a form on, because that is what reaches real people.
 import { z } from "zod";
 import { createFlow, getFlow, LIVE_LOCKED, noteAgentChange, setFlowStatus, updateFlow, type Flow, type StepInput } from "@/lib/flows/service";
-import { describeTrigger, type Trigger } from "@/lib/flows/types";
+import { describeTrigger, type Step, type Trigger } from "@/lib/flows/types";
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { createForm, FORM_KINDS, getForm, listForms, setFormStatus, updateForm, type Form } from "@/lib/site/forms";
 import { getActiveProviderRow } from "@/lib/providers";
@@ -27,30 +27,72 @@ const triggerArg = z
     z.object({ type: z.literal("tag_added"), tag: z.string().trim().min(1).max(100) }),
     z.object({ type: z.literal("order_placed") }),
     z.object({ type: z.literal("no_order"), days: z.number().int().min(1).max(3650) }),
+    z.object({ type: z.literal("cart_abandoned"), hours: z.number().int().min(1).max(72) }),
+    z.object({ type: z.literal("browse_abandoned"), hours: z.number().int().min(1).max(72) }),
+    z.object({ type: z.literal("date"), field: z.string().trim().min(1).max(100), days_before: z.number().int().min(0).max(30).default(0) }),
+    z.object({ type: z.literal("event"), name: z.string().trim().min(1).max(100) }),
   ])
-  .describe('What starts the flow: {"type":"subscribed"}, {"type":"tag_added","tag":"vip"}, {"type":"order_placed"} or {"type":"no_order","days":60}.');
+  .describe(
+    'What starts the flow: {"type":"subscribed"}, {"type":"tag_added","tag":"vip"}, {"type":"order_placed"}, {"type":"no_order","days":60}, ' +
+      '{"type":"cart_abandoned","hours":2} (items left in the cart; needs the site script), {"type":"browse_abandoned","hours":4} (looked at a product, did not buy), ' +
+      '{"type":"date","field":"birthday","days_before":0} (every year on a date in a contact field, YYYY-MM-DD or MM-DD; field "created_at" is the signup anniversary), ' +
+      'or {"type":"event","name":"Started trial"} (a custom event sent to the API). The last four may bring a person in again for each new cart, day, year or event.',
+  );
+/** The trigger as the flow service takes it. */
+const readTrigger = (t: z.infer<typeof triggerArg>): Trigger => (t.type === "date" ? { type: "date", field: t.field, daysBefore: t.days_before } : (t as Trigger));
 
-const stepArg = z.union([
+const leafArg = [
   z.object({ id: z.string().max(60).optional(), type: z.literal("wait"), amount: z.number().int().min(1).max(365), unit: z.enum(["minutes", "hours", "days"]) }),
   z.object({ id: z.string().max(60).optional(), type: z.literal("email"), campaign_id: z.uuid().optional() }),
   z.object({ id: z.string().max(60).optional(), type: z.enum(["sms", "whatsapp"]), text: z.string().trim().min(1).max(1000) }),
   z.object({ id: z.string().max(60).optional(), type: z.literal("push"), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(200), url: z.string().max(1000).regex(/^https?:\/\//i, "The address must start with http:// or https://.") }),
   z.object({ id: z.string().max(60).optional(), type: z.literal("check"), filter: filterArg }),
-]);
+] as const;
+type StepArg = z.infer<(typeof leafArg)[number]> | { id?: string; type: "split"; filter: unknown; yes: StepArg[]; no: StepArg[] };
+/** Branches nest at most three deep, so the schema is written out to that depth instead of being recursive. */
+const stepAt = (depth: number): z.ZodType<StepArg> =>
+  depth === 0
+    ? z.union(leafArg)
+    : z.union([...leafArg, z.object({ id: z.string().max(60).optional(), type: z.literal("split"), filter: filterArg, yes: z.array(stepAt(depth - 1)).max(30), no: z.array(stepAt(depth - 1)).max(30) })]);
+const stepArg = stepAt(3);
+const readStep = (s: StepArg): StepInput =>
+  s.type === "email"
+    ? { id: s.id, type: "email", campaignId: s.campaign_id }
+    : s.type === "check"
+      ? { id: s.id, type: "check", filter: readFilter(s.filter as never) }
+      : s.type === "split"
+        ? { id: s.id, type: "split", filter: readFilter(s.filter as never), yes: s.yes.map(readStep), no: s.no.map(readStep) }
+        : (s as StepInput);
 const STEPS_HELP =
   'The whole list of steps in order; it replaces the current list. Each is one of: {"type":"wait","amount":1,"unit":"days"}, {"type":"email"} (a new empty email is made; write it with update_campaign using the campaign_id you get back; pass that campaign_id again to keep the email), ' +
-  '{"type":"sms","text":"..."}, {"type":"whatsapp","text":"..."}, {"type":"push","title":"...","text":"...","url":"https://..."}, {"type":"check","filter":{...}} (only people matching the filter go on). Pass a step\'s id to keep it as the same step.';
+  '{"type":"sms","text":"..."}, {"type":"whatsapp","text":"..."}, {"type":"push","title":"...","text":"...","url":"https://..."}, {"type":"check","filter":{...}} (only people matching the filter go on), ' +
+  '{"type":"split","filter":{...},"yes":[steps],"no":[steps]} (people matching the filter take the yes branch, others the no branch; both then go on with the step after the split; at most 3 deep). Pass a step\'s id to keep it as the same step.';
 
 const flowOut = (f: Flow) => ({
   id: f.id,
   name: f.name,
   status: f.status,
   trigger: describeTrigger(f.trigger),
-  steps: f.steps.map((s) =>
-    s.type === "wait" ? { id: s.id, type: "wait", amount: s.amount, unit: s.unit } : s.type === "email" ? { id: s.id, type: "email", campaign_id: s.campaignId } : s.type === "check" ? { id: s.id, type: "check", filter: describeFilter(s.filter) } : s.type === "push" ? { id: s.id, type: "push", title: s.title, text: s.text, url: s.url } : { id: s.id, type: s.type, text: s.text },
-  ),
+  steps: f.steps.map(stepOut),
   note: f.status === "live" ? undefined : OWNER_TURNS_ON,
 });
+
+function stepOut(s: Step): Record<string, unknown> {
+  switch (s.type) {
+    case "wait":
+      return { id: s.id, type: "wait", amount: s.amount, unit: s.unit };
+    case "email":
+      return { id: s.id, type: "email", campaign_id: s.campaignId };
+    case "check":
+      return { id: s.id, type: "check", filter: describeFilter(s.filter) };
+    case "split":
+      return { id: s.id, type: "split", filter: describeFilter(s.filter), yes: s.yes.map(stepOut), no: s.no.map(stepOut) };
+    case "push":
+      return { id: s.id, type: "push", title: s.title, text: s.text, url: s.url };
+    default:
+      return { id: s.id, type: s.type, text: s.text };
+  }
+}
 
 const formOut = (f: Form) => ({ id: f.id, name: f.name, kind: f.kind, status: f.status, heading: f.content.heading, text: f.content.text, button: f.content.button, success: f.content.success, ask_first_name: f.content.askFirstName, tags: f.tags, confirm_by_email: f.confirm });
 
@@ -61,7 +103,7 @@ async function plain<T>(fn: () => Promise<T>): Promise<T> {
   } catch (e) {
     if (e instanceof ToolError) throw e;
     if (e instanceof z.ZodError) throw new ToolError(`That input is not accepted: ${e.issues.map((i) => `${i.path.join(".") || "value"}: ${i.message}`).join("; ").slice(0, 400)}`);
-    if (e instanceof Error && (e.message === LIVE_LOCKED || /no longer exists|Connect a mail provider/.test(e.message))) throw new ToolError(e.message === LIVE_LOCKED ? "This flow is live. Pause it with pause_flow to change it; the owner turns it on again." : e.message);
+    if (e instanceof Error && (e.message === LIVE_LOCKED || /no longer exists|Connect a mail provider|Branches can go|at most 60 steps/.test(e.message))) throw new ToolError(e.message === LIVE_LOCKED ? "This flow is live. Pause it with pause_flow to change it; the owner turns it on again." : e.message);
     throw e;
   }
 }
@@ -75,7 +117,7 @@ export const buildTools = [
     input: { name: z.string().trim().min(1).max(200), trigger: triggerArg },
     summary: (a) => `"${a.name}"`,
     async run(a, key) {
-      const f = await plain(() => createFlow({ name: a.name, trigger: a.trigger as Trigger }));
+      const f = await plain(() => createFlow({ name: a.name, trigger: readTrigger(a.trigger) }));
       await noteAgentChange(f.id, key.name);
       return flowOut((await getFlow(f.id))!);
     },
@@ -89,10 +131,8 @@ export const buildTools = [
     summary: (a) => `flow ${a.id}: ${["name", "trigger", "steps"].filter((k) => (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
     async run(a, key) {
       if (!(await getFlow(a.id))) throw new ToolError(NO_FLOW);
-      const steps: StepInput[] | undefined = a.steps?.map((s) =>
-        s.type === "email" ? { id: s.id, type: "email", campaignId: s.campaign_id } : s.type === "check" ? { id: s.id, type: "check", filter: readFilter(s.filter) } : (s as StepInput),
-      );
-      const f = await plain(() => updateFlow(a.id, { name: a.name, trigger: a.trigger as Trigger | undefined, steps }));
+      const steps: StepInput[] | undefined = a.steps?.map(readStep);
+      const f = await plain(() => updateFlow(a.id, { name: a.name, trigger: a.trigger ? readTrigger(a.trigger) : undefined, steps }));
       await noteAgentChange(f.id, key.name);
       return flowOut((await getFlow(f.id))!);
     },

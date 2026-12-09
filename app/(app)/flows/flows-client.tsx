@@ -12,11 +12,31 @@ const KINDS: { type: Trigger["type"]; label: string; hint: string }[] = [
   { type: "tag_added", label: "Someone gets a tag", hint: "Starts when the tag is put on a subscribed person." },
   { type: "order_placed", label: "Someone places an order", hint: "Starts when your connected shop reports a paid order from a subscribed contact." },
   { type: "no_order", label: "Someone has not ordered for a while", hint: "Checked once a night. Starts for subscribed contacts whose last paid order is that old." },
+  { type: "cart_abandoned", label: "Someone leaves items in their cart", hint: "Needs the site script on your shop. Checked every 15 minutes; an order after the cart stops it." },
+  { type: "browse_abandoned", label: "Someone looks at a product and does not buy", hint: "Needs the site script. Not for people who put something in the cart or ordered since. At most once a day." },
+  { type: "date", label: "A date comes round each year", hint: "A birthday or any date in a contact field (YYYY-MM-DD or MM-DD), or the day they signed up. Checked through the day, in UTC." },
+  { type: "event", label: "A custom event happens", hint: "An event your own app sends to the API, for example “Started trial”." },
 ];
+const REPEATS: Partial<Record<Trigger["type"], string>> = { cart_abandoned: "each new cart", browse_abandoned: "each day of browsing", date: "each year", event: "each time the event happens" };
+/** How often a person may go through a flow with this start. */
+export const onceOrAgain = (t: Trigger["type"]) => (REPEATS[t] ? `A person can come back in for ${REPEATS[t]}, but is never in the flow twice at once.` : "A person goes through this flow once.");
 
 /** The choice of what starts a flow. Used when making a flow and when changing its start. */
-export function TriggerFields({ value, onChange, tags }: { value: Trigger; onChange: (t: Trigger) => void; tags: string[] }) {
-  const pick = (type: string) => onChange(type === "tag_added" ? { type, tag: tags[0] ?? "" } : type === "no_order" ? { type, days: 90 } : ({ type } as Trigger));
+export function TriggerFields({ value, onChange, tags, fields = [] }: { value: Trigger; onChange: (t: Trigger) => void; tags: string[]; fields?: string[] }) {
+  const pick = (type: string): void =>
+    onChange(
+      type === "tag_added"
+        ? { type, tag: tags[0] ?? "" }
+        : type === "no_order"
+          ? { type, days: 90 }
+          : type === "cart_abandoned" || type === "browse_abandoned"
+            ? { type, hours: type === "cart_abandoned" ? 2 : 4 }
+            : type === "date"
+              ? { type, field: fields.includes("birthday") ? "birthday" : "created_at", daysBefore: 0 }
+              : type === "event"
+                ? { type, name: "" }
+                : ({ type } as Trigger),
+    );
   return (
     <div className="space-y-3">
       <label className="block text-[13px] font-medium">
@@ -46,12 +66,45 @@ export function TriggerFields({ value, onChange, tags }: { value: Trigger; onCha
           <input type="number" min={1} max={3650} className={`${field} num mt-1`} value={value.days} onChange={(e) => onChange({ type: "no_order", days: Number(e.target.value) })} required />
         </label>
       )}
-      <p className="text-xs text-muted">{KINDS.find((k) => k.type === value.type)!.hint} A person goes through a flow once.</p>
+      {(value.type === "cart_abandoned" || value.type === "browse_abandoned") && (
+        <label className="block text-[13px] font-medium">
+          Hours to wait for an order
+          <input type="number" min={1} max={72} className={`${field} num mt-1`} value={value.hours} onChange={(e) => onChange({ type: value.type, hours: Number(e.target.value) })} required />
+        </label>
+      )}
+      {value.type === "date" && (
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-[13px] font-medium">
+            The date
+            <select className={`${field} mt-1`} value={value.field} onChange={(e) => onChange({ ...value, field: e.target.value })}>
+              <option value="created_at">The day they signed up</option>
+              {fields.map((f) => (
+                <option key={f} value={f}>
+                  Field: {f}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block text-[13px] font-medium">
+            Days before
+            <input type="number" min={0} max={30} className={`${field} num mt-1`} value={value.daysBefore} onChange={(e) => onChange({ ...value, daysBefore: Number(e.target.value) })} required />
+          </label>
+        </div>
+      )}
+      {value.type === "event" && (
+        <label className="block text-[13px] font-medium">
+          Event name
+          <input className={`${field} mt-1`} maxLength={100} value={value.name} onChange={(e) => onChange({ type: "event", name: e.target.value })} placeholder="Started trial" required />
+        </label>
+      )}
+      <p className="text-xs text-muted">
+        {KINDS.find((k) => k.type === value.type)!.hint} {onceOrAgain(value.type)}
+      </p>
     </div>
   );
 }
 
-export function NewFlowButton({ tags }: { tags: string[] }) {
+export function NewFlowButton({ tags, fields = [] }: { tags: string[]; fields?: string[] }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -80,7 +133,7 @@ export function NewFlowButton({ tags }: { tags: string[] }) {
               Name
               <input className={`${field} mt-1`} value={name} onChange={(e) => setName(e.target.value)} placeholder="Welcome" autoFocus required />
             </label>
-            <TriggerFields value={trigger} onChange={setTrigger} tags={tags} />
+            <TriggerFields value={trigger} onChange={setTrigger} tags={tags} fields={fields} />
             {error && (
               <p role="alert" className="text-[13px] text-stamp">
                 {error}

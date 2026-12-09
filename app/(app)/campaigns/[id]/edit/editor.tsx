@@ -11,7 +11,7 @@ import { FilterBuilder } from "@/components/filter-builder";
 import { previewCount } from "@/app/(app)/audience/actions";
 import { saveDraftAction, sendInfoAction, sendTestAction, startCampaignAction, type DraftPatch } from "../../actions";
 import { resolveTheme, type Brand, type ThemePatch } from "@/lib/email/theme";
-import type { AbTest } from "@/db/schema";
+import type { AbTest, CouponSettings } from "@/db/schema";
 import { copyBlock, findBlock, replaceBlock } from "@/lib/email/tree";
 import { missing, newId } from "./blank";
 import { Canvas } from "./canvas";
@@ -33,6 +33,8 @@ type Draft = {
   channel: "email" | "sms" | "whatsapp";
   text: string;
   abTest: AbTest | null;
+  coupon: CouponSettings | null;
+  couponCode: string | null;
 };
 type TopicChoice = { id: string; name: string };
 
@@ -48,6 +50,7 @@ const patchOf = (d: Draft, withBlocks = true): DraftPatch => ({
   topicId: d.topicId,
   text: d.text,
   abTest: d.abTest,
+  coupon: d.coupon,
   ...(withBlocks ? { blocks: d.blocks } : {}),
 });
 type Saved = { id: string; name: string; filter: Filter; count: number };
@@ -61,7 +64,7 @@ const STEP_OF: Record<string, Step> = { setup: 1, design: 2, review: 3 };
 /** Which blocks there are, and in what order. */
 const shape = (blocks: Block[]): string => JSON.stringify(blocks.map((b) => (b.type === "columns" ? [b.id, b.columns.map((x) => x.map((y) => y.id))] : b.id)));
 
-export function Editor({ campaign, savedFilters, fields, brand, flow = null, initialStep, ownerEmail = "", topics = [] }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null; initialStep?: string; ownerEmail?: string; topics?: TopicChoice[] }) {
+export function Editor({ campaign, savedFilters, fields, brand, flow = null, initialStep, ownerEmail = "", topics = [], couponShop = "none" }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null; initialStep?: string; ownerEmail?: string; topics?: TopicChoice[]; couponShop?: CouponShop }) {
   const [d, setD] = useState<Draft>(campaign);
   const [step, setStep] = useState<Step>(STEP_OF[initialStep ?? ""] ?? 1);
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | { error: string }>("saved");
@@ -284,6 +287,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           {!flow && <AbFields value={d.abTest} onChange={(v) => set("abTest", v)} track={track} />}
           </>
           )}
+          <CouponFields value={d.coupon} code={d.couponCode} shop={couponShop} flow={!!flow} onChange={(v) => set("coupon", v)} />
           {flow ? (
             <p className="rounded-xl bg-mist px-3 py-2.5 text-[13px] text-muted">
               This email belongs to the flow <span className="font-medium text-ink">{flow.name}</span>. It goes to each person when they reach its step, so it has no audience of its own.
@@ -451,6 +455,14 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                 )}
                 {!isText && <CheckRow ok label="Preview text" value={d.previewText.trim() || "None: inboxes show the start of the email"} onChange={() => go(1)} />}
                 {!flow && <CheckRow ok label="Send to" value={<>{audienceName}{d.topicId ? `, topic ${topics.find((t) => t.id === d.topicId)?.name ?? ""}` : ""}. <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} inline /></>} onChange={() => go(1)} />}
+                {(d.coupon || showsCoupon(d)) && (
+                  <CheckRow
+                    ok={!!d.coupon && couponShop === "ok"}
+                    label="Discount code"
+                    value={!d.coupon ? "The content shows {{coupon}}, but no discount code is set" : couponShop !== "ok" ? COUPON_SHOP[couponShop] : `${d.couponCode ?? (flow ? "Made when you turn the flow on" : "Made when you send")}: ${describeCoupon(d.coupon, !!flow)}`}
+                    onChange={() => go(1)}
+                  />
+                )}
                 <CheckRow ok={!contentProblem} label={isText ? "Message" : "Content"} value={contentProblem ?? (isText ? `${d.text.length} characters, ${segments(d.text)} ${segments(d.text) === 1 ? "part" : "parts"}` : d.mode === "html" ? "Your own HTML" : `${d.blocks.length} ${d.blocks.length === 1 ? "block" : "blocks"}`)} onChange={() => go(2)} />
               </ul>
               <div className="mt-4 space-y-2 border-t border-line pt-4">
@@ -536,6 +548,67 @@ function TextPreview({ channel, text }: { channel: string; text: string }) {
       <p className="mb-3 text-center text-xs text-muted">{channel}, as Alex would see it</p>
       <p className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-[14px] ${channel === "WhatsApp" ? "bg-[#dcf8c6]" : "bg-surface"}`}>{sample || "No message yet"}</p>
     </div>
+  );
+}
+
+type CouponShop = "ok" | "none" | "unsupported";
+const COUPON_SHOP: Record<Exclude<CouponShop, "ok">, string> = {
+  none: "Connect a WooCommerce or Shopify shop in Settings: the code is made in your shop.",
+  unsupported: "Discount codes work with WooCommerce and Shopify shops for now.",
+};
+const COUPON_DEFAULT: CouponSettings = { type: "percent", amount: 10, days: 14 };
+const showsCoupon = (d: Draft) => /\{\{\s*coupon\b/.test([d.subject, d.previewText, d.text, d.html, JSON.stringify(d.blocks), d.abTest?.subjectB ?? ""].join(" "));
+const describeCoupon = (c: CouponSettings, flow = false) => `${c.type === "percent" ? `${c.amount}%` : c.amount.toFixed(2)} off${flow ? "" : `, valid ${c.days} ${c.days === 1 ? "day" : "days"}`}`;
+
+/** A discount code: off, or what it takes off and for how long. Made in the shop when the sending starts. */
+function CouponFields({ value, code, shop, flow, onChange }: { value: CouponSettings | null; code: string | null; shop: CouponShop; flow: boolean; onChange: (v: CouponSettings | null) => void }) {
+  const c = value ?? COUPON_DEFAULT;
+  const put = (p: Partial<CouponSettings>) => onChange({ ...c, ...p });
+  const made = !!code;
+  return (
+    <fieldset className="rounded-xl border border-line p-4">
+      <label className="flex items-center gap-2 text-[13px] font-medium">
+        <input type="checkbox" checked={!!value} disabled={made} onChange={(e) => onChange(e.target.checked ? c : null)} className="accent-blue" />
+        Add a discount code
+      </label>
+      {value && (
+        <div className="mt-3 space-y-3">
+          <div className={`grid gap-3 ${flow ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium">Takes off</span>
+              <select value={c.type} disabled={made} onChange={(e) => put({ type: e.target.value as CouponSettings["type"] })} className={input}>
+                <option value="percent">A percentage</option>
+                <option value="fixed">A fixed amount</option>
+              </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium">{c.type === "percent" ? "Percent" : "Amount"}</span>
+              <input type="number" min={c.type === "percent" ? 1 : 0.01} max={c.type === "percent" ? 100 : 100000} step={c.type === "percent" ? 1 : 0.01} disabled={made} value={c.amount} onChange={(e) => put({ amount: Number(e.target.value) })} className={`${input} num`} />
+            </label>
+            {!flow && (
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium">Valid for</span>
+              <select value={c.days} disabled={made} onChange={(e) => put({ days: Number(e.target.value) })} className={input}>
+                {[...new Set([1, 3, 7, 14, 30, 60, 90, c.days])].sort((a, b) => a - b).map((n) => (
+                  <option key={n} value={n}>
+                    {n} {n === 1 ? "day" : "days"}
+                  </option>
+                ))}
+              </select>
+            </label>
+            )}
+          </div>
+          <p className="text-xs text-muted">
+            {made
+              ? `The code ${code} is made in your shop, so it stays as it is.`
+              : flow
+                ? "One code for everyone who reaches this email, each person may use it once. It is made in your shop when you turn the flow on, and has no end date, since the flow keeps sending it. Put {{coupon}} where the code should show."
+                : "One code for everyone, each person may use it once. It is made in your shop when you send or schedule, and is valid from then. Put {{coupon}} where the code should show."}
+          </p>
+          {shop !== "ok" && <p className="text-[13px] text-stamp">{COUPON_SHOP[shop]}</p>}
+        </div>
+      )}
+    </fieldset>
   );
 }
 

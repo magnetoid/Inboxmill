@@ -15,11 +15,15 @@ import { isChannel, type Channel } from "./audience";
 import { normalizePhone } from "@/lib/channels/consent";
 import { textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
-import { applyMerge } from "@/lib/email/merge";
+import { applyMerge, SAMPLE_COUPON } from "@/lib/email/merge";
 
 export type CampaignStatus = (typeof campaigns.$inferSelect)["status"];
 export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks" | "styles"> & { blocks: Block[]; styles: ThemePatch | null };
-type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter" | "topicId" | "text" | "abTest">> & { styles?: ThemePatch | null };
+type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter" | "topicId" | "text" | "abTest" | "coupon">> & { styles?: ThemePatch | null };
+export const SCHEDULED_NO_COUPON = "This campaign is scheduled without a discount code. Cancel the schedule, add the code, and schedule it again: the code is made then.";
+export const COUPON_INVALID = "The discount code settings are not valid: up to 100% off, valid 1 to 365 days.";
+export const COUPON_MADE = "The discount code was already made in your shop, so it stays as it is. Make a copy of the email to use another one.";
+const couponSchema = z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365) }).strict().refine((c) => c.type !== "percent" || c.amount <= 100);
 
 const abTestSchema = z
   .object({
@@ -98,11 +102,26 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
       set.abTest = t.data;
     }
   }
+  if (patch.coupon !== undefined) {
+    const next = patch.coupon === null ? null : couponSchema.safeParse(patch.coupon);
+    if (next && !next.success) throw new Error(COUPON_INVALID);
+    const value = next ? next.data : null;
+    // A made code is already in the shop and maybe in people's inboxes: it does not change under them.
+    const same = !!value && !!c.coupon && value.type === c.coupon.type && value.amount === c.coupon.amount && value.days === c.coupon.days;
+    if (c.couponCode && !same) throw new Error(COUPON_MADE);
+    set.coupon = value;
+  }
   if (patch.topicId !== undefined) {
     if (patch.topicId !== null && !(await topicExists(patch.topicId))) throw new Error("That topic no longer exists.");
     set.topicId = patch.topicId;
   }
   if (!Object.keys(set).length) return c;
+  // A code is made when the campaign is scheduled. One scheduled without a code would go out with an empty {{coupon}}.
+  if (c.status === "scheduled" && !c.couponCode) {
+    const m = { ...c, ...set } as typeof c;
+    const words = [m.subject, m.previewText ?? "", m.text, m.html, JSON.stringify(m.blocks), m.abTest?.subjectB ?? "", m.abTest?.previewTextB ?? ""].join(" ");
+    if (m.coupon || /\{\{\s*coupon\b/.test(words)) throw new Error(SCHEDULED_NO_COUPON);
+  }
   // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
   const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, allowed))).returning();
   if (!row) throw new Error(allowed.includes("scheduled") ? WAITING : DRAFT_ONLY);
@@ -113,7 +132,7 @@ export async function duplicateCampaign(id: string): Promise<Campaign> {
   const c = await mustGet(id);
   const [row] = await db
     .insert(campaigns)
-    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter, topicId: c.topicId, channel: c.channel, text: c.text, abTest: c.abTest })
+    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter, topicId: c.topicId, channel: c.channel, text: c.text, abTest: c.abTest, coupon: c.coupon })
     .returning();
   return toCampaign(row);
 }
@@ -149,7 +168,7 @@ export async function sendTest(campaignId: string, to: string): Promise<SendResu
   const email = prepareForRecipient({
     html: await campaignHtml(c),
     subject: c.subject || c.name,
-    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {} },
+    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON },
     sendId: "test",
     linkIds: new Map(),
   });
@@ -185,7 +204,7 @@ export async function sendTextTest(campaignId: string, raw: string): Promise<{ o
   const creds = await textCredentials();
   if (!creds) return { ok: false, error: "Connect Twilio in Settings first." };
   if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
-  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} }, "none");
+  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON }, "none");
   const r = await sendText(creds, c.channel, to, `[Test] ${body}`);
   return r.ok ? { ok: true, to } : { ok: false, error: r.error };
 }

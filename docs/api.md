@@ -53,7 +53,7 @@ curl -X POST https://your-address/api/v1/events \
   -d '{"email": "ana@example.com", "name": "Started trial", "properties": {"plan": "pro"}}'
 ```
 
-Events show on the contact and go to webhooks that want `event.tracked`. An address that is not a contact yet is kept with the event, and the event joins the contact when you add them; the API never creates a contact this way. Events are kept for 180 days. `occurred_at` (with a time zone) records something that happened earlier.
+Events show on the contact, start any live [flow](flows.md) that starts on that event name (the name is matched without regard to case), and go to webhooks that want `event.tracked`. An address that is not a contact yet is kept with the event, and the event joins the contact when you add them; the API never creates a contact this way. Events are kept for 180 days. `occurred_at` (with a time zone) records something that happened earlier.
 
 ### Answers and errors
 

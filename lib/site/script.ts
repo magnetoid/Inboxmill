@@ -118,9 +118,44 @@ const BODY = String.raw`
   function sendProduct(p) {
     if (!p || (!p.id && !p.name)) return;
     var key = String(p.id || p.name) + "|" + location.pathname;
+    shownProduct = p;
     if (key === lastProduct) return;
     lastProduct = key;
     send({ kind: "product_view", url: location.href, title: doc.title, product: p });
+  }
+
+  // ---- cart ----
+  // Abandoned-cart flows need to know a cart was filled. Any shop can say so with inboxmill.push(["cart", product]);
+  // WooCommerce is recognised by itself: its "added to cart" event, its add-to-cart form, and its checkout page.
+  var shownProduct = null;
+  var lastCart = 0;
+  function sendCart(p) {
+    var now = Date.now();
+    if (now - lastCart < 2000) return;
+    lastCart = now;
+    send({ kind: "add_to_cart", url: location.href, title: doc.title, product: p && (p.id || p.name) ? p : undefined });
+  }
+  function watchCart() {
+    try {
+      var jq = window.jQuery;
+      if (jq && jq(doc.body).on) {
+        jq(doc.body).on("added_to_cart", function (e, fragments, hash, button) {
+          var b = button && button[0];
+          var id = b && b.getAttribute && (b.getAttribute("data-product_sku") || b.getAttribute("data-product_id"));
+          sendCart(id ? { id: id, name: b.getAttribute("aria-label") || undefined } : shownProduct);
+        });
+      }
+    } catch (e) {}
+    doc.addEventListener(
+      "submit",
+      function (e) {
+        var f = e.target;
+        if (f && f.classList && f.classList.contains("cart") && f.querySelector('[name="add-to-cart"]')) sendCart(shownProduct);
+      },
+      true
+    );
+    var body = doc.body && doc.body.classList;
+    if (body && body.contains("woocommerce-checkout") && !body.contains("woocommerce-order-received")) send({ kind: "checkout", url: location.href, title: doc.title });
   }
   function findProduct() {
     var nodes = doc.querySelectorAll('script[type="application/ld+json"]');
@@ -484,6 +519,8 @@ const BODY = String.raw`
         pageView();
         findProduct();
       } else if (what === "product") sendProduct(c[1]);
+      else if (what === "cart") sendCart(c[1]);
+      else if (what === "checkout") send({ kind: "checkout", url: location.href, title: doc.title });
       else if (what === "show") {
         for (var k = 0; forms && k < forms.length; k++) if (forms[k].id === c[1] && !showing) render(forms[k], null, {});
       } else if (what === "preview") render(c[1], c[2] || null, { preview: true });
@@ -498,6 +535,7 @@ const BODY = String.raw`
     if (tag && tag.getAttribute("data-mode") === "preview") return;
     pageView();
     findProduct();
+    watchCart();
     loadForms();
   }
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", start);
