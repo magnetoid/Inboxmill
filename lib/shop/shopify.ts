@@ -104,7 +104,7 @@ function orderFromGraph(n: GNode): ShopOrder | null {
   const total = money(n.totalPriceSet);
   const totalCents = cents(total?.amount);
   if (!id || !placedAt || totalCents === null) return null;
-  const items: OrderItem[] = ((n.lineItems as { nodes?: GNode[] } | null)?.nodes ?? []).slice(0, 200).map((i) => ({
+  const items: OrderItem[] = ((n.lineItems as { nodes?: GNode[] } | null)?.nodes ?? []).slice(0, MAX_LINES).map((i) => ({
     productId: idOf((i.product as { id?: unknown } | null)?.id) ?? "",
     name: text(i.name, 300) ?? "",
     sku: text(i.sku, 200) ?? undefined,
@@ -138,13 +138,37 @@ function orderFromRest(r: Record<string, unknown>): ShopOrder | null {
   return { externalId: id, number: text(r.name, 60) ?? id, email: normalizeEmail(String(r.email ?? r.contact_email ?? "")), status: statusOf(r.financial_status, r.cancelled_at), totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "USD", placedAt, items };
 }
 
+const LINE = "name sku quantity product { id } originalTotalSet { shopMoney { amount } }";
+/** At most this many line items are kept for an order, as for every shop. */
+const MAX_LINES = 200;
+const MORE_LINES = `query($id: ID!, $after: String) { order(id: $id) { lineItems(first: 100, after: $after) { nodes { ${LINE} } pageInfo { hasNextPage endCursor } } } }`;
+type Lines = { nodes?: GNode[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } };
+
+/**
+ * An orders page carries the first 25 line items of each order, to stay under Shopify's query cost limit.
+ * A bigger order gets the rest here, page by page, so its list of items is whole before it is saved.
+ */
+async function withAllLines(k: ShopKeys, n: GNode): Promise<GNode> {
+  const first = (n.lineItems ?? {}) as Lines;
+  const all = [...(first.nodes ?? [])];
+  let more = first.pageInfo;
+  while (more?.hasNextPage && more.endCursor && all.length < MAX_LINES) {
+    const r = await gql<{ order?: { lineItems?: Lines } | null }>(k, MORE_LINES, { id: n.id, after: more.endCursor });
+    const page = r.order?.lineItems;
+    if (!page?.nodes?.length) break;
+    all.push(...page.nodes);
+    more = page.pageInfo;
+  }
+  return { ...n, lineItems: { nodes: all } };
+}
+
 const QUERIES = {
   products: `query($first: Int!, $after: String, $query: String) { products(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
     nodes { id title handle status onlineStoreUrl updatedAt featuredMedia { preview { image { url } } } variants(first: 1) { nodes { price sku } } }
     pageInfo { hasNextPage endCursor } } }`,
   orders: `query($first: Int!, $after: String, $query: String) { orders(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
     nodes { id name email createdAt updatedAt displayFinancialStatus cancelledAt totalPriceSet { shopMoney { amount currencyCode } }
-      lineItems(first: 25) { nodes { name sku quantity product { id } originalTotalSet { shopMoney { amount } } } } }
+      lineItems(first: 25) { nodes { ${LINE} } pageInfo { hasNextPage endCursor } } }
     pageInfo { hasNextPage endCursor } } }`,
 };
 type Page = { nodes: GNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
@@ -173,7 +197,10 @@ export const shopify: ShopConnector = {
     }
     const p: Page | undefined = (await gql<Record<string, Page>>(k, QUERIES[kind], { first: limit, after, query }))[kind];
     if (!p || !Array.isArray(p.nodes)) throw new ShopError(NOT_SHOPIFY);
-    return p.nodes.map((n) => ({ item: kind === "products" ? productFromGraph(n, k) : orderFromGraph(n), modified: typeof n.updatedAt === "string" ? n.updatedAt : "" }));
+    // One order after another: Shopify limits how fast an app may ask.
+    const nodes: GNode[] = [];
+    for (const n of p.nodes) nodes.push(kind === "orders" ? await withAllLines(k, n) : n);
+    return nodes.map((n) => ({ item: kind === "products" ? productFromGraph(n, k) : orderFromGraph(n), modified: typeof n.updatedAt === "string" ? n.updatedAt : "" }));
   },
   async createCoupon(k, c) {
     const value = c.type === "percent" ? { percentage: c.amount / 100 } : { discountAmount: { amount: c.amount.toFixed(2), appliesOnEachItem: false } };
