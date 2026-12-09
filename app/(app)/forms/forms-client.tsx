@@ -155,13 +155,13 @@ function Sites({ sites }: { sites: string[] }) {
   );
 }
 
-export function InstallButton({ appUrl, seen, sites }: { appUrl: string; seen: { hosts: string[]; last: string | null }; sites: string[] }) {
+export function InstallButton({ appUrl, seen, sites, label = "Add to your site" }: { appUrl: string; seen: { hosts: string[]; last: string | null }; sites: string[]; label?: string }) {
   const [open, setOpen] = useState(false);
   const tag = `<script async src="${appUrl}/s.js"></script>`;
   return (
     <>
       <button onClick={() => setOpen(true)} className={quiet}>
-        <Code2 size={15} /> Add to your site
+        <Code2 size={15} /> {label}
       </button>
       {open && (
         <Dialog label="Add to your site" title="Add Inboxmill to your site" onClose={() => setOpen(false)} wide>

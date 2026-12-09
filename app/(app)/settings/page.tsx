@@ -25,6 +25,9 @@ import { getTextSettings, quietZone } from "@/lib/channels/settings";
 import { twilioHookUrl } from "@/lib/channels/twilio";
 import { pushCounts } from "@/lib/channels/push";
 import { pushWorkerLine } from "@/lib/site/push-worker";
+import { siteSeen } from "@/lib/site/events";
+import { listSites } from "@/lib/site/sites";
+import { InstallButton } from "../forms/forms-client";
 
 
 export default async function Settings() {
@@ -53,6 +56,7 @@ export default async function Settings() {
   const shop = await shopOverview();
   const [text, push, timeZone] = await Promise.all([getTextSettings(), pushCounts(), quietZone()]);
   const janus = await getJanusSettings();
+  const [seen, sites] = await Promise.all([siteSeen(true), listSites()]);
   const requests = (await listRequests()).filter((r) => r.status === "pending").map((r) => ({ id: r.id, kind: KIND_LABEL[r.kind], summary: r.summary, keyName: r.keyName, warning: r.warning, error: r.error, at: r.createdAt.toISOString() }));
   const zones = [...new Set(["UTC", timeZone, ...Intl.supportedValuesOf("timeZone")])];
   const active = keys.filter((k) => !k.revoked).length;
@@ -74,6 +78,17 @@ export default async function Settings() {
 
       <Panel id="shop" title="Shop" aside={shop.connected ? shop.lastError ? <Badge tone="wheat">Needs a look</Badge> : <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
         <ShopPanel shop={shop.connected ? { url: shop.url!, currency: shop.currency, webhooks: shop.webhooks, lastSyncAt: shop.lastSyncAt?.toISOString() ?? null, lastError: shop.lastError, products: shop.products, orders: shop.allOrders } : null} />
+      </Panel>
+
+      <Panel id="site" title="Site tracking and popups" aside={seen.hosts.length ? <Badge tone="leaf">Recording</Badge> : sites.length ? <Badge tone="wheat">No activity yet</Badge> : <Badge tone="grey">Not set up</Badge>} className="mb-5" flush>
+        <div className="flex flex-wrap items-center justify-between gap-3 p-5">
+          <p className="max-w-[60ch] text-[13.5px] text-muted">
+            {sites.length
+              ? `One script on ${sites.join(", ")} records what visitors look at and shows your live forms and popups.`
+              : "One script on your shop records what visitors look at and shows your live forms and popups. Add your shop's address to start recording."}
+          </p>
+          <InstallButton label="Set up site tracking" appUrl={env.APP_URL} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
+        </div>
       </Panel>
 
       <Panel id="text" title="Text messages and notifications" aside={text ? <Badge tone="leaf">Twilio connected</Badge> : <Badge tone="grey">Twilio not connected</Badge>} className="mb-5" flush>

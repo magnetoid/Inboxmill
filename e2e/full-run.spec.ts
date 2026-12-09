@@ -296,6 +296,15 @@ test("a shop visitor signs up through a popup, confirms by email, and their visi
     await expect(install.getByRole("button", { name: `Remove ${shopHost}` })).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/install-dialog.png`, fullPage: true });
 
+    // The same setup is reachable from Settings
+    await page.goto("/settings");
+    const sitePanel = page.locator("#site");
+    await expect(sitePanel.getByText(`One script on ${shopHost}`)).toBeVisible();
+    await sitePanel.getByRole("button", { name: "Set up site tracking" }).click();
+    const fromSettings = page.getByRole("dialog", { name: "Add to your site" });
+    await expect(fromSettings.getByRole("button", { name: `Remove ${shopHost}` })).toBeVisible();
+    await fromSettings.getByRole("button", { name: "Close" }).click();
+
     // A visitor who has not agreed to cookies sees the form, but nothing about them is stored or sent
     const quietCtx = await browser.newContext();
     const quiet = await quietCtx.newPage();

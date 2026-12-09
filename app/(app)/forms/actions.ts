@@ -51,6 +51,7 @@ export async function addSiteAction(address: string): Promise<{ ok: true } | { e
   await requireOwner();
   const r = await addSite(typeof address === "string" ? address : "");
   revalidatePath("/forms");
+  revalidatePath("/settings");
   return r.ok ? { ok: true } : { error: r.error };
 }
 
@@ -59,5 +60,6 @@ export async function removeSiteAction(host: string): Promise<{ ok: true } | { e
   if (typeof host !== "string" || !(await listSites()).includes(host)) return { error: "That site is not on the list." };
   await removeSite(host);
   revalidatePath("/forms");
+  revalidatePath("/settings");
   return { ok: true };
 }
