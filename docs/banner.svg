@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" width="1280" height="320" role="img" aria-label="Inboxmill: email, SMS and social marketing for online shops, on your own server">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f1b3d"/>
+      <stop offset="1" stop-color="#1a2b63"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="320" rx="24" fill="url(#bg)"/>
+  <g opacity="0.08" stroke="#ffffff" stroke-width="2" fill="none">
+    <circle cx="1090" cy="160" r="110"/>
+    <circle cx="1090" cy="160" r="170"/>
+    <circle cx="1090" cy="160" r="230"/>
+  </g>
+  <g transform="translate(96 96)">
+    <rect width="128" height="128" rx="30" fill="#2545e6"/>
+    <g transform="translate(64 64)" stroke="#ffffff" stroke-width="9" stroke-linecap="round">
+      <line x1="0" y1="-36" x2="0" y2="36"/>
+      <line x1="-31" y1="-18" x2="31" y2="18"/>
+      <line x1="-31" y1="18" x2="31" y2="-18"/>
+      <circle r="9" fill="#2545e6" stroke-width="7"/>
+    </g>
+  </g>
+  <text x="264" y="158" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="76" font-weight="700" fill="#ffffff">Inboxmill</text>
+  <text x="266" y="206" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" fill="#c3cdf0">Email, SMS and social marketing for online shops, on your own server.</text>
+  <g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" font-weight="600" fill="#ffffff">
+    <g transform="translate(266 232)"><rect width="128" height="34" rx="17" fill="#ffffff" fill-opacity="0.12"/><text x="64" y="23" text-anchor="middle">Open source</text></g>
+    <g transform="translate(406 232)"><rect width="126" height="34" rx="17" fill="#ffffff" fill-opacity="0.12"/><text x="63" y="23" text-anchor="middle">Self-hosted</text></g>
+    <g transform="translate(544 232)"><rect width="176" height="34" rx="17" fill="#ffffff" fill-opacity="0.12"/><text x="88" y="23" text-anchor="middle">Ready for AI agents</text></g>
+  </g>
+</svg>
