@@ -175,7 +175,10 @@ describe("a forgotten password", () => {
     await getAuth().api.requestPasswordReset({ body: { email: "owner@example.com", redirectTo: "/reset-password" } });
     // An unknown address gets the same answer and no email.
     await getAuth().api.requestPasswordReset({ body: { email: "nobody@example.com", redirectTo: "/reset-password" } });
-    expect(smtp.messages.map((m) => m.to)).toEqual(["owner@example.com"]);
+    // The email goes out in the background, so the answer takes as long for every address.
+    await expect.poll(() => smtp.messages.map((m) => m.to)).toEqual(["owner@example.com"]);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(smtp.messages).toHaveLength(1);
     const url = smtp.messages[0].html.match(/href="([^"]+)"/)![1];
     const token = new URL(url).pathname.split("/").pop()!;
 
@@ -199,5 +202,48 @@ describe("a password set on the server", () => {
     expect(await db.select().from(session)).toEqual([]);
     expect(await signIn("owner@example.com", PW, new Headers())).toEqual({ error: "Email or password is wrong." });
     expect(await signIn("owner@example.com", "set on the server", new Headers())).toEqual({ ok: true });
+  });
+});
+
+describe("after review", () => {
+  it("a removed or demoted admin's open invitations stop working", async () => {
+    const o = await owner();
+    const admin = await join("ad@example.com", "admin", o);
+    const by = { id: admin.id, role: "admin" as const };
+    const a = await invite(by, { email: "alt1@example.com", role: "admin" });
+    const b = await invite(by, { email: "alt2@example.com", role: "admin" });
+    if (!("ok" in a) || !("ok" in b)) throw new Error("invite failed");
+    const ia = await findInvitation(tokenOf(a.link));
+
+    // Demoted: their invitations are withdrawn.
+    expect(await setRole(o, admin.id, "editor")).toEqual({ ok: true });
+    expect(await findInvitation(tokenOf(a.link))).toBeNull();
+    await expect(signUpInvited(ia!.id, { name: "Alt", email: "alt1@example.com", password: PW })).rejects.toThrow(INVITATION_GONE);
+
+    // Made admin again and invites; then removed: withdrawn too.
+    expect(await setRole(o, admin.id, "admin")).toEqual({ ok: true });
+    const c = await invite(by, { email: "alt3@example.com", role: "viewer" });
+    if (!("ok" in c)) throw new Error("invite failed");
+    expect(await removeMember(o, admin.id)).toEqual({ ok: true });
+    expect(await findInvitation(tokenOf(c.link))).toBeNull();
+    expect((await listMembers()).map((m) => m.email)).toEqual(["owner@example.com"]);
+  });
+
+  it("an invitation whose maker may no longer manage the team does not work", async () => {
+    const o = await owner();
+    const admin = await join("ad@example.com", "admin", o);
+    const r = await invite({ id: admin.id, role: "admin" }, { email: "alt@example.com", role: "admin" });
+    if (!("ok" in r)) throw new Error("invite failed");
+    // Changed behind the app's back, so the withdrawal above did not run.
+    await db.update(user).set({ role: "viewer" }).where(eq(user.id, admin.id));
+    expect(await findInvitation(tokenOf(r.link))).toBeNull();
+  });
+
+  it("only an owner counts as set up; a leftover account without one does not block setup", async () => {
+    const { ownerExists } = await import("@/lib/auth");
+    await db.insert(user).values({ id: "stray", name: "Stray", email: "stray@example.com" });
+    expect(await ownerExists()).toBe(false);
+    await createOwner({ name: "Olga Owner", email: "owner@example.com", password: PW });
+    expect((await listMembers()).find((m) => m.email === "owner@example.com")?.role).toBe("owner");
   });
 });

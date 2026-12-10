@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { agentKeys, auditLog, invitations, user } from "@/db/schema";
@@ -103,6 +103,8 @@ export async function setRole(by: Actor, memberId: string, role: string): Promis
   // The role is checked again in the update, so a change to the owner in between is not overwritten.
   const done = await db.update(user).set({ role, updatedAt: new Date() }).where(and(eq(user.id, memberId), sql`${user.role} <> 'owner'`)).returning({ id: user.id });
   if (!done.length) return { error: "Nobody can change or remove the owner." };
+  // Someone who may no longer invite should not keep links that make admins.
+  if (role !== "admin") await withdrawInvitationsBy(memberId);
   await recordAudit({ kind: "user", id: by.id }, "member.role", memberId, `${target!.email} is now ${ROLE_LABEL[role as GivableRole]}`);
   return { ok: true };
 }
@@ -112,10 +114,15 @@ export async function removeMember(by: Actor, memberId: string): Promise<R> {
   const target = (await listMembers()).find((m) => m.id === memberId);
   const no = refuse(by, target);
   if (no) return { error: no };
+  await withdrawInvitationsBy(memberId);
   const done = await db.delete(user).where(and(eq(user.id, memberId), sql`${user.role} <> 'owner'`)).returning({ id: user.id });
   if (!done.length) return { error: "Nobody can change or remove the owner." };
   await recordAudit({ kind: "user", id: by.id }, "member.removed", memberId, `Removed ${target!.email}`);
   return { ok: true };
+}
+
+async function withdrawInvitationsBy(memberId: string): Promise<void> {
+  await db.update(invitations).set({ revokedAt: sql`now()` }).where(and(eq(invitations.invitedBy, memberId), isNull(invitations.acceptedAt), isNull(invitations.revokedAt)));
 }
 
 export async function recordJoined(member: { id: string; email: string }, role: Role): Promise<void> {

@@ -25,30 +25,23 @@ type SignUpReason = { kind: "owner" } | { kind: "invite"; invitationId: string }
  */
 const signUpReason = ((globalThis as unknown as { __inboxmillSignUp?: AsyncLocalStorage<SignUpReason> }).__inboxmillSignUp ??= new AsyncLocalStorage<SignUpReason>());
 
-/** An invitation that can still be used. */
+/** An invitation that can still be used: not used, not withdrawn, not run out, and its maker may still manage the team. */
 export const openInvitation = () =>
-  and(isNull(schema.invitations.acceptedAt), isNull(schema.invitations.revokedAt), gt(schema.invitations.expiresAt, sql`now()`));
+  and(
+    isNull(schema.invitations.acceptedAt),
+    isNull(schema.invitations.revokedAt),
+    gt(schema.invitations.expiresAt, sql`now()`),
+    sql`exists (select 1 from "user" m where m.id = ${schema.invitations.invitedBy} and m.role in ('owner', 'admin'))`,
+  );
 
-/** Gives a new account its role. False when the place was taken in the same moment. */
-async function placeNewUser(userId: string, why: SignUpReason): Promise<boolean> {
-  if (why.kind === "owner") {
-    try {
-      await db.update(schema.user).set({ role: "owner" }).where(eq(schema.user.id, userId));
-      return true;
-    } catch {
-      return false; // user_one_owner
-    }
-  }
-  return db.transaction(async (tx) => {
-    const [inv] = await tx
-      .update(schema.invitations)
-      .set({ acceptedAt: sql`now()` })
-      .where(and(eq(schema.invitations.id, why.invitationId), openInvitation()))
-      .returning({ role: schema.invitations.role, email: schema.invitations.email });
-    if (!inv) return false;
-    await tx.update(schema.user).set({ role: inv.role }).where(eq(schema.user.id, userId));
-    return true;
-  });
+/** Marks an invitation used. False when it was used, withdrawn or ran out in the same moment. */
+async function acceptInvitation(invitationId: string): Promise<boolean> {
+  const done = await db
+    .update(schema.invitations)
+    .set({ acceptedAt: sql`now()` })
+    .where(and(eq(schema.invitations.id, invitationId), openInvitation()))
+    .returning({ id: schema.invitations.id });
+  return done.length > 0;
 }
 
 async function sendResetEmail(to: string, url: string) {
@@ -65,8 +58,9 @@ async function sendResetEmail(to: string, url: string) {
   if (!r.ok) throw new Error(r.error);
 }
 
+/** Set up means an owner exists. A stray account without one does not count. */
 export async function ownerExists(): Promise<boolean> {
-  const [r] = await db.select({ n: count() }).from(schema.user);
+  const [r] = await db.select({ n: count() }).from(schema.user).where(eq(schema.user.role, "owner"));
   return r.n > 0;
 }
 
@@ -85,8 +79,9 @@ function makeAuth() {
       autoSignIn: true,
       revokeSessionsOnPasswordReset: true,
       resetPasswordTokenExpiresIn: 60 * 60,
+      // Not awaited: waiting for the mail provider only for real accounts would tell, by timing, which addresses have one.
       sendResetPassword: async ({ user, url }) => {
-        await sendResetEmail(user.email, url);
+        void sendResetEmail(user.email, url).catch((e) => console.error("[auth] reset email failed", e));
       },
       onPasswordReset: async ({ user }) => {
         await recordAudit({ kind: "user", id: user.id }, "password.reset", user.id, `${user.email} set a new password`);
@@ -98,26 +93,29 @@ function makeAuth() {
       user: {
         create: {
           // Accounts are made only by Inboxmill's own code: setup, or accepting an invitation. Never by a bare sign-up request.
+          // The role goes in with the row itself, so an account never exists without its role,
+          // and the database's one-owner index refuses a second owner on the insert.
           before: async (u) => {
             const why = signUpReason.getStore();
             if (!why) throw new APIError("FORBIDDEN", { message: INVITE_ONLY });
-            if (why.kind === "owner" && (await ownerExists())) throw new APIError("FORBIDDEN", { message: SETUP_DONE });
-            if (why.kind === "invite") {
-              const ok = await db
-                .select({ id: schema.invitations.id })
-                .from(schema.invitations)
-                .where(and(eq(schema.invitations.id, why.invitationId), eq(schema.invitations.email, u.email.toLowerCase()), openInvitation()));
-              if (!ok.length) throw new APIError("FORBIDDEN", { message: INVITATION_GONE });
+            if (why.kind === "owner") {
+              if (await ownerExists()) throw new APIError("FORBIDDEN", { message: SETUP_DONE });
+              return { data: { ...u, role: "owner" } };
             }
+            const [inv] = await db
+              .select({ role: schema.invitations.role })
+              .from(schema.invitations)
+              .where(and(eq(schema.invitations.id, why.invitationId), eq(schema.invitations.email, u.email.toLowerCase()), openInvitation()));
+            if (!inv) throw new APIError("FORBIDDEN", { message: INVITATION_GONE });
+            return { data: { ...u, role: inv.role } };
           },
           after: async (u) => {
             const why = signUpReason.getStore();
-            if (!why) return;
-            const placed = await placeNewUser(u.id, why);
-            if (placed) return;
-            // Someone else took the owner place or the invitation in the same moment.
+            if (why?.kind !== "invite") return;
+            if (await acceptInvitation(why.invitationId)) return;
+            // The invitation was used, withdrawn or ran out in the same moment.
             await db.delete(schema.user).where(eq(schema.user.id, u.id));
-            throw new APIError("FORBIDDEN", { message: why.kind === "owner" ? SETUP_DONE : INVITATION_GONE });
+            throw new APIError("FORBIDDEN", { message: INVITATION_GONE });
           },
         },
       },

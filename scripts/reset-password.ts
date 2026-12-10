@@ -1,6 +1,7 @@
 // Sets a new password for an account, for when no mail provider can send a reset link.
 // Usage, on the server: pnpm reset-password owner@example.com
 // The new password is read from the terminal (or piped in), so it stays out of the shell history.
+import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { setPasswordByEmail } from "@/lib/password";
 
@@ -10,9 +11,16 @@ async function main() {
     console.error("Give the account's email, for example: pnpm reset-password owner@example.com");
     process.exit(1);
   }
-  if (process.stdin.isTTY) process.stderr.write("New password (at least 10 characters): ");
+  const tty = process.stdin.isTTY;
+  // Typed, the password is not shown on screen.
+  const echo = (on: boolean) => tty && spawnSync("stty", [on ? "echo" : "-echo"], { stdio: "inherit" });
+  if (tty) process.stderr.write("New password (at least 10 characters): ");
+  echo(false);
   const rl = createInterface({ input: process.stdin, terminal: false });
-  const password = await new Promise<string>((res) => rl.once("line", (l) => (rl.close(), res(l))));
+  const password = await new Promise<string>((res) => rl.once("line", (l) => (rl.close(), res(l)))).finally(() => {
+    echo(true);
+    if (tty) process.stderr.write("\n");
+  });
   const r = await setPasswordByEmail(email, password);
   if ("error" in r) {
     console.error(r.error);

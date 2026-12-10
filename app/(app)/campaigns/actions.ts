@@ -5,6 +5,8 @@ import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import { approveRequest, declineRequest } from "@/lib/campaigns/approval";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { can } from "@/lib/roles";
+import { listMembers } from "@/lib/team";
 import { requireUser } from "@/lib/session";
 import { createCampaign, deleteCampaign, duplicateCampaign, getCampaign, sendTests, sendTextTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
 import { getTextSettings } from "@/lib/channels/settings";
@@ -44,8 +46,15 @@ export async function sendTestAction(id: string, to?: string): Promise<{ ok: str
   try {
     const c = await getCampaign(id);
     if (c && c.channel !== "email") {
+      // A text test goes to any number and costs money.
+      await requireUser("send");
       const t = await sendTextTest(id, to ?? "");
       return t.ok ? { ok: `Test sent to ${t.to}.` } : { error: t.error };
+    }
+    // Those who may not send can test only on the team's own addresses.
+    if (!can(owner.role, "send") && to?.trim()) {
+      const team = new Set((await listMembers()).map((m) => m.email.toLowerCase()));
+      if (to.split(/[\s,;]+/).filter(Boolean).some((a) => !team.has(a.toLowerCase()))) return { error: "Editors can send tests only to people on the team." };
     }
     const r = await sendTests(id, to?.trim() ? to : owner.email);
     return r.ok ? { ok: `Test sent to ${r.to.join(", ")}.` } : { error: r.error };

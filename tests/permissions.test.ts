@@ -21,8 +21,9 @@ vi.resetModules();
 const { createOwner, getAuth, signUpInvited } = await import("@/lib/auth");
 const { NOT_ALLOWED } = await import("@/lib/session");
 const { findInvitation, invite } = await import("@/lib/team");
-const { newCampaignAction, startCampaignAction } = await import("@/app/(app)/campaigns/actions");
-const { flowStatusAction } = await import("@/app/(app)/flows/actions");
+const { newCampaignAction, sendTestAction, startCampaignAction } = await import("@/app/(app)/campaigns/actions");
+const { deleteFlowAction, flowStatusAction } = await import("@/app/(app)/flows/actions");
+const { addSiteAction, deleteFormAction, saveFormAction } = await import("@/app/(app)/forms/actions");
 const { createKeyAction } = await import("@/app/(app)/settings/agent-actions");
 const { inviteAction, setRoleAction } = await import("@/app/(app)/settings/team-actions");
 
@@ -71,6 +72,28 @@ describe("server actions check the role", () => {
     await expect(flowStatusAction("00000000-0000-0000-0000-000000000000", "live")).rejects.toThrow(NOT_ALLOWED);
     await expect(createKeyAction({ name: "k", access: "read" })).rejects.toThrow(NOT_ALLOWED);
     await expect(inviteAction("x@example.com", "admin")).rejects.toThrow(NOT_ALLOWED);
+
+    // Tests reach only the team; text tests cost money and need send.
+    expect(await sendTestAction(c.id, "stranger@example.com")).toEqual({ error: "Editors can send tests only to people on the team." });
+    const sms = await newCampaignAction("Text", "sms");
+    if (!("id" in sms)) return;
+    expect(await sendTestAction(sms.id, "+15550100")).toEqual({ error: NOT_ALLOWED });
+  });
+
+  it("an editor cannot change, delete or remove live forms and flows", async () => {
+    await team();
+    const { createForm } = await import("@/lib/site/forms");
+    const { createFlow } = await import("@/lib/flows/service");
+    const { flows, forms } = await import("@/db/schema");
+    const f = await createForm({ name: "Pop", kind: "popup" });
+    const fl = await createFlow({ name: "Welcome", trigger: { type: "subscribed" } });
+    await db.update(forms).set({ status: "live" }).where(eq(forms.id, f.id));
+    await db.update(flows).set({ status: "live" }).where(eq(flows.id, fl.id));
+    await signInAs("ed@example.com");
+    await expect(saveFormAction(f.id, { name: "Changed" })).rejects.toThrow(NOT_ALLOWED);
+    await expect(deleteFormAction(f.id)).rejects.toThrow(NOT_ALLOWED);
+    await expect(addSiteAction("shop.example.com")).rejects.toThrow(NOT_ALLOWED);
+    await expect(deleteFlowAction(fl.id)).rejects.toThrow(NOT_ALLOWED);
   });
 
   it("an admin manages the team and settings, a role change applies at once", async () => {
@@ -97,14 +120,14 @@ describe("every server action", () => {
     for (const f of files) {
       const src = readFileSync(f, "utf8");
       // A helper like `const me = async () => ... requireUser(...)` counts when the function calls it first.
-      const helpers = [...src.matchAll(/const (\w+) = async \(\) => [^\n]*requireUser\(/g)].map((m) => m[1]);
+      const helpers = [...src.matchAll(/const (\w+) = async \([^)]*\) => [^\n]*requireUser\(/g)].map((m) => m[1]);
       const parts = src.split(/\nexport async function /).slice(1);
       for (const part of parts) {
         const name = part.slice(0, part.indexOf("("));
         // The body starts after the line that ends the signature with "{".
         const body = part.slice(part.indexOf("{\n") + 2);
         const first = body.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("//"));
-        const ok = !!first && (/requireUser\(|needsSetup|ownerExists/.test(first) || helpers.some((h) => first.includes(`${h}()`)));
+        const ok = !!first && (/requireUser\(|needsSetup|ownerExists/.test(first) || helpers.some((h) => first.includes(`${h}(`)));
         // The sign-in pages and a subscriber's own unsubscribe page are for people without an account.
         if (!ok && !f.startsWith("app/(auth)/") && !f.startsWith("app/u/")) unchecked.push(`${f} ${name}`);
       }

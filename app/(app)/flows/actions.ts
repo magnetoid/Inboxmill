@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
-import { createFlow, deleteFlow, setFlowStatus, updateFlow, type Step, type StepInput, type Trigger } from "@/lib/flows/service";
+import { createFlow, deleteFlow, getFlow, setFlowStatus, updateFlow, type Step, type StepInput, type Trigger } from "@/lib/flows/service";
 
 const msg = (e: unknown) => (e instanceof z.ZodError ? "Check what you entered: something is missing or too long." : e instanceof Error ? e.message : "Something went wrong.");
 
@@ -40,7 +40,8 @@ export async function flowStatusAction(id: string, status: "live" | "paused"): P
 }
 
 export async function deleteFlowAction(id: string): Promise<{ ok: true }> {
-  await requireUser("edit");
+  // Deleting a live flow stops it, which only those who may send can do.
+  await requireUser((await getFlow(String(id)).catch(() => null))?.status === "live" ? "send" : "edit");
   await deleteFlow(id);
   revalidatePath("/flows");
   return { ok: true };
