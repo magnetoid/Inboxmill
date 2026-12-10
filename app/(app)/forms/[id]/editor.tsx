@@ -8,9 +8,10 @@ import { Badge, Panel } from "@/components/ui";
 import { deleteFormAction, saveFormAction, setFormStatusAction } from "../actions";
 import { CopyBox, Dialog, field, KIND_LABEL, primary, quiet } from "../forms-client";
 
-type EditForm = { id: string; name: string; kind: "popup" | "slide_in" | "bar" | "embedded"; status: "draft" | "live" | "paused"; content: FormContent; trigger: FormTrigger; tags: string[]; confirm: boolean };
+type EditForm = { id: string; name: string; kind: "popup" | "slide_in" | "bar" | "embedded" | "stock"; status: "draft" | "live" | "paused"; content: FormContent; trigger: FormTrigger; tags: string[]; confirm: boolean };
 
 const label = "mb-1 block text-[13px] font-medium";
+const PHONE_NOTE = "By giving your number you agree to get offers by text message. Reply STOP to stop.";
 const hint = "mt-1 block text-xs text-muted";
 
 /** The form exactly as the site script draws it, on a stand-in page. */
@@ -21,7 +22,7 @@ function LivePreview({ form }: { form: Pick<EditForm, "id" | "kind" | "content">
       `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>` +
       `<body style="margin:0;min-height:100vh;background:#eef1f6;font-family:system-ui,sans-serif;color:#8a93a6">` +
       `<div style="padding:20px;font-size:13px">Your shop page</div><div id="spot" style="padding:0 20px"></div>` +
-      `<script>window.inboxmill=[["preview",${data},${form.kind === "embedded" ? 'document.getElementById("spot")' : "null"}]]</script>` +
+      `<script>window.inboxmill=[["preview",${data},${form.kind === "embedded" || form.kind === "stock" ? 'document.getElementById("spot")' : "null"}]]</script>` +
       `<script src="/s.js" data-mode="preview"></script></body></html>`
     );
   }, [form.id, form.kind, form.content]);
@@ -45,7 +46,7 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
   const touch = <T,>(set: (v: T) => void) => (v: T) => (set(v), setSaved(false));
   const c = <K extends keyof FormContent>(k: K, v: FormContent[K]) => touch(setContent)({ ...content, [k]: v });
   const t = <K extends keyof FormTrigger>(k: K, v: FormTrigger[K]) => touch(setTrigger)({ ...trigger, [k]: v });
-  const overlay = form.kind !== "embedded";
+  const overlay = form.kind !== "embedded" && form.kind !== "stock";
 
   const save = async () => {
     const r = await saveFormAction(form.id, { name, content, trigger, tags: tags.split(",").map((x) => x.trim()).filter(Boolean), confirm });
@@ -114,6 +115,38 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
                 <input type="checkbox" checked={content.askFirstName} onChange={(e) => c("askFirstName", e.target.checked)} className="accent-blue" />
                 Also ask for the first name
               </label>
+              <label className="flex items-center gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  checked={!!content.askPhone}
+                  onChange={(e) => touch(setContent)({ ...content, askPhone: e.target.checked, phoneNote: content.phoneNote || PHONE_NOTE, phoneChannels: content.phoneChannels?.length ? content.phoneChannels : ["sms"] })}
+                  className="accent-blue"
+                />
+                Also ask for a phone number
+              </label>
+              {content.askPhone && (
+                <div className="space-y-3 border-l-2 border-line pl-4">
+                  <label className="block">
+                    <span className={label}>What they agree to</span>
+                    <textarea value={content.phoneNote ?? ""} onChange={(e) => c("phoneNote", e.target.value)} maxLength={300} rows={2} className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px]" />
+                    <span className={hint}>Shown under the field. Giving a number counts as a yes to exactly this, so name your shop and what you send. The number is optional for the visitor.</span>
+                  </label>
+                  <fieldset className="flex gap-4 text-[13px]">
+                    <legend className={label}>The yes covers</legend>
+                    {(["sms", "whatsapp"] as const).map((k) => (
+                      <label key={k} className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={!!content.phoneChannels?.includes(k)}
+                          onChange={(e) => c("phoneChannels", e.target.checked ? [...(content.phoneChannels ?? []), k] : (content.phoneChannels ?? []).filter((x) => x !== k))}
+                          className="accent-blue"
+                        />
+                        {k === "sms" ? "SMS" : "WhatsApp"}
+                      </label>
+                    ))}
+                  </fieldset>
+                </div>
+              )}
             </div>
           </Panel>
 
@@ -188,6 +221,18 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
             <Panel title="Where it sits">
               <CopyBox label="Paste this where the form should appear" text={`<div data-inboxmill-form="${form.id}"></div>`} />
               <p className="mt-2 text-xs text-muted">The page also needs the Inboxmill script (Forms → Add to your site).</p>
+            </Panel>
+          )}
+
+          {form.kind === "stock" && (
+            <Panel title="Where it sits">
+              <CopyBox label="Paste this into your product page" text={`<div data-inboxmill-form="${form.id}"></div>`} />
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-xs text-muted">
+                <li>It shows itself only when the page says the product is sold out. WooCommerce and most Shopify themes say so by themselves; otherwise add <code>data-sold-out</code> to the tag.</li>
+                <li>The page also needs the Inboxmill script (Forms → Add to your site).</li>
+                <li>The email itself comes from a flow that starts with “A product is back in stock”. <a href="/flows" className="underline">Make one in Flows</a>.</li>
+                <li>Works with WooCommerce and Shopify shops, which report their stock.</li>
+              </ul>
             </Panel>
           )}
 

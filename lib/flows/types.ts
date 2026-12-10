@@ -9,7 +9,11 @@ export type Trigger =
   | { type: "cart_abandoned"; hours: number }
   | { type: "browse_abandoned"; hours: number }
   | { type: "date"; field: string; daysBefore: number }
-  | { type: "event"; name: string };
+  | { type: "event"; name: string }
+  /** Someone asked to hear when a sold-out product is back, and it is. */
+  | { type: "back_in_stock" }
+  /** A product someone looked at got at least this much cheaper. */
+  | { type: "price_drop"; percent: number };
 export type WaitUnit = "minutes" | "hours" | "days";
 export type Step =
   | { id: string; type: "wait"; amount: number; unit: WaitUnit }
@@ -21,7 +25,7 @@ export type Step =
   | { id: string; type: "split"; filter: Filter; yes: Step[]; no: Step[] };
 export type FlowStatus = "draft" | "live" | "paused";
 /** Triggers that may bring the same person in again, once for each new occasion. */
-export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event"];
+export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event", "back_in_stock", "price_drop"];
 export const MAX_DEPTH = 3;
 
 export function describeTrigger(t: Trigger): string {
@@ -44,6 +48,10 @@ export function describeTrigger(t: Trigger): string {
     }
     case "event":
       return `When the event "${t.name}" happens`;
+    case "back_in_stock":
+      return "When a product someone waits for is back in stock";
+    case "price_drop":
+      return `When a product someone looked at gets at least ${t.percent}% cheaper`;
   }
 }
 

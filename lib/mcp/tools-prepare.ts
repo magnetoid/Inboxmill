@@ -40,8 +40,10 @@ const BLOCKS_HELP =
   'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center" }, { "type": "text", "text": "..." } (a text block may also hold "html", which is sent in place of "text": leave "html" out when you rewrite the text), ' +
   '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://..." }, { "type": "divider" }, ' +
   '{ "type": "spacer", "size": "s" | "m" | "l" }, { "type": "product", "name": "...", "price": "...", "image": "https://...", "href": "https://...", "label": "Shop now" }, ' +
-  '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]] } (two or three columns, no columns inside). ' +
-  'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}.';
+  '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]] } (two or three columns, no columns inside), ' +
+  '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out: what they left in the cart, the product a back-in-stock or price-drop flow is about, picks from what people like them buy, what they looked at, best sellers, new ones; left out for someone with nothing to show). ' +
+  'Any block may add "showTo": { "name": "VIPs", "filter": {...} }, in the same filter format as elsewhere: only people matching it get the block. ' +
+  'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}. {{product|your pick}} and {{product_url}} are the product a flow is about, or the first one in the cart.';
 
 function readBlocks(raw: unknown) {
   if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCKS_HELP}`);

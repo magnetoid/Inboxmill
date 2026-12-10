@@ -15,6 +15,7 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
 import { requireUser } from "@/lib/session";
+import { describePersonal, isPersonal } from "@/lib/email/personal";
 import { campaignHtml, getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
 import { campaignRevenue, money } from "@/lib/shop/stats";
 import { getShop } from "@/lib/shop/connection";
@@ -152,6 +153,17 @@ export default async function CampaignReport({ params, searchParams }: { params:
                   A link address is built from {personal.inLinks.join(", ")}. Where that link leads differs for each person. Decline unless you know what these fields hold.
                 </p>
               )}
+            </div>
+          )}
+          {!isText && c.mode === "blocks" && isPersonal(c.blocks) && (
+            <div className="mt-3 rounded-xl border border-wheat bg-wheat-soft p-4 text-[13px]">
+              <p className="font-semibold">Parts of this email differ from person to person</p>
+              <p className="mt-1">The preview shows every part, with examples from your shop.</p>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                {describePersonal(c.blocks).map((x, i) => (
+                  <li key={i}>{x}</li>
+                ))}
+              </ul>
             </div>
           )}
           <p className="mt-3 text-[13px] text-muted">Nothing is sent and nothing can be changed until you decide. The people are fixed the moment you approve.</p>

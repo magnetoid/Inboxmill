@@ -20,6 +20,7 @@ const BODY = String.raw`
   var forms = null;
   var showing = false;
   var lastProduct = "";
+  var soldOut = false;
 
   function noop() {}
   function store(key, value) {
@@ -105,7 +106,12 @@ const BODY = String.raw`
     if (type === "Product" || (Array.isArray(type) && type.indexOf("Product") >= 0)) {
       var offer = first(node.offers) || {};
       var image = first(node.image);
+      // Sold out only when every way to buy it says so.
+      var offers = Array.isArray(node.offers) ? node.offers : node.offers ? [node.offers] : [];
+      var gone = 0;
+      for (var g = 0; g < offers.length; g++) if (/(OutOfStock|SoldOut|Discontinued)$/.test((offers[g] && offers[g].availability) || "")) gone++;
       return {
+        out: offers.length > 0 && gone === offers.length,
         id: node.sku || node.productID || node["@id"] || undefined,
         name: node.name,
         price: offer.price || offer.lowPrice || undefined,
@@ -119,6 +125,8 @@ const BODY = String.raw`
     if (!p || (!p.id && !p.name)) return;
     var key = String(p.id || p.name) + "|" + location.pathname;
     shownProduct = p;
+    soldOut = !!p.out;
+    placeStock();
     if (key === lastProduct) return;
     lastProduct = key;
     send({ kind: "product_view", url: location.href, title: doc.title, product: p });
@@ -129,11 +137,18 @@ const BODY = String.raw`
   // WooCommerce is recognised by itself: its "added to cart" event, its add-to-cart form, and its checkout page.
   var shownProduct = null;
   var lastCart = 0;
+  var lastCartKey = "";
   function sendCart(p) {
+    // The same product twice within two seconds is one click seen twice; two products are two.
     var now = Date.now();
-    if (now - lastCart < 2000) return;
+    var key = p ? String(p.id || p.name || "") : "";
+    if (now - lastCart < 2000 && (!key || key === lastCartKey)) return;
     lastCart = now;
+    lastCartKey = key;
     send({ kind: "add_to_cart", url: location.href, title: doc.title, product: p && (p.id || p.name) ? p : undefined });
+  }
+  function sendUncart(p) {
+    if (p && (p.id || p.name)) send({ kind: "remove_from_cart", url: location.href, title: doc.title, product: p });
   }
   function watchCart() {
     try {
@@ -143,6 +158,10 @@ const BODY = String.raw`
           var b = button && button[0];
           var id = b && b.getAttribute && (b.getAttribute("data-product_sku") || b.getAttribute("data-product_id"));
           sendCart(id ? { id: id, name: b.getAttribute("aria-label") || undefined } : shownProduct);
+        });
+        jq(doc.body).on("removed_from_cart", function (e, fragments, hash, button) {
+          var b = button && button[0];
+          sendUncart(b && b.getAttribute && { id: b.getAttribute("data-product_sku") || b.getAttribute("data-product_id") });
         });
       }
     } catch (e) {}
@@ -195,6 +214,8 @@ const BODY = String.raw`
     ".x:hover{opacity:1}" +
     ".trap{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}" +
     ".err{margin:0;font-size:14px;color:#b3261e;opacity:1}" +
+    ".note{margin:-4px 0 0;font-size:12px;line-height:1.4}" +
+    ".bar .note{flex-basis:100%;text-align:center;font-size:12px}" +
     ".ok{margin:0;font-size:16px;font-weight:600;opacity:1}" +
     "@media (prefers-reduced-motion:no-preference){.card,.slide{animation:in .25s ease-out}.bar{animation:up .25s ease-out}}" +
     "@keyframes in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}" +
@@ -214,6 +235,7 @@ const BODY = String.raw`
   function render(form, mount, opts) {
     var c = form.content || {};
     var kind = form.kind;
+    var placed = kind === "embedded" || kind === "stock";
     var host = el("div");
     host.setAttribute("data-inboxmill", form.id);
     var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
@@ -259,7 +281,7 @@ const BODY = String.raw`
       }
     }
 
-    if (kind !== "embedded") {
+    if (!placed) {
       box.setAttribute("role", "dialog");
       box.setAttribute("aria-labelledby", headingId);
       if (kind === "popup") box.setAttribute("aria-modal", "true");
@@ -306,6 +328,25 @@ const BODY = String.raw`
     ml.htmlFor = mail.id;
     f.appendChild(ml);
     f.appendChild(mail);
+    var tel = null;
+    if (c.askPhone) {
+      var tl = el("label", "", "Phone number (optional)");
+      tel = el("input");
+      tel.type = "tel";
+      tel.id = "im-t-" + form.id;
+      tel.placeholder = "Phone, with country code (optional)";
+      tel.autocomplete = "tel";
+      tel.maxLength = 40;
+      tl.htmlFor = tel.id;
+      f.appendChild(tl);
+      f.appendChild(tel);
+      if (c.phoneNote) {
+        var note = el("p", "note", c.phoneNote);
+        note.id = "im-tn-" + form.id;
+        tel.setAttribute("aria-describedby", note.id);
+        f.appendChild(note);
+      }
+    }
     var trap = el("input", "trap");
     trap.type = "text";
     trap.name = "im_leave_empty"; // a name no browser fills in by itself
@@ -337,7 +378,7 @@ const BODY = String.raw`
       ok.setAttribute("role", "status");
       words.appendChild(ok);
       if (!opts.preview) store("im_f_" + form.id, "done");
-      if (kind !== "embedded" && !opts.preview)
+      if (!placed && !opts.preview)
         setTimeout(function () {
           close(true);
         }, 4000);
@@ -349,7 +390,7 @@ const BODY = String.raw`
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Enter a valid email address.");
       go.disabled = true;
       if (opts.preview) return thanks();
-      var body = JSON.stringify({ form: form.id, email: email, first_name: name ? name.value : undefined, v: visitor() || undefined, url: location.href, hp: trap.value });
+      var body = JSON.stringify({ form: form.id, email: email, first_name: name ? name.value : undefined, v: visitor() || undefined, url: location.href, hp: trap.value, phone: tel && tel.value ? tel.value : undefined, product: kind === "stock" ? opts.product || undefined : undefined });
       fetch(BASE + "/subscribe", { method: "POST", body: body, mode: "cors", credentials: "omit" })
         .then(function (res) {
           if (res.ok) return thanks();
@@ -377,7 +418,7 @@ const BODY = String.raw`
     } else root.appendChild(box);
 
     (mount || doc.body).appendChild(host);
-    if (kind !== "embedded") showing = true;
+    if (!placed) showing = true;
     if (kind === "popup")
       try {
         mail.focus();
@@ -430,11 +471,30 @@ const BODY = String.raw`
       if ("ontouchstart" in window) setTimeout(fire, 30000);
     } else setTimeout(fire, Math.max(0, t.seconds || 0) * 1000);
   }
+  // Back-in-stock forms stand on product pages and show only when the page says the product is sold out:
+  // in its structured data, or with data-sold-out on the form's own spot (data-product then names it).
+  function placeStock() {
+    for (var i = 0; forms && i < forms.length; i++) {
+      if (forms[i].kind !== "stock") continue;
+      var spots = doc.querySelectorAll('[data-inboxmill-form="' + forms[i].id + '"]');
+      for (var j = 0; j < spots.length; j++) {
+        var spot = spots[j];
+        var said = spot.hasAttribute("data-sold-out") && spot.getAttribute("data-sold-out") !== "false";
+        if (spot.getAttribute("data-inboxmill-done") || !(said || soldOut)) continue;
+        var named = spot.getAttribute("data-product");
+        var product = named ? { id: named, url: location.href } : shownProduct || { name: doc.title, url: location.href };
+        spot.setAttribute("data-inboxmill-done", "1");
+        render(forms[i], spot, { product: product });
+      }
+    }
+  }
   function placeForms() {
     if (!forms) return;
+    placeStock();
     var armed = false;
     for (var i = 0; i < forms.length; i++) {
       var form = forms[i];
+      if (form.kind === "stock") continue;
       if (form.kind === "embedded") {
         var spots = doc.querySelectorAll('[data-inboxmill-form="' + form.id + '"]');
         for (var j = 0; j < spots.length; j++) {
@@ -520,6 +580,7 @@ const BODY = String.raw`
         findProduct();
       } else if (what === "product") sendProduct(c[1]);
       else if (what === "cart") sendCart(c[1]);
+      else if (what === "uncart") sendUncart(c[1]);
       else if (what === "checkout") send({ kind: "checkout", url: location.href, title: doc.title });
       else if (what === "show") {
         for (var k = 0; forms && k < forms.length; k++) if (forms[k].id === c[1] && !showing) render(forms[k], null, {});

@@ -9,7 +9,8 @@ import type { Block, BlockStyle } from "@/lib/email/blocks";
 import type { Theme, ThemePatch } from "@/lib/email/theme";
 import { findProductsAction } from "../../actions";
 import type { TrackBlock } from "./canvas";
-import { blockMeta, putIn } from "./blank";
+import { blockMeta, putIn, SOURCES } from "./blank";
+import type { Filter } from "@/lib/contacts/filter-types";
 
 const label = "block text-[13px] font-medium";
 const inp = `${field} mt-1`;
@@ -31,7 +32,7 @@ export function ColorField({ name, value, fallback, onChange }: { name: string; 
 }
 
 /** What can be set on the chosen block. */
-export function Inspector({ b, theme, onChange, trackBlock }: { b: Block; theme: Theme; onChange: (b: Block) => void; trackBlock: TrackBlock }) {
+export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b: Block; theme: Theme; onChange: (b: Block) => void; trackBlock: TrackBlock; savedFilters: { id: string; name: string; filter: Filter }[] }) {
   const [picking, setPicking] = useState<"media" | "product" | null>(null);
   const style = (patch: Partial<BlockStyle>) => {
     const next = Object.fromEntries(Object.entries({ ...b.style, ...patch }).filter(([, v]) => v !== undefined && v !== ""));
@@ -95,6 +96,45 @@ export function Inspector({ b, theme, onChange, trackBlock }: { b: Block; theme:
               <input className={inp} value={b[k] ?? ""} onChange={(e) => onChange({ ...b, [k]: e.target.value })} />
             </label>
           ))}
+        </>
+      )}
+      {b.type === "products" && (
+        <>
+          <label className={label}>
+            Show
+            <select className={inp} value={b.source} onChange={(e) => onChange({ ...b, source: e.target.value as typeof b.source })}>
+              {Object.entries(SOURCES).map(([k, [name]]) => (
+                <option key={k} value={k}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <span className="block text-xs font-normal text-muted">{SOURCES[b.source][1]} Someone with nothing to show gets the email without this part.</span>
+          </label>
+          {b.source !== "subject" && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className={label}>
+                At most
+                <select className={inp} value={b.max} onChange={(e) => onChange({ ...b, max: Number(e.target.value) })}>
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+              <label className={label}>
+                In a row
+                <select className={inp} value={b.perRow} onChange={(e) => onChange({ ...b, perRow: Number(e.target.value) })}>
+                  {[1, 2, 3].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+          <label className={label}>
+            Button label
+            <input className={inp} value={b.label} maxLength={100} onChange={(e) => onChange({ ...b, label: e.target.value })} />
+          </label>
         </>
       )}
       {b.type === "social" && (
@@ -181,6 +221,8 @@ export function Inspector({ b, theme, onChange, trackBlock }: { b: Block; theme:
         </label>
       )}
 
+      <ShowTo b={b} savedFilters={savedFilters} onChange={onChange} />
+
       {picking === "media" && b.type === "image" && (
         <MediaPicker
           imagesOnly
@@ -201,6 +243,35 @@ export function Inspector({ b, theme, onChange, trackBlock }: { b: Block; theme:
         />
       )}
     </section>
+  );
+}
+
+/** Who gets this block. Keeps a copy of the filter, so changing the saved one later does not change an email that is ready. */
+function ShowTo({ b, savedFilters, onChange }: { b: Block; savedFilters: { id: string; name: string; filter: Filter }[]; onChange: (b: Block) => void }) {
+  const now = b.showTo && JSON.stringify(b.showTo.filter);
+  const chosen = now ? savedFilters.find((f) => JSON.stringify(f.filter) === now) : null;
+  return (
+    <label className={`${label} border-t border-line pt-3`}>
+      Who gets this block
+      <select
+        className={inp}
+        value={!b.showTo ? "" : (chosen?.id ?? "kept")}
+        onChange={(e) => {
+          if (e.target.value === "kept") return;
+          const f = savedFilters.find((x) => x.id === e.target.value);
+          onChange({ ...b, showTo: f ? { name: f.name, filter: f.filter } : undefined } as Block);
+        }}
+      >
+        <option value="">Everyone</option>
+        {b.showTo && !chosen && <option value="kept">{b.showTo.name} (as it was)</option>}
+        {savedFilters.map((f) => (
+          <option key={f.id} value={f.id}>
+            {f.name}
+          </option>
+        ))}
+      </select>
+      <span className="block text-xs font-normal text-muted">{savedFilters.length ? "Everyone else gets the email without it." : "Save a filter in Audience first, for example your best customers."}</span>
+    </label>
   );
 }
 

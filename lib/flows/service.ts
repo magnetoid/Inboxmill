@@ -33,6 +33,8 @@ const triggerSchema = z.union([
   z.object({ type: z.literal("browse_abandoned"), hours: z.number().int().min(1).max(72) }).strict(),
   z.object({ type: z.literal("date"), field: z.string().trim().min(1).max(100), daysBefore: z.number().int().min(0).max(30) }).strict(),
   z.object({ type: z.literal("event"), name: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ type: z.literal("back_in_stock") }).strict(),
+  z.object({ type: z.literal("price_drop"), percent: z.number().int().min(1).max(90) }).strict(),
 ]);
 const stepId = z.string().max(60).optional();
 const stepSchema: z.ZodType<StepInput> = z.lazy(() => z.union([

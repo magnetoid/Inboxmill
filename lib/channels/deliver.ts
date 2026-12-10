@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, messages } from "@/db/schema";
-import { applyMerge } from "@/lib/email/merge";
+import { applyMerge, usesProduct } from "@/lib/email/merge";
+import { productFinder } from "@/lib/shop/personal";
 import type { Step } from "@/lib/flows/types";
 import { withdrawByPhone } from "./consent";
 import { quietUntil, quietZone, textCredentials } from "./settings";
@@ -15,13 +16,13 @@ export type Delivery = "sent" | "skipped" | { waitUntil: Date };
  * Sends one SMS, WhatsApp or push step of a flow to one person. Consent is looked at now, not when they entered.
  * The message is written down before the provider is called, so the same step can never reach a person twice.
  */
-export async function deliverStep(input: { runId: string; contactId: string; step: ChannelStep; now: Date }): Promise<Delivery> {
+export async function deliverStep(input: { runId: string; contactId: string; step: ChannelStep; now: Date; /** What brought the person into the flow. */ entryKey?: string }): Promise<Delivery> {
   const { step } = input;
   const [c] = await db.select().from(contacts).where(eq(contacts.id, input.contactId));
   if (!c) return "skipped";
   // A spam complaint ends every channel, and someone who has not confirmed their signup is not a contact yet.
   if (c.status === "complained" || c.status === "pending") return "skipped";
-  const person = { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string> };
+  const person = { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(step.text, step.type === "push" ? step.title : "") ? await productFinder(input.now).subject({ contactId: c.id, entryKey: input.entryKey ?? "" }) : null };
 
   if (step.type === "push") {
     // A notification has no consent switch of its own in Inboxmill, so it follows the email status.

@@ -5,7 +5,7 @@ import { siteEvents, visitors, type SiteProduct } from "@/db/schema";
 import { signToken, verifyToken } from "@/lib/crypto";
 import { isOwnSite, listSites } from "./sites";
 
-export const SITE_EVENT_KINDS = ["page_view", "product_view", "form_view", "form_submit", "add_to_cart", "checkout"] as const;
+export const SITE_EVENT_KINDS = ["page_view", "product_view", "form_view", "form_submit", "add_to_cart", "checkout", "remove_from_cart"] as const;
 export type SiteEventKind = (typeof SITE_EVENT_KINDS)[number];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const cut = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
@@ -22,7 +22,7 @@ function cleanUrl(raw: unknown): string | null {
   }
 }
 
-function cleanProduct(p: unknown): SiteProduct | null {
+export function cleanProduct(p: unknown): SiteProduct | null {
   if (!p || typeof p !== "object") return null;
   const o = p as Record<string, unknown>;
   const price = typeof o.price === "number" ? o.price : typeof o.price === "string" ? Number(o.price) : NaN;
@@ -37,8 +37,8 @@ export async function recordEvent(input: { visitorId: string; kind: SiteEventKin
   // Anyone can call the endpoint. Only what happened on the owner's own sites is kept.
   if (!url || !(await isOwnSite(url))) return false;
   // A cart may not say what went in: the event still counts, the product is kept when it is given.
-  const product = input.kind === "product_view" || input.kind === "add_to_cart" ? cleanProduct(input.product) : null;
-  if (input.kind === "product_view" && !product) return false;
+  const product = input.kind === "product_view" || input.kind === "add_to_cart" || input.kind === "remove_from_cart" ? cleanProduct(input.product) : null;
+  if ((input.kind === "product_view" || input.kind === "remove_from_cart") && !product) return false;
   const formId = input.formId && UUID.test(input.formId) ? input.formId : null;
   if ((input.kind === "form_view" || input.kind === "form_submit") && !formId) return false;
   try {

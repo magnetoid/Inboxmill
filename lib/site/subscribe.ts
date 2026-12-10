@@ -1,7 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts, contactTags, tags } from "@/db/schema";
+import { contacts, contactTags, stockAlerts, tags, visitors } from "@/db/schema";
+import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+import { matchProduct } from "@/lib/shop/personal";
 import { signToken, verifyToken } from "@/lib/crypto";
 import { publicUrl } from "@/lib/workspace/context";
 import { escapeHtml } from "@/lib/email/merge";
@@ -10,10 +12,11 @@ import { removeSuppression } from "@/lib/contacts/suppression";
 import { getActiveProvider } from "@/lib/providers";
 import { emitContact } from "@/lib/events/emit";
 import { enqueue, JOBS } from "@/lib/queue";
-import { identify, recordEvent } from "./events";
+import { cleanProduct, identify, recordEvent } from "./events";
 import { enterFlows } from "@/lib/flows/enter";
 import { getForm } from "./forms";
 
+export const INVALID_PHONE = "Enter your number with its country code, for example +353 86 123 4567.";
 const NOT_AVAILABLE = "This form is not available.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A public form can be fed any address. These limits keep it from being used to flood strangers with mail. */
@@ -84,11 +87,14 @@ export async function prunePending(days = 30): Promise<number> {
  * A signup from a form on the shop's website. The answer is the same whoever the address belongs to,
  * so the form cannot be used to find out who is a contact.
  */
-export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string; phone?: string; /** The sold-out product of a back-in-stock form, as the page names it. */ product?: unknown }): Promise<{ ok: true } | { ok: false; error: string }> {
   const email = normalizeEmail(input.email);
   if (!email) return { ok: false, error: INVALID_EMAIL };
   const form = UUID.test(input.formId) ? await getForm(input.formId) : null;
   if (!form || form.status !== "live") return { ok: false, error: NOT_AVAILABLE };
+
+  const phone = form.content.askPhone && input.phone?.trim() ? normalizePhone(input.phone) : null;
+  if (form.content.askPhone && input.phone?.trim() && !phone) return { ok: false, error: INVALID_PHONE };
 
   const [before] = await db.select().from(contacts).where(eq(contacts.email, email));
   const firstName = input.firstName?.trim().slice(0, 200) || undefined;
@@ -106,6 +112,22 @@ export async function subscribe(input: { formId: string; email: string; firstNam
     await enqueue(JOBS.siteConfirm, {}).catch(() => {});
   }
 
+  // A number is taken only from someone new, or from a browser that is already known to be this person:
+  // whoever merely types an address must not be able to send its texts elsewhere. The answer says nothing of this.
+  if (phone && (!before || (await isTheirs(input.visitorId, contact.id)))) {
+    const saved = await setPhone(contact.id, phone);
+    if (saved.ok) for (const channel of form.content.phoneChannels ?? []) await setChannelConsent(contact.id, channel, true);
+  }
+  if (form.kind === "stock") {
+    const productId = await matchProduct(cleanProduct(input.product));
+    if (productId) {
+      // Anyone can type anyone's address. A browser we do not know to be theirs can leave only a few open requests on it.
+      const most = !before || (await isTheirs(input.visitorId, contact.id)) ? MAX_ALERTS : MAX_STRANGER_ALERTS;
+      const open = await db.$count(stockAlerts, and(eq(stockAlerts.contactId, contact.id), isNull(stockAlerts.notifiedAt)));
+      if (open < most) await db.insert(stockAlerts).values({ contactId: contact.id, productId }).onConflictDoNothing();
+    }
+  }
+
   if (input.visitorId) {
     const tracked = await recordEvent({ visitorId: input.visitorId, kind: "form_submit", url: input.url ?? "", formId: form.id });
     // A visitor is joined to the contact only when the signup itself made or confirmed them, not for an address that merely exists.
@@ -113,6 +135,15 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   }
   await emitContact("form.submitted", contact.id, { form: { id: form.id, name: form.name }, new_contact: !before, must_confirm: form.confirm && (contact.status === "pending" || contact.status === "unsubscribed") });
   return { ok: true };
+}
+
+const MAX_ALERTS = 50;
+const MAX_STRANGER_ALERTS = 5;
+
+async function isTheirs(visitorId: string | undefined, contactId: string): Promise<boolean> {
+  if (!visitorId || !UUID.test(visitorId)) return false;
+  const [v] = await db.select({ contactId: visitors.contactId }).from(visitors).where(eq(visitors.id, visitorId));
+  return v?.contactId === contactId;
 }
 
 /** The link in the confirmation email. Subscribes someone who is waiting, or brings back someone who unsubscribed. */

@@ -128,7 +128,7 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
           <textarea className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px]" rows={4} maxLength={1000} value={draft.text} onChange={(e) => onChange({ ...draft, text: e.target.value })} required />
         </label>
         <p className="text-xs text-muted">
-          <span className="num">{draft.text.length}</span> characters{sms ? ". One SMS holds 160; longer texts cost more." : "."} Personal fields work, for example {"{{first_name|there}}"}. Messages wait between 21:00 and 08:00.
+          <span className="num">{draft.text.length}</span> characters{sms ? ". One SMS holds 160; longer texts cost more." : "."} Personal fields work, for example {"{{first_name|there}}"}, and {"{{product}}"} with {"{{product_url}}"} for what the flow is about. Messages wait between 21:00 and 08:00.
         </p>
         {sms && <p className="text-xs text-muted">Say who you are and how to stop, for example “Reply STOP to opt out”.</p>}
         {!sms && <p className="text-xs text-muted">WhatsApp delivers a message you start only if its text is a template approved in your Twilio account.</p>}

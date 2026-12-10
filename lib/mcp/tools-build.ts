@@ -31,12 +31,15 @@ const triggerArg = z
     z.object({ type: z.literal("browse_abandoned"), hours: z.number().int().min(1).max(72) }),
     z.object({ type: z.literal("date"), field: z.string().trim().min(1).max(100), days_before: z.number().int().min(0).max(30).default(0) }),
     z.object({ type: z.literal("event"), name: z.string().trim().min(1).max(100) }),
+    z.object({ type: z.literal("back_in_stock") }),
+    z.object({ type: z.literal("price_drop"), percent: z.number().int().min(1).max(90) }),
   ])
   .describe(
     'What starts the flow: {"type":"subscribed"}, {"type":"tag_added","tag":"vip"}, {"type":"order_placed"}, {"type":"no_order","days":60}, ' +
       '{"type":"cart_abandoned","hours":2} (items left in the cart; needs the site script), {"type":"browse_abandoned","hours":4} (looked at a product, did not buy), ' +
       '{"type":"date","field":"birthday","days_before":0} (every year on a date in a contact field, YYYY-MM-DD or MM-DD; field "created_at" is the signup anniversary), ' +
-      'or {"type":"event","name":"Started trial"} (a custom event sent to the API). The last four may bring a person in again for each new cart, day, year or event.',
+      'or {"type":"event","name":"Started trial"} (a custom event sent to the API), ' +
+      '{"type":"back_in_stock"} (people who asked through a "stock" form), {"type":"price_drop","percent":10} (a product they looked at got that much cheaper). All but the first four may bring a person in again for each new cart, day, year, event or product.',
   );
 /** The trigger as the flow service takes it. */
 const readTrigger = (t: z.infer<typeof triggerArg>): Trigger => (t.type === "date" ? { type: "date", field: t.field, daysBefore: t.days_before } : (t as Trigger));
@@ -94,7 +97,7 @@ function stepOut(s: Step): Record<string, unknown> {
   }
 }
 
-const formOut = (f: Form) => ({ id: f.id, name: f.name, kind: f.kind, status: f.status, heading: f.content.heading, text: f.content.text, button: f.content.button, success: f.content.success, ask_first_name: f.content.askFirstName, tags: f.tags, confirm_by_email: f.confirm });
+const formOut = (f: Form) => ({ id: f.id, name: f.name, kind: f.kind, status: f.status, heading: f.content.heading, text: f.content.text, button: f.content.button, success: f.content.success, ask_first_name: f.content.askFirstName, ask_phone: !!f.content.askPhone, phone_note: f.content.phoneNote ?? null, phone_channels: f.content.phoneChannels ?? [], tags: f.tags, confirm_by_email: f.confirm });
 
 /** Runs a service call and turns what it throws into words an agent can act on. */
 async function plain<T>(fn: () => Promise<T>): Promise<T> {
@@ -176,7 +179,7 @@ export const buildTools = [
   tool({
     name: "create_form",
     title: "Create a signup form",
-    description: `Makes a new signup form as a draft with starter texts. Change it with update_form. ${OWNER_TURNS_ON}`,
+    description: `Makes a new signup form as a draft with starter texts. Kind "stock" stands on product pages and shows only while the product is sold out; pair it with a back_in_stock flow. Change it with update_form. ${OWNER_TURNS_ON}`,
     access: "prepare",
     input: { name: z.string().trim().min(1).max(120), kind: z.enum(FORM_KINDS) },
     summary: (a) => `"${a.name}" (${a.kind})`,
@@ -195,6 +198,9 @@ export const buildTools = [
       button: z.string().trim().min(1).max(40).optional(),
       success: z.string().trim().min(1).max(300).optional().describe("Shown after someone signs up."),
       ask_first_name: z.boolean().optional(),
+      ask_phone: z.boolean().optional().describe("Ask for a phone number too. The visitor may leave it empty. Needs phone_note and phone_channels."),
+      phone_note: z.string().trim().max(300).optional().describe("The words people agree to by giving their number. Shown under the field; the owner answers for them."),
+      phone_channels: z.array(z.enum(["sms", "whatsapp"])).max(2).optional(),
       tags: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
       confirm: z.boolean().optional().describe("true: new people must click a link in an email before they are subscribed."),
     },
@@ -203,7 +209,7 @@ export const buildTools = [
       const f = await getForm(a.id);
       if (!f) throw new ToolError(NO_FORM);
       if (f.status === "live") throw new ToolError(FORM_LIVE);
-      const texts = { heading: a.heading, text: a.text, button: a.button, success: a.success, askFirstName: a.ask_first_name };
+      const texts = { heading: a.heading, text: a.text, button: a.button, success: a.success, askFirstName: a.ask_first_name, askPhone: a.ask_phone, phoneNote: a.phone_note, phoneChannels: a.phone_channels };
       const changed = Object.fromEntries(Object.entries(texts).filter(([, v]) => v !== undefined));
       const content = Object.keys(changed).length ? { ...f.content, ...changed } : undefined;
       return formOut(await plain(() => updateForm(a.id, { name: a.name, content, tags: a.tags?.map((t) => t.toLowerCase()), confirm: a.confirm })));

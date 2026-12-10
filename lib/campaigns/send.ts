@@ -8,7 +8,9 @@ import { AB_MIN_RECIPIENTS, senderMissing } from "./service";
 import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings";
 import { sendText, STOPPED } from "@/lib/channels/twilio";
 import { withdrawByPhone } from "@/lib/channels/consent";
-import { applyMerge } from "@/lib/email/merge";
+import { applyMerge, escapeHtml, usesProduct } from "@/lib/email/merge";
+import { blocksFor, isPersonal } from "@/lib/email/personal";
+import { productFinder, type Who } from "@/lib/shop/personal";
 import { ensureCoupon } from "./coupons";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
@@ -48,7 +50,7 @@ export const PEOPLE_CHANGED = "The people who would get this changed since you o
 export async function openFlowEmail(campaignId: string): Promise<void> {
   const c = await getCampaign(campaignId);
   if (!c?.flowId) return;
-  const urls = extractLinks(await campaignHtml(c));
+  const urls = extractLinks(await campaignHtml(c, { blocks: "shared" }));
   if (urls.length) await db.insert(links).values(urls.map((url) => ({ campaignId, url }))).onConflictDoNothing();
   await db.update(campaigns).set({ status: "sending", startedAt: c.startedAt ?? new Date(), pauseReason: null }).where(and(eq(campaigns.id, campaignId), inArray(campaigns.status, ["draft", "paused"])));
   await enqueueSend(campaignId);
@@ -107,7 +109,7 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
 /** Writes the recipient list and the tracked links. After this, nobody new joins the campaign. */
 async function fixRecipients(tx: Tx, c: Campaign): Promise<number> {
   if (!isText(c)) {
-    const urls = extractLinks(await campaignHtml(c));
+    const urls = extractLinks(await campaignHtml(c, { blocks: "shared" }));
     if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
   }
   // A text goes once to each number: the contact added first stands for everyone who shares it.
@@ -247,7 +249,7 @@ export async function cancelCampaign(id: string): Promise<void> {
   await dropWaiting(JOBS.sendCampaign, id).catch((e) => console.error("[send] could not remove the scheduled job", id, e));
 }
 
-type Claimed = { id: string; contact_id: string | null; email: string; attempts: number; variant: string | null; phone: string | null };
+type Claimed = { id: string; contact_id: string | null; email: string; attempts: number; variant: string | null; phone: string | null; entry_key: string };
 
 async function claimBatch(campaignId: string): Promise<Claimed[]> {
   const res = await db.execute<Claimed>(
@@ -260,7 +262,7 @@ async function claimBatch(campaignId: string): Promise<Claimed[]> {
           for update skip locked
           limit ${BATCH}
         )
-        returning id, contact_id, email, attempts, variant, phone`,
+        returning id, contact_id, email, attempts, variant, phone, entry_key`,
   );
   return res.rows;
 }
@@ -333,6 +335,25 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
   }
 }
 
+/** Products chosen for one person bring links nobody had before. They are recorded, so their clicks count too. */
+async function addLinks(campaignId: string, html: string, known: Map<string, string>): Promise<void> {
+  const fresh = extractLinks(html).filter((u) => !known.has(u));
+  if (!fresh.length) return;
+  await db.insert(links).values(fresh.map((url) => ({ campaignId, url }))).onConflictDoNothing();
+  for (const l of await db.select({ id: links.id, url: links.url }).from(links).where(and(eq(links.campaignId, campaignId), inArray(links.url, fresh)))) known.set(l.url, l.id);
+}
+
+const NOT_MADE = "Inboxmill could not put the message together.";
+/** A message that could not be put together was not sent: the person is tried again like after any other failure. */
+async function unmade(row: Claimed, e: unknown): Promise<void> {
+  console.error("[send] could not make the message", row.id, e);
+  const attempts = row.attempts + 1;
+  await db
+    .update(sends)
+    .set(attempts >= MAX_ATTEMPTS ? { status: "failed", attempts, error: NOT_MADE } : { status: "queued", attempts, error: NOT_MADE, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null })
+    .where(and(eq(sends.id, row.id), eq(sends.status, "sending")));
+}
+
 async function sendLoop(
   campaign: Campaign,
   active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>,
@@ -350,12 +371,24 @@ async function sendLoop(
     await release("queued", unsent);
     await pauseCampaign(id, reason);
   };
-  const html = await campaignHtml(c);
-  // B may have its own preview text, which is part of the HTML.
-  const htmlB = testing(c) && c.abTest.previewTextB.trim() ? await campaignHtml({ ...c, previewText: c.abTest.previewTextB }) : html;
+  /** What each version of the email says. B may have its own preview text, which is part of the HTML. */
   const version = (variant: string | null) => {
     const v = variant ?? (testing(c) ? c.abWinner : null);
-    return v === "b" && testing(c) ? { subject: c.abTest.subjectB, html: htmlB } : { subject: c.subject, html };
+    return v === "b" && testing(c) ? { subject: c.abTest.subjectB, previewText: c.abTest.previewTextB.trim() ? c.abTest.previewTextB : c.previewText } : { subject: c.subject, previewText: c.previewText };
+  };
+  const personal = c.mode === "blocks" && isPersonal(c.blocks);
+  const finder = productFinder();
+  /** Emails already rendered: the same blocks and words give the same HTML. */
+  const rendered = new Map<string, string>();
+  const htmlOf = async (previewText: string, who: Who): Promise<string> => {
+    const blocks = personal ? await blocksFor(c.blocks, who, finder) : c.blocks;
+    const key = personal ? JSON.stringify([previewText, blocks]) : previewText;
+    const hit = rendered.get(key);
+    if (hit !== undefined) return hit;
+    const html = await campaignHtml({ ...c, previewText }, { blocks });
+    if (rendered.size >= 200) rendered.clear();
+    rendered.set(key, html);
+    return html;
   };
   const linkIds = new Map((await db.select().from(links).where(eq(links.campaignId, id))).map((l) => [l.url, l.id]));
   const gap = 1000 / Math.max(1, active.ratePerSecond);
@@ -389,13 +422,34 @@ async function sendLoop(
         continue;
       }
 
-      const email = prepareForRecipient({
-    base: await baseUrl(),
-        ...version(row.variant),
-        contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode },
-        sendId: row.id,
-        linkIds,
-      });
+      const who: Who = { contactId: row.contact_id!, entryKey: row.entry_key };
+      const v = version(row.variant);
+      let email: ReturnType<typeof prepareForRecipient>;
+      try {
+        let html = await htmlOf(v.previewText, who);
+        const about = /^(stock|price):/.test(row.entry_key);
+        const product = about || usesProduct(v.subject, html) ? await finder.subject(who) : null;
+        if (about && !product) {
+          // "It is back" or "it costs less", about something that sold out or was withdrawn since.
+          await db.update(sends).set({ status: "skipped", error: "The product can no longer be bought." }).where(mine);
+          continue;
+        }
+        if (product) html = html.replace(/\{\{\s*product_url\s*(\|[^}]*)?\}\}/g, () => escapeHtml(product.url));
+        if (personal || product) await addLinks(id, html, linkIds);
+        email = prepareForRecipient({
+          base: await baseUrl(),
+          subject: v.subject,
+          html,
+          contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product },
+          sendId: row.id,
+          linkIds,
+        });
+      } catch (e) {
+        // Nothing was handed over. This person is tried again later, and the others are not held up.
+        await unmade(row, e);
+        if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) return stop(`Stopped after ${MAX_FAILURES_IN_A_ROW} failures in a row. ${NOT_MADE}`, rows.slice(at + 1));
+        continue;
+      }
 
       // Committed before the provider is called. If we crash after this point the row
       // ends up "unconfirmed" and is never re-sent automatically.
@@ -502,6 +556,8 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
   const zone = await quietZone();
   const consent = c.channel === "sms" ? contacts.smsConsentAt : contacts.whatsappConsentAt;
   const started = Date.now();
+  const finder = productFinder();
+  const aboutProduct = usesProduct(c.text);
   let failuresInARow = 0;
 
   for (let batch = 0; ; batch++) {
@@ -537,7 +593,17 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
         await db.update(sends).set({ status: "skipped" }).where(mine);
         continue;
       }
-      const body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: c.couponCode }, "none");
+      let body: string;
+      try {
+        body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product: aboutProduct ? await finder.subject({ contactId: row.contact_id!, entryKey: row.entry_key }) : null }, "none");
+      } catch (e) {
+        await unmade(row, e);
+        if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) {
+          await back(rows.slice(at + 1));
+          return pauseCampaign(id, `Stopped after ${MAX_FAILURES_IN_A_ROW} failures in a row. ${NOT_MADE}`);
+        }
+        continue;
+      }
       const [handing] = await db.update(sends).set({ status: "handing", handedAt: new Date() }).where(and(mine, going)).returning({ id: sends.id });
       if (!handing) {
         const [s] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, id));

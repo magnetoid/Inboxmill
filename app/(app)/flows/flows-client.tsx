@@ -16,8 +16,10 @@ const KINDS: { type: Trigger["type"]; label: string; hint: string }[] = [
   { type: "browse_abandoned", label: "Someone looks at a product and does not buy", hint: "Needs the site script. Not for people who put something in the cart or ordered since. At most once a day." },
   { type: "date", label: "A date comes round each year", hint: "A birthday or any date in a contact field (YYYY-MM-DD or MM-DD), or the day they signed up. Checked through the day, in UTC." },
   { type: "event", label: "A custom event happens", hint: "An event your own app sends to the API, for example “Started trial”." },
+  { type: "back_in_stock", label: "A product is back in stock", hint: "For people who asked through a “Back in stock” form on your product page. Works with WooCommerce and Shopify. Checked every 15 minutes." },
+  { type: "price_drop", label: "A product gets cheaper", hint: "For people who looked at it in the 30 days before and have not bought it. Needs the site script. At most once in three days for each person." },
 ];
-const REPEATS: Partial<Record<Trigger["type"], string>> = { cart_abandoned: "each new cart", browse_abandoned: "each day of browsing", date: "each year", event: "each time the event happens" };
+const REPEATS: Partial<Record<Trigger["type"], string>> = { cart_abandoned: "each new cart", browse_abandoned: "each day of browsing", date: "each year", event: "each time the event happens", back_in_stock: "each product they ask about", price_drop: "another price drop" };
 /** How often a person may go through a flow with this start. */
 export const onceOrAgain = (t: Trigger["type"]) => (REPEATS[t] ? `A person can come back in for ${REPEATS[t]}, but is never in the flow twice at once.` : "A person goes through this flow once.");
 
@@ -35,6 +37,8 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
               ? { type, field: fields.includes("birthday") ? "birthday" : "created_at", daysBefore: 0 }
               : type === "event"
                 ? { type, name: "" }
+                : type === "price_drop"
+                  ? { type, percent: 10 }
                 : ({ type } as Trigger),
     );
   return (
@@ -95,6 +99,12 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
         <label className="block text-[13px] font-medium">
           Event name
           <input className={`${field} mt-1`} maxLength={100} value={value.name} onChange={(e) => onChange({ type: "event", name: e.target.value })} placeholder="Started trial" required />
+        </label>
+      )}
+      {value.type === "price_drop" && (
+        <label className="block text-[13px] font-medium">
+          At least this much cheaper, in percent
+          <input type="number" min={1} max={90} className={`${field} num mt-1`} value={value.percent} onChange={(e) => onChange({ type: "price_drop", percent: Number(e.target.value) })} required />
         </label>
       )}
       <p className="text-xs text-muted">

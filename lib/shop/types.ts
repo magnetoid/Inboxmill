@@ -8,7 +8,7 @@ export const isPlatform = (v: unknown): v is ShopPlatform => typeof v === "strin
 /** What the owner pasted. `key` is the WooCommerce consumer key or the Shopify client ID; the others have none. */
 export type ShopKeys = { url: string; key: string; secret: string; storefront?: string };
 
-export type ShopProduct = { externalId: string; name: string; sku: string | null; priceCents: number | null; url: string | null; image: string | null; status: string };
+export type ShopProduct = { externalId: string; name: string; sku: string | null; priceCents: number | null; url: string | null; image: string | null; status: string; /** Left out when the shop does not say. */ inStock?: boolean };
 /**
  * Statuses are WooCommerce's words, whatever the shop: "processing" and "completed" are paid for and count,
  * "pending", "on-hold", "cancelled", "refunded", "failed" do not, and "trash" removes the order.

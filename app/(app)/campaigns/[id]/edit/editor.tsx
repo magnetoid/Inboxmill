@@ -414,7 +414,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
             {d.mode === "blocks" && view === "design" && (
               <aside className="self-start rounded-2xl border border-line bg-surface p-5 lg:sticky lg:top-20">
                 {chosen ? (
-                  <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} />
+                  <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} savedFilters={savedFilters} />
                 ) : (
                   <section aria-label="Look">
                     <h2 className="mb-3 font-display text-base font-semibold">Look of this email</h2>
@@ -806,6 +806,8 @@ function FieldMenu({ fields, onPick }: { fields: string[]; onPick: (tag: string)
     ["Last name", "{{last_name}}"],
     ["Email", "{{email}}"],
     ...fields.map((f): [string, string] => [f, `{{fields.${f}}}`]),
+    ["Product it is about", "{{product|your pick}}"],
+    ["Link to that product", "{{product_url}}"],
     ["Unsubscribe link", "{{unsubscribe_url}}"],
   ];
   return (
