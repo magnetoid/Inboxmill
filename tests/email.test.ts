@@ -25,7 +25,7 @@ describe("applyMerge", () => {
 describe("prepareForRecipient", () => {
   const html = `<html><body><a href="https://shop.example.com/tea">Tea</a> <a href="mailto:hi@example.com">Mail</a> <a href="tel:+353">Call</a> <a href="#top">Top</a> <p>Hi {{first_name|there}}</p></body></html>`;
   const linkIds = new Map([["https://shop.example.com/tea", "link-1"]]);
-  const out = () => prepareForRecipient({ html, subject: "For {{first_name|you}}", contact: c({ firstName: "Ana" }), sendId: "send-1", linkIds });
+  const out = () => prepareForRecipient({ base: "http://localhost:3999", html, subject: "For {{first_name|you}}", contact: c({ firstName: "Ana" }), sendId: "send-1", linkIds });
 
   it("links are rewritten, mailto and tel are not", () => {
     const r = out();
@@ -59,7 +59,7 @@ describe("prepareForRecipient", () => {
   });
 
   it("pasted HTML with {{unsubscribe_url}} gets no second footer", () => {
-    const r = prepareForRecipient({
+    const r = prepareForRecipient({ base: "http://localhost:3999",
       html: `<html><body><p>Bye</p><a href="{{unsubscribe_url}}">Leave this list</a></body></html>`,
       subject: "s",
       contact: c({}),
@@ -72,7 +72,7 @@ describe("prepareForRecipient", () => {
   });
 
   it("works on HTML without a body tag", () => {
-    const r = prepareForRecipient({ html: "<p>Short</p>", subject: "s", contact: c({}), sendId: "s3", linkIds: new Map() });
+    const r = prepareForRecipient({ base: "http://localhost:3999", html: "<p>Short</p>", subject: "s", contact: c({}), sendId: "s3", linkIds: new Map() });
     expect(r.html).toContain("/t/o/");
     expect(r.html).toContain(">Unsubscribe</a>");
   });
@@ -136,7 +136,7 @@ describe("links with personal fields", () => {
     const { extractLinks, prepareForRecipient } = await import("@/lib/email/tracking");
     const html = `<a href="https://shop.example.com/cart?e={{email}}">Cart</a> <a href="https://shop.example.com/teas">Teas</a>`;
     expect(extractLinks(html)).toEqual(["https://shop.example.com/teas"]);
-    const out = prepareForRecipient({
+    const out = prepareForRecipient({ base: "http://localhost:3999",
       html,
       subject: "Hi",
       contact: { email: "ana@example.com", firstName: "Ana", lastName: null, fields: {} },

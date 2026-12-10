@@ -26,7 +26,10 @@ New tables, in the current database:
 - `workspace_members`: `workspace_id`, `user_id`, `role` (owner, admin, editor, viewer), `created_at`; primary key (`workspace_id`, `user_id`).
   - In the default workspace, `user.role` stays the role, as in P12.
 - Accounts and sessions are only ever read from the control database.
-- Invitations are per workspace. An invitation to a new workspace lives in that workspace's database, but accepting it makes (or reuses) the account in the control database.
+- Invitations are kept in the control database too, with a `workspace_id` (empty for the default workspace). Their inviter is an account, and accounts live there.
+  - An invitation link works only at the address of the workspace it is for.
+  - Someone without an account makes one. An account made from an invitation to another workspace gets `user.role = 'none'`: no place in the default workspace.
+  - Someone with an account signs in as the invited address and presses Join.
 
 ## Picking the database
 
@@ -35,17 +38,22 @@ New tables, in the current database:
   2. Otherwise, inside a Next request (page, server action, route handler), the request's `Host` header, read through `next/headers`. The host matches a workspace by its subdomain or by its active custom domain.
   3. Otherwise, the control database.
 - Auth tables always go to the control database. `lib/auth.ts` gets its own `controlDb`.
-- An unknown subdomain answers 404. It never falls back to the default workspace.
+- An unknown subdomain answers 404 (in `proxy.ts`, before any page runs). It never falls back to the default workspace.
+  - So does a custom domain that is saved but not active yet.
+  - A host that is neither (for example a health check by IP) reaches the default workspace, as before workspaces.
 - Pools are made per workspace on first use and kept, with a small `max` each.
 
-**Spike, first:** check that `headers()` can be called when the pool runs a query, in pages, server actions, route handlers and Better Auth's handler under Next 16.5. If it can't, the fallback is to wrap each entry point in `runInWorkspace`, using a helper that the layout, `requireUser`, `userForRoute` and the public routes call.
+The `db` stand-in awaits the workspace in `query` and `connect`, the only two pool methods Drizzle calls. The lookup is kept per request, keyed by the request's headers object.
 
 ## Access
 
 - `requireUser(permission)` reads the role for the current workspace:
   - the default workspace uses `user.role`;
   - any other workspace uses `workspace_members.role`. No membership means "not in this workspace", answered with a 404 page.
-- The session cookie is shared across subdomains (Better Auth `crossSubDomainCookies` on the parent domain), so one sign-in covers every workspace.
+- Each address keeps its own sign-in: people sign in once per workspace they open, with the same account.
+  - A cookie shared across subdomains was dropped, because browsers reject it on a workspace's own domain.
+  - A one-click hand-over between workspaces is a possible follow-up.
+- Signed in but not a member: `/no-access` lists the workspaces the person does belong to.
 
 ## Making and switching
 
@@ -63,6 +71,7 @@ New tables, in the current database:
 ## Worker and migrations
 
 - `pnpm db:migrate` migrates the control database, then every `ready` workspace.
+- `db:migrate` logs a workspace it cannot migrate and goes on, so one broken workspace does not stop the rest from starting.
 - One worker process serves every workspace:
   - It runs one pg-boss per workspace database and starts a new one when a workspace becomes ready (checked every minute).
   - Each job runs inside `runInWorkspace`.
@@ -78,9 +87,14 @@ New tables, in the current database:
   - Switching a workspace to a custom domain does not re-register them. They keep working through the subdomain.
   - Settings says so, and offers to reconnect.
 
+## Deploy
+
+- The Postgres user in `DATABASE_URL` must be allowed to create databases (`CREATEDB`).
+- A wildcard DNS record and a wildcard certificate for `*.<APP_URL host>` are needed, and the proxy must pass the `Host` header through.
+
 ## Media
 
-Files of a workspace other than the default go under `MEDIA_DIR/<slug>/`, and S3/R2 keys get a `<slug>/` prefix. The default workspace keeps today's paths.
+Files of a workspace other than the default go under `MEDIA_DIR/<slug>/`. The default workspace keeps today's paths.
 
 ## Out of scope
 

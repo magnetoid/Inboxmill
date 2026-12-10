@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import { PageHeader } from "@/components/ui";
 import { toView } from "@/lib/media/service";
+import { baseUrl } from "@/lib/workspace/context";
 import { listAccounts } from "@/lib/social/accounts";
 import { getPost } from "@/lib/social/posts";
 import { requireUser } from "@/lib/session";
@@ -23,7 +24,7 @@ export default async function Compose({ searchParams }: { searchParams: Promise<
         key={post?.id ?? "new"}
         channels={channels.map(({ id, platform, name, status }) => ({ id, platform, name, status }))}
         day={day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null}
-        post={post && { id: post.id, text: post.text, link: post.link, options: post.options, media: post.media.map(toView), scheduledAt: post.scheduledAt?.toISOString() ?? null, targets: post.targets.map((t) => ({ accountId: t.accountId, textOverride: t.textOverride })) }}
+        post={post && { id: post.id, text: post.text, link: post.link, options: post.options, media: post.media.map(toView(await baseUrl())), scheduledAt: post.scheduledAt?.toISOString() ?? null, targets: post.targets.map((t) => ({ accountId: t.accountId, textOverride: t.textOverride })) }}
       />
     </>
   );

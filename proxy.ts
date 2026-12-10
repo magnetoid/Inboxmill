@@ -1,10 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
+import { workspaceForHost, WorkspaceNotFound } from "@/lib/workspace/context";
 
 const PUBLIC = [/^\/sign-in$/, /^\/setup$/, /^\/forgot-password$/, /^\/reset-password$/, /^\/invite\/[\w-]+$/, /^\/api\/auth\//, /^\/t\//, /^\/u\//, /^\/api\/unsubscribe\//, /^\/api\/webhooks\//, /^\/api\/mcp$/, /^\/api\/v1\//, /^\/api\/site\//, /^\/s\.js$/, /^\/inboxmill-sw\.js$/, /^\/c\//, /^\/m\//];
 
-// Optimistic check only: is there a session cookie at all? requireUser() does the real check.
-export function proxy(req: NextRequest) {
+// First: does this address belong to a workspace? A subdomain nobody has gets a 404, never the main workspace.
+// Then an optimistic check only: is there a session cookie at all? requireUser() does the real check.
+export async function proxy(req: NextRequest) {
+  try {
+    await workspaceForHost(req.headers.get("host"));
+  } catch (e) {
+    if (e instanceof WorkspaceNotFound) return new NextResponse("There is no Inboxmill workspace at this address.", { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+    throw e;
+  }
   const { pathname } = req.nextUrl;
   if (PUBLIC.some((r) => r.test(pathname))) return NextResponse.next();
   if (getSessionCookie(req)) return NextResponse.next();

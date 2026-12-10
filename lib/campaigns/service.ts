@@ -1,3 +1,4 @@
+import { baseUrl } from "@/lib/workspace/context";
 import { isNull, and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -166,6 +167,7 @@ export async function sendTest(campaignId: string, to: string): Promise<SendResu
   if (!active) return { ok: false, permanent: true, error: NO_PROVIDER };
   const c = await mustGet(campaignId);
   const email = prepareForRecipient({
+    base: await baseUrl(),
     html: await campaignHtml(c),
     subject: c.subject || c.name,
     contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON },

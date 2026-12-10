@@ -3,13 +3,14 @@ import { db } from "@/db";
 import { orders, products, settings, shops } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { getConnection, removeConnection, saveConnection, secretOf } from "@/lib/connectors/store";
-import { env, getEnv } from "@/lib/env";
+import { getEnv } from "@/lib/env";
+import { publicUrl } from "@/lib/workspace/context";
 import { enqueue, JOBS } from "@/lib/queue";
 import { shopConnector } from "./connectors";
 import { isPlatform, ShopError, webAddress, type ShopKeys, type ShopPlatform } from "./types";
 
 export type Shop = typeof shops.$inferSelect;
-export const webhookUrl = () => `${env.APP_URL}/api/webhooks/shop`;
+export const webhookUrl = () => publicUrl("/api/webhooks/shop");
 
 export async function getShop(): Promise<Shop | null> {
   const [row] = await db.select().from(shops).limit(1);
@@ -60,7 +61,7 @@ export async function connectShop(input: ConnectInput): Promise<{ ok: true } | {
   } catch (e) {
     return { ok: false, error: e instanceof ShopError ? e.message : "Could not reach the shop. Check the address." };
   }
-  const webhooks = connector.webhooks ? await connector.webhooks.register(keys, webhookUrl(), connector.webhooks.secret(keys, madeSecret(n.url))) : false;
+  const webhooks = connector.webhooks ? await connector.webhooks.register(keys, await webhookUrl(), connector.webhooks.secret(keys, madeSecret(n.url))) : false;
   await db.transaction(async (tx) => {
     const [connected] = await tx.select().from(shops).limit(1);
     // After a disconnect the shops row is gone, but what was copied stays: compare with the shop it came from.

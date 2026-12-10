@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { env } from "@/lib/env";
 import { ALL_TOOLS } from "@/lib/mcp/server";
 import type { ToolDef } from "@/lib/mcp/tool";
 import { ROUTES } from "./routes";
@@ -9,7 +8,7 @@ const schemaOf = (shape: z.ZodRawShape): Json => z.toJSONSchema(z.object(shape),
 const errorRef = { description: "An error in plain words.", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } };
 
 /** An OpenAPI 3.1 description of the REST API, made from the routes and the tools' own input rules. */
-export function openApi(): Json {
+export function openApi(base: string): Json {
   const tools = new Map(ALL_TOOLS.map((t) => [t.name, t as ToolDef]));
   const paths: Record<string, Json> = {};
   for (const route of ROUTES) {
@@ -54,7 +53,7 @@ export function openApi(): Json {
         "Read and prepare your audience, campaigns, flows, forms and social posts. Sending, posting and spending always wait for the owner's approval in Inboxmill. " +
         "Make a key under Settings → Agent access and send it as `Authorization: Bearer imk_…`. 120 requests a minute per key.",
     },
-    servers: [{ url: `${env.APP_URL}/api/v1` }],
+    servers: [{ url: `${base}/api/v1` }],
     security: [{ bearer: [] }],
     components: {
       securitySchemes: { bearer: { type: "http", scheme: "bearer" } },

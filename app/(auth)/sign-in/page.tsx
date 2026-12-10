@@ -7,9 +7,9 @@ import { needsSetup, signInAction } from "../actions";
 // and the build fails where no database is reachable (the Docker image).
 export const dynamic = "force-dynamic";
 
-export default async function SignIn({ searchParams }: { searchParams: Promise<{ reset?: string }> }) {
+export default async function SignIn({ searchParams }: { searchParams: Promise<{ reset?: string; next?: string }> }) {
   if (await needsSetup()) redirect("/setup");
-  const { reset } = await searchParams;
+  const { reset, next } = await searchParams;
   return (
     <>
       <h1 className="font-display text-xl font-semibold">Sign in</h1>
@@ -22,6 +22,7 @@ export default async function SignIn({ searchParams }: { searchParams: Promise<{
       <AuthForm
         action={signInAction}
         submit="Sign in"
+        hidden={next ? { next } : undefined}
         fields={[
           { name: "email", label: "Email", type: "email", autoComplete: "email" },
           { name: "password", label: "Password", type: "password", autoComplete: "current-password" },

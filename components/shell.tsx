@@ -19,6 +19,7 @@ import {
   Settings,
   Search,
   LogOut,
+  ChevronsUpDown,
 } from "lucide-react";
 
 export type OwnerInfo = { name: string; email: string; role: Role };
@@ -69,7 +70,37 @@ function Logo() {
   );
 }
 
-export function Shell({ children, owner, sending }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean }) {
+/** A workspace the person may switch to. `url` is its own address: each workspace lives at one. */
+export type WorkspaceLink = { name: string; url: string; current: boolean };
+
+function Switcher({ workspaces }: { workspaces: WorkspaceLink[] }) {
+  const current = workspaces.find((w) => w.current);
+  if (!current) return null;
+  if (workspaces.length < 2) return <p className="truncate px-3 pb-4 text-[12.5px] font-medium text-white/60">{current.name}</p>;
+  return (
+    <details className="relative px-1 pb-4">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-white/80 hover:bg-white/8 hover:text-white">
+        <span className="truncate">{current.name}</span>
+        <ChevronsUpDown size={14} className="ml-auto shrink-0 text-white/50" aria-hidden="true" />
+        <span className="sr-only">Switch workspace</span>
+      </summary>
+      <div className="absolute left-1 right-1 top-full z-20 rounded-lg bg-white p-1 shadow-lg" aria-label="Workspaces">
+        {workspaces.map((w) => (
+          <a
+            key={w.url}
+            href={w.url}
+            aria-current={w.current ? "true" : undefined}
+            className={`block truncate rounded-md px-3 py-2 text-[13px] ${w.current ? "bg-mist font-semibold text-ink" : "text-ink hover:bg-mist"}`}
+          >
+            {w.name}
+          </a>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+export function Shell({ children, owner, sending, workspaces = [] }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean; workspaces?: WorkspaceLink[] }) {
   const pathname = usePathname();
   const [menu, setMenu] = useState(false);
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
@@ -78,9 +109,10 @@ export function Shell({ children, owner, sending }: { children: React.ReactNode;
     <OwnerContext value={owner}>
     <div className="flex h-full">
       <aside className="hidden w-[232px] shrink-0 flex-col bg-ink px-3 py-4 md:flex">
-        <div className="px-2 pb-5">
+        <div className="px-2 pb-4">
           <Logo />
         </div>
+        <Switcher workspaces={workspaces} />
 
         <nav className="flex flex-1 flex-col overflow-y-auto" aria-label="Main">
           {groups.filter((g) => g.label !== "Assistant" || can(owner.role, "manage")).map((g) => (

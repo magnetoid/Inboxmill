@@ -1,3 +1,4 @@
+import { baseUrl } from "@/lib/workspace/context";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { campaigns, contacts, links, sends, suppressions, topicOptouts } from "@/db/schema";
@@ -389,6 +390,7 @@ async function sendLoop(
       }
 
       const email = prepareForRecipient({
+    base: await baseUrl(),
         ...version(row.variant),
         contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode },
         sendId: row.id,

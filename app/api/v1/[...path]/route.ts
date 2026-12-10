@@ -1,3 +1,4 @@
+import { baseUrl } from "@/lib/workspace/context";
 import { handleApi, json } from "@/lib/api/handle";
 import { openApi } from "@/lib/api/openapi";
 
@@ -8,7 +9,7 @@ async function handle(req: Request, { params }: Ctx): Promise<Response> {
   const { path } = await params;
   const at = `/${path.join("/")}`;
   // The description of the API is public: it holds no data.
-  if (at === "/openapi.json" && req.method === "GET") return json(200, openApi());
+  if (at === "/openapi.json" && req.method === "GET") return json(200, openApi(await baseUrl()));
   return handleApi(req, at);
 }
 

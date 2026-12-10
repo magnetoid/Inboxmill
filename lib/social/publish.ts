@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { socialAccounts, socialPosts, socialPostTargets } from "@/db/schema";
 import { ServiceError } from "@/lib/connectors/http";
 import { mediaUrl } from "@/lib/media/service";
+import { baseUrl } from "@/lib/workspace/context";
 import { fullText, PLATFORMS } from "./platforms";
 import { getPost, type FullPost, type SocialTarget } from "./posts";
 import { errorCode, zernioCall, type ZPost } from "./zernio";
@@ -16,7 +17,7 @@ const MAX_TRIES = 8;
 const UNSURE = "Zernio did not say whether this went out. Look at the channel before you try again.";
 
 /** The request for one channel. The same post always gives the same request: Zernio refuses a repeat that differs. */
-export function requestFor(p: FullPost, t: SocialTarget) {
+export function requestFor(p: FullPost, t: SocialTarget, base: string) {
   const { platform } = t.account;
   const def = PLATFORMS[platform];
   const { title, firstComment, story } = p.options;
@@ -35,7 +36,7 @@ export function requestFor(p: FullPost, t: SocialTarget) {
   return {
     ...(content ? { content } : {}),
     publishNow: true,
-    ...(p.media.length ? { mediaItems: p.media.map((m) => ({ type: m.kind, url: mediaUrl(m), filename: m.filename, mimeType: m.mime, size: m.size, ...(m.alt ? { altText: m.alt } : {}) })) } : {}),
+    ...(p.media.length ? { mediaItems: p.media.map((m) => ({ type: m.kind, url: mediaUrl(m, base), filename: m.filename, mimeType: m.mime, size: m.size, ...(m.alt ? { altText: m.alt } : {}) })) } : {}),
     platforms: [{ platform, accountId: t.account.externalId, ...(Object.keys(options).length ? { platformOptions: options } : {}) }],
   };
 }
@@ -55,7 +56,7 @@ async function hand(targetId: string, now: Date): Promise<void> {
   const stop = (error: string) => set(t.id, t.unsure ? { status: "unconfirmed", error: `${UNSURE} The last try said: ${error}` } : { status: "failed", error }, "handing");
   if (post.media.length !== post.mediaIds.length) return void (await stop("A file of this post was deleted."));
   if (t.account.status === "gone") return void (await stop("This channel is no longer connected."));
-  const body: ReturnType<typeof requestFor> = t.request ? JSON.parse(t.request) : requestFor(post, t);
+  const body: ReturnType<typeof requestFor> = t.request ? JSON.parse(t.request) : requestFor(post, t, await baseUrl());
   if (body.mediaItems && !body.mediaItems[0].url.startsWith("https://")) return void (await stop("Pictures and videos can only be posted when Inboxmill has a public https address."));
   if (!t.request) await set(t.id, { request: JSON.stringify(body) }, "handing");
   try {

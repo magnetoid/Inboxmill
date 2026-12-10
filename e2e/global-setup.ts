@@ -12,5 +12,7 @@ export default async function setup() {
   const { rows } = await db.query("select tablename from pg_tables where schemaname = 'public' and tablename not like '__drizzle%'");
   if (rows.length) await db.query(`truncate ${rows.map((r) => `"${r.tablename}"`).join(", ")} restart identity cascade`);
   await db.query("drop schema if exists pgboss cascade");
+  // The workspace the run makes: its database is left from the run before.
+  await db.query(`drop database if exists "inboxmill_ws_e2e_tea" with (force)`);
   await db.end();
 }

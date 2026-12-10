@@ -4,6 +4,7 @@ import { messages } from "@/db/schema";
 import { normalizePhone, withdrawByPhone } from "@/lib/channels/consent";
 import { textCredentials } from "@/lib/channels/settings";
 import { STOPPED, verifyTwilio } from "@/lib/channels/twilio";
+import { receivedUrl } from "@/lib/workspace/context";
 
 const STOP_WORDS = new Set(["stop", "stopall", "unsubscribe", "cancel", "end", "quit"]);
 const answer = (status: number) => new Response(status === 200 ? "<Response></Response>" : null, { status, headers: status === 200 ? { "content-type": "text/xml" } : {} });
@@ -15,7 +16,7 @@ export async function POST(req: Request): Promise<Response> {
   if (raw.length > 50_000) return answer(413);
   const params = Object.fromEntries(new URLSearchParams(raw));
   const creds = await textCredentials();
-  if (!creds || !verifyTwilio(params, req.headers.get("x-twilio-signature"), creds.authToken)) return answer(403);
+  if (!creds || !verifyTwilio(params, req.headers.get("x-twilio-signature"), creds.authToken, receivedUrl(req))) return answer(403);
 
   if (params.MessageSid && params.MessageStatus) {
     if (params.MessageStatus === "failed" || params.MessageStatus === "undelivered") {

@@ -1,13 +1,12 @@
 import { getBrand } from "@/lib/email/brand";
 import { BrandPanel } from "./brand-panel";
 import { Badge, PageHeader, Panel } from "@/components/ui";
-import { env } from "@/lib/env";
+import { baseUrl } from "@/lib/workspace/context";
 import { requireUser } from "@/lib/session";
 import { getActiveProviderRow } from "@/lib/providers";
 import { listDomains } from "@/lib/domains/service";
 import { DomainsPanel, type DomainRow } from "./domains-panel";
 import { HOOK_KINDS, mailHookUrl } from "@/lib/providers/hooks";
-import { webhookUrl } from "@/lib/public-ref";
 import { ProviderPanel, type SavedProvider } from "./provider-form";
 import { AgentAccessPanel, type KeyRow } from "./agent-access";
 import { listKeys } from "@/lib/mcp/keys";
@@ -22,7 +21,6 @@ import { RequestsPanel } from "./requests-panel";
 import { KIND_LABEL, listRequests } from "@/lib/mcp/connection-requests";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { getTextSettings, quietZone } from "@/lib/channels/settings";
-import { twilioHookUrl } from "@/lib/channels/twilio";
 import { pushCounts } from "@/lib/channels/push";
 import { pushWorkerLine } from "@/lib/site/push-worker";
 import { siteSeen } from "@/lib/site/events";
@@ -32,10 +30,36 @@ import { listEndpoints } from "@/lib/events/endpoints";
 import { EVENT_TYPES } from "@/lib/events/emit";
 import { WebhooksPanel, type WebhookRow } from "./webhooks-panel";
 import { TeamPanel, type InvitationRow, type MemberRow } from "./team-panel";
+import { AddressPanel, WorkspacesPanel } from "./workspaces-panel";
+import { currentWorkspace } from "@/lib/workspace/context";
+import { baseUrlOf, cnameTarget, listWorkspaces } from "@/lib/workspace/service";
+import { controlDb } from "@/db";
+import { workspaces as workspacesTable } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { activity, listInvitations, listMembers } from "@/lib/team";
 import { can } from "@/lib/roles";
 
 const at = (d: Date) => d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** The main workspace lists every workspace; any other shows its own address and domain. */
+async function WorkspaceSettings() {
+  const ws = await currentWorkspace();
+  if (!ws.id) {
+    const rows = (await listWorkspaces()).map((w) => ({ id: w.id, name: w.name, url: baseUrlOf(w), status: w.status, error: w.error, domain: w.customDomain, domainStatus: w.domainStatus }));
+    return (
+      <Panel id="workspaces" title="Workspaces" aside={<Badge tone="grey">{rows.length + 1} in all</Badge>} className="mb-5" flush>
+        <WorkspacesPanel rows={rows} host={new URL(ws.baseUrl).host} />
+      </Panel>
+    );
+  }
+  const [row] = await controlDb.select().from(workspacesTable).where(eq(workspacesTable.id, ws.id));
+  if (!row) return null;
+  return (
+    <Panel id="address" title="Address" aside={row.customDomain ? row.domainStatus === "active" ? <Badge tone="leaf">Own domain</Badge> : <Badge tone="wheat">Domain not pointing here</Badge> : <Badge tone="grey">Subdomain</Badge>} className="mb-5" flush>
+      <AddressPanel url={ws.baseUrl} subdomainUrl={baseUrlOf({ slug: row.slug, customDomain: null, domainStatus: "none" })} domain={row.customDomain} domainStatus={row.domainStatus} target={cnameTarget()} canManage />
+    </Panel>
+  );
+}
 
 async function Team({ meId, canManage }: { meId: string; canManage: boolean }) {
   const members: MemberRow[] = (await listMembers()).map((m) => ({ id: m.id, name: m.name, email: m.email, role: m.role, you: m.id === meId }));
@@ -105,6 +129,8 @@ export default async function Settings() {
   const [seen, sites] = await Promise.all([siteSeen(true), listSites()]);
   const webhooks: WebhookRow[] = (await listEndpoints()).map((w) => ({ id: w.id, url: w.url, events: w.events, status: w.status, lastSuccessAt: w.lastSuccessAt?.toISOString() ?? null, lastFailureAt: w.lastFailureAt?.toISOString() ?? null, lastError: w.lastError }));
   const requests = (await listRequests()).filter((r) => r.status === "pending").map((r) => ({ id: r.id, kind: KIND_LABEL[r.kind], summary: r.summary, keyName: r.keyName, warning: r.warning, error: r.error, at: r.createdAt.toISOString() }));
+  const base = await baseUrl();
+  const hookUrls = Object.fromEntries(await Promise.all(HOOK_KINDS.map(async (k) => [k, await mailHookUrl(k)] as const)));
   const zones = [...new Set(["UTC", timeZone, ...Intl.supportedValuesOf("timeZone")])];
   const active = keys.filter((k) => !k.revoked).length;
   const connected = new Map((await listConnections()).map((c) => [c.connector, c]));
@@ -120,9 +146,10 @@ export default async function Settings() {
       )}
 
       <Team meId={me.id} canManage />
+      <WorkspaceSettings />
 
       <Panel id="mail" title="Mail provider" aside={row ? <Badge tone="leaf">Connected</Badge> : <Badge tone="wheat">Not connected</Badge>} className="mb-5" flush>
-        <ProviderPanel saved={saved} webhookUrl={webhookUrl("ses")} hookUrls={Object.fromEntries(HOOK_KINDS.map((k) => [k, mailHookUrl(k)]))} />
+        <ProviderPanel saved={saved} webhookUrl={`${base}/api/webhooks/ses`} hookUrls={hookUrls} />
       </Panel>
 
       <Panel id="shop" title="Shop" aside={shop.connected ? shop.lastError ? <Badge tone="wheat">Needs a look</Badge> : <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
@@ -136,20 +163,20 @@ export default async function Settings() {
               ? `One script on ${sites.join(", ")} records what visitors look at and shows your live forms and popups.`
               : "One script on your shop records what visitors look at and shows your live forms and popups. Add your shop's address to start recording."}
           </p>
-          <InstallButton label="Set up site tracking" appUrl={env.APP_URL} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
+          <InstallButton label="Set up site tracking" appUrl={base} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
         </div>
       </Panel>
 
       <Panel id="text" title="Text messages and notifications" aside={text ? <Badge tone="leaf">Twilio connected</Badge> : <Badge tone="grey">Twilio not connected</Badge>} className="mb-5" flush>
-        <ChannelsPanel view={{ text, hookUrl: twilioHookUrl(), push, workerLine: pushWorkerLine(env.APP_URL), timeZone, zones }} />
+        <ChannelsPanel view={{ text, hookUrl: `${base}/api/webhooks/twilio`, push, workerLine: pushWorkerLine(base), timeZone, zones }} />
       </Panel>
 
       <Panel title="Janus" aside={janus.hasKey ? <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
-        <JanusPanel url={janus.url} hasKey={janus.hasKey} door={`${env.APP_URL}/api/mcp`} />
+        <JanusPanel url={janus.url} hasKey={janus.hasKey} door={`${base}/api/mcp`} />
       </Panel>
 
       <Panel id="agents" title="Agent and API access" aside={active ? <Badge tone="leaf">{active === 1 ? "1 key" : `${active} keys`}</Badge> : <Badge tone="grey">No keys</Badge>} className="mb-5" flush>
-        <AgentAccessPanel keys={keys} address={`${env.APP_URL}/api/mcp`} api={`${env.APP_URL}/api/v1`} />
+        <AgentAccessPanel keys={keys} address={`${base}/api/mcp`} api={`${base}/api/v1`} />
       </Panel>
 
       <Panel id="webhooks" title="Webhooks" aside={webhooks.length ? <Badge tone="leaf">{webhooks.length === 1 ? "1 address" : `${webhooks.length} addresses`}</Badge> : <Badge tone="grey">None</Badge>} className="mb-5" flush>

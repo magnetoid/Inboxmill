@@ -1,4 +1,3 @@
-import { env } from "@/lib/env";
 import { signToken } from "@/lib/crypto";
 import { applyMerge, type MergeContact } from "./merge";
 import { htmlToText } from "./render";
@@ -29,8 +28,10 @@ export function prepareForRecipient(args: {
   contact: MergeContact;
   sendId: string;
   linkIds: Map<string, string>;
+  /** The workspace's base URL (baseUrl()): tracking and unsubscribe links point there. */
+  base: string;
 }): { html: string; text: string; subject: string; headers: Record<string, string> } {
-  const app = env.APP_URL;
+  const app = args.base;
   const unsubToken = signToken({ k: "u", s: args.sendId });
   const unsubUrl = `${app}/u/${unsubToken}`;
 

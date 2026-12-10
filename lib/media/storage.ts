@@ -11,7 +11,8 @@ const dir = () => path.resolve(/* turbopackIgnore: true */ process.env.MEDIA_DIR
 
 /** Keys are made by the app; this stops anything else from reaching outside the folder. */
 export function pathOf(key: string): string {
-  if (!/^[a-z0-9-]+\.[a-z0-9]+$/.test(key)) throw new Error("Not a media key.");
+  // A workspace other than the default keeps its files in a folder named after it: "tea-shop/<id>.png".
+  if (!/^([a-z0-9][a-z0-9-]{1,38}[a-z0-9]\/)?[a-z0-9-]+\.[a-z0-9]+$/.test(key)) throw new Error("Not a media key.");
   return path.join(dir(), key);
 }
 
@@ -19,7 +20,7 @@ export function pathOf(key: string): string {
 export async function writeFile(key: string, body: ReadableStream<Uint8Array>, max: number): Promise<number> {
   const to = pathOf(key);
   const part = `${to}.part`;
-  await mkdir(dir(), { recursive: true });
+  await mkdir(path.dirname(to), { recursive: true });
   let size = 0;
   const count = new Transform({
     transform(chunk, _enc, done) {

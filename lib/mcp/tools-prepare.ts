@@ -2,7 +2,8 @@ import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { campaigns, contacts, sends, user } from "@/db/schema";
+import { campaigns, contacts, sends } from "@/db/schema";
+import { ownerEmail } from "@/lib/team";
 import { countRecipients } from "@/lib/contacts/filter";
 import { COMPLAINED_LOCKED, getContact, INVALID_EMAIL, normalizeEmail, setStatus, setTags, updateContactDetails, upsertContact } from "@/lib/contacts/service";
 import { upsertSavedFilter, getSavedFilter } from "@/lib/contacts/saved-filters";
@@ -306,9 +307,9 @@ export const prepareTools = [
     async run(a, key) {
       await mustGetCampaign(a.id);
       if (!allowTest(key.id)) throw new ToolError(`This key has sent ${TESTS_PER_HOUR} test emails in the last hour. Try again later.`);
-      const [owner] = await db.select({ email: user.email }).from(user).where(eq(user.role, "owner"));
-      if (!owner) throw new ToolError("Inboxmill has no owner account yet.");
-      const r = await sendTest(a.id, owner.email);
+      const to = await ownerEmail();
+      if (!to) throw new ToolError("Inboxmill has no owner account yet.");
+      const r = await sendTest(a.id, to);
       if (!r.ok) throw new ToolError(r.error === NO_PROVIDER ? NO_PROVIDER : "The mail provider did not accept the test email. The owner can check the provider in Settings.");
       return { sent: true, to: "the owner" };
     },
