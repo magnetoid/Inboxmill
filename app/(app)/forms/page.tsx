@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { env } from "@/lib/env";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { formStats, siteSeen } from "@/lib/site/events";
 import { listSites } from "@/lib/site/sites";
 import { listForms } from "@/lib/site/forms";
@@ -12,7 +12,7 @@ const statusLabel: Record<string, string> = { live: "Live", paused: "Paused", dr
 const int = (n: number) => n.toLocaleString("en-IE");
 
 export default async function Forms() {
-  await requireOwner();
+  await requireUser("view");
   const [forms, stats, seen, sites] = await Promise.all([listForms(), formStats(), siteSeen(true), listSites()]);
   return (
     <>

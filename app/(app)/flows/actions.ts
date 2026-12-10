@@ -2,13 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { createFlow, deleteFlow, setFlowStatus, updateFlow, type Step, type StepInput, type Trigger } from "@/lib/flows/service";
 
 const msg = (e: unknown) => (e instanceof z.ZodError ? "Check what you entered: something is missing or too long." : e instanceof Error ? e.message : "Something went wrong.");
 
 export async function newFlowAction(input: { name: string; trigger: Trigger }): Promise<{ id: string } | { error: string }> {
-  await requireOwner();
+  await requireUser("edit");
   if (!String(input?.name ?? "").trim()) return { error: "Give the flow a name." };
   try {
     const f = await createFlow({ name: input.name, trigger: input.trigger });
@@ -20,7 +20,7 @@ export async function newFlowAction(input: { name: string; trigger: Trigger }): 
 }
 
 export async function saveFlowAction(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[] }): Promise<{ steps: Step[]; trigger: Trigger; name: string } | { error: string }> {
-  await requireOwner();
+  await requireUser("edit");
   try {
     const f = await updateFlow(id, patch);
     revalidatePath("/flows");
@@ -32,7 +32,7 @@ export async function saveFlowAction(id: string, patch: { name?: string; trigger
 }
 
 export async function flowStatusAction(id: string, status: "live" | "paused"): Promise<{ ok: true } | { error: string }> {
-  await requireOwner();
+  await requireUser("send");
   const r = await setFlowStatus(id, status);
   revalidatePath("/flows");
   revalidatePath(`/flows/${id}`);
@@ -40,7 +40,7 @@ export async function flowStatusAction(id: string, status: "live" | "paused"): P
 }
 
 export async function deleteFlowAction(id: string): Promise<{ ok: true }> {
-  await requireOwner();
+  await requireUser("edit");
   await deleteFlow(id);
   revalidatePath("/flows");
   return { ok: true };

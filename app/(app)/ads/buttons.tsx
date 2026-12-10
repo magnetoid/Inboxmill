@@ -1,4 +1,5 @@
 "use client";
+import { useCan } from "@/components/role";
 
 import { useState } from "react";
 import { Dialog } from "../forms/forms-client";
@@ -8,7 +9,7 @@ import { approveAudienceAction, createAudienceAction, declineAudienceAction, del
 
 const CONFIRM = "These people agreed to get ads from me, and I accept Google's Customer Match terms.";
 
-export function NewAudience({ networks, filters }: { networks: { id: string; label: string; account: string }[]; filters: { id: string; name: string; people: number; words: string; hash: string }[] }) {
+function NewAudienceInner({ networks, filters }: { networks: { id: string; label: string; account: string }[]; filters: { id: string; name: string; people: number; words: string; hash: string }[] }) {
   const { run, pending, line } = useRun();
   const [open, setOpen] = useState(false);
   const [v, setV] = useState({ platform: networks[0]?.id ?? "", savedFilterId: filters[0]?.id ?? "", name: filters[0]?.name ?? "", confirmed: false });
@@ -79,7 +80,7 @@ export function NewAudience({ networks, filters }: { networks: { id: string; lab
   );
 }
 
-export function AudienceButtons({ id, status, seenHash, newFilter, canTake, google }: { id: string; status: string; seenHash: string; newFilter: string | null; canTake: boolean; google: boolean }) {
+function AudienceButtonsInner({ id, status, seenHash, newFilter, canTake, google }: { id: string; status: string; seenHash: string; newFilter: string | null; canTake: boolean; google: boolean }) {
   const { run, pending, line } = useRun();
   const [sure, setSure] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -137,4 +138,12 @@ export function AudienceButtons({ id, status, seenHash, newFilter, canTake, goog
       {line}
     </div>
   );
+}
+
+export function NewAudience(props: Parameters<typeof NewAudienceInner>[0]) {
+  return useCan("send") ? <NewAudienceInner {...props} /> : null;
+}
+
+export function AudienceButtons(props: Parameters<typeof AudienceButtonsInner>[0]) {
+  return useCan("send") ? <AudienceButtonsInner {...props} /> : null;
 }

@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { desc } from "drizzle-orm";
 import { db } from "@/db";
 import { products } from "@/db/schema";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
 import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import { deleteSavedFilter, upsertSavedFilter } from "@/lib/contacts/saved-filters";
@@ -27,7 +27,7 @@ const splitTags = (s: string) => s.split(/[,;]/).map((t) => t.trim()).filter(Boo
 const message = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Try again.");
 
 export async function saveContact(_: ActionResult, form: FormData): Promise<ActionResult> {
-  await requireOwner();
+  await requireUser("edit");
   const id = String(form.get("id") ?? "");
   const firstName = String(form.get("firstName") ?? "");
   const lastName = String(form.get("lastName") ?? "");
@@ -50,13 +50,13 @@ export async function saveContact(_: ActionResult, form: FormData): Promise<Acti
 }
 
 export async function removeContact(id: string) {
-  await requireOwner();
+  await requireUser("edit");
   await deleteContact(id);
   revalidatePath("/audience");
 }
 
 export async function changeStatus(id: string, status: ContactStatus): Promise<ActionResult> {
-  await requireOwner();
+  await requireUser("edit");
   try {
     await setStatus(id, status, { byOwner: true });
     revalidatePath("/audience");
@@ -67,7 +67,7 @@ export async function changeStatus(id: string, status: ContactStatus): Promise<A
 }
 
 export async function saveFilter(input: { id?: string; name: string; filter: unknown }): Promise<ActionResult> {
-  await requireOwner();
+  await requireUser("edit");
   const name = input.name.trim();
   if (!name) return { error: "Give the filter a name." };
   let filter;
@@ -82,14 +82,14 @@ export async function saveFilter(input: { id?: string; name: string; filter: unk
 }
 
 export async function removeFilter(id: string) {
-  await requireOwner();
+  await requireUser("edit");
   await deleteSavedFilter(id);
   revalidatePath("/audience");
 }
 
 /** How many people a filter keeps. With a campaign's topic or channel, counted the way that campaign will send. */
 export async function previewCount(filter: unknown, campaign?: { topicId?: string | null; channel?: string }): Promise<number> {
-  await requireOwner();
+  await requireUser("view");
   if (campaign && (campaign.topicId || (campaign.channel && campaign.channel !== "email")))
     return countCampaignRecipients({ filter: filter === null ? null : parseFilter(filter), topicId: campaign.topicId ?? null, channel: campaign.channel });
   return countRecipients(filter === null ? null : parseFilter(filter));
@@ -97,7 +97,7 @@ export async function previewCount(filter: unknown, campaign?: { topicId?: strin
 
 /** Products for the "bought a product" condition: the 2,000 most recently changed. */
 export async function productOptions(): Promise<{ id: string; name: string }[]> {
-  await requireOwner();
+  await requireUser("view");
   const rows = await db.select({ id: products.externalId, name: products.name }).from(products).orderBy(desc(products.updatedAt)).limit(2000);
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -105,7 +105,7 @@ export async function productOptions(): Promise<{ id: string; name: string }[]> 
 
 /** The owner states what the person agreed to. A changed number clears both first, so only what is ticked now holds. */
 export async function saveChannels(input: { id: string; phone: string; sms: boolean; whatsapp: boolean }): Promise<ActionResult> {
-  await requireOwner();
+  await requireUser("edit");
   const id = String(input?.id ?? "");
   const phone = String(input?.phone ?? "").trim();
   if (phone && !normalizePhone(phone)) return { error: "Enter the number with its country code, for example +353 86 123 4567." };

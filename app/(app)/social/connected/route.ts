@@ -1,10 +1,10 @@
 import { redirect } from "next/navigation";
 import { pendingConnect, syncAccounts } from "@/lib/social/accounts";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 
 /** Where the network's login page sends the owner back to. What it adds to the address is not trusted: Zernio is asked. */
 export async function GET() {
-  await requireOwner();
+  await requireUser("manage");
   const c = await pendingConnect();
   await syncAccounts();
   redirect(c?.status === "awaiting_selection" ? "/social?choose=1" : c && c.status !== "connected" ? "/social?failed=1" : "/social?connected=1");

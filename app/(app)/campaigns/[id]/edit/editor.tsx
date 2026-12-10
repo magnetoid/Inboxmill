@@ -1,4 +1,5 @@
 "use client";
+import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
@@ -697,7 +698,11 @@ const iconButton = "grid h-8 w-8 place-items-center rounded-lg border border-lin
 const pad = (n: number) => String(n).padStart(2, "0");
 const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-function SendPanel({ id, save, problem }: { id: string; save: () => Promise<string | null>; problem: string | null }) {
+function SendPanel(props: { id: string; save: () => Promise<string | null>; problem: string | null }) {
+  return useCan("send") ? <SendPanelInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY} Your draft is saved; they can send it from here.</p>;
+}
+
+function SendPanelInner({ id, save, problem }: { id: string; save: () => Promise<string | null>; problem: string | null }) {
   const router = useRouter();
   const [info, setInfo] = useState<{ recipients: number; from: string | null; text?: boolean } | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");

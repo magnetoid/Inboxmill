@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Panel } from "@/components/ui";
 import { StatusBadge } from "@/components/status-badge";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { getContact } from "@/lib/contacts/service";
 import { contactActivity } from "@/lib/site/events";
 import { contactOrders, money } from "@/lib/shop/stats";
@@ -15,7 +15,7 @@ import { contactBrowsers } from "@/lib/channels/push";
 import { getPrediction } from "@/lib/predictions/compute";
 
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const c = await getContact(id);

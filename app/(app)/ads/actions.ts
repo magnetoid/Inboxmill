@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { approveAudience, createAudience, declineAudience, deleteAudience, getAudience, queueSync, setPaused, takeSavedFilter } from "@/lib/ads/service";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 
 type Result = { ok: true } | { error: string };
 const done = (r: { ok: true } | { ok: false; error: string }): Result => {
@@ -12,7 +12,7 @@ const done = (r: { ok: true } | { ok: false; error: string }): Result => {
 };
 const isId = (id: unknown): id is string => z.uuid().safeParse(id).success;
 const BAD: Result = { error: "That audience is gone." };
-const me = async () => ({ kind: "user" as const, id: (await requireOwner()).id });
+const me = async () => ({ kind: "user" as const, id: (await requireUser("send")).id });
 
 export async function createAudienceAction(input: { platform: string; name: string; savedFilterId: string; seenFilter: string; confirmed: boolean }): Promise<Result> {
   const actor = await me();
@@ -41,7 +41,7 @@ export async function deleteAudienceAction(id: string): Promise<Result> {
 }
 /** Syncs it in the background, now rather than tonight. */
 export async function syncNowAction(id: string): Promise<Result> {
-  await requireOwner();
+  await requireUser("send");
   if (!isId(id)) return BAD;
   const a = await getAudience(id);
   if (a?.status !== "active") return { error: "Only an audience that syncs can be synced now." };

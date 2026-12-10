@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { getActiveProvider, saveProvider } from "@/lib/providers";
 
 export type ProviderFormState = { ok?: string; error?: string } | null;
@@ -37,7 +37,7 @@ const schema = z.discriminatedUnion("kind", [
 ]);
 
 export async function saveProviderAction(_: ProviderFormState, form: FormData): Promise<ProviderFormState> {
-  await requireOwner();
+  await requireUser("manage");
   const parsed = schema.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
   try {
@@ -50,7 +50,7 @@ export async function saveProviderAction(_: ProviderFormState, form: FormData): 
 }
 
 export async function sendTestEmailAction(): Promise<ProviderFormState> {
-  const owner = await requireOwner();
+  const owner = await requireUser("manage");
   const active = await getActiveProvider();
   if (!active) return { error: "Connect a mail provider in Settings first." };
   const r = await active.provider.send({

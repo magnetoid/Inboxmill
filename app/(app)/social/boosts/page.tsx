@@ -2,12 +2,12 @@ import Link from "next/link";
 import { PageHeader, Panel } from "@/components/ui";
 import { listBoosts } from "@/lib/social/boosts";
 import { platformLabel } from "@/lib/social/platforms";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { quiet } from "../../forms/styles";
 import { BoostCard } from "./card";
 
 export default async function Boosts() {
-  await requireOwner();
+  await requireUser("view");
   const rows = await listBoosts();
   return (
     <>

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { ROLE_LABEL, type Role } from "@/lib/roles";
 import { usePathname } from "next/navigation";
 import { createContext, use, useState } from "react";
 import { signOutAction } from "@/app/(auth)/actions";
@@ -20,8 +21,8 @@ import {
   LogOut,
 } from "lucide-react";
 
-export type OwnerInfo = { name: string; email: string };
-const OwnerContext = createContext<OwnerInfo>({ name: "", email: "" });
+export type OwnerInfo = { name: string; email: string; role: Role };
+const OwnerContext = createContext<OwnerInfo>({ name: "", email: "", role: "viewer" });
 export const useOwner = () => use(OwnerContext);
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
 
@@ -136,7 +137,7 @@ export function Shell({ children, owner, sending }: { children: React.ReactNode;
             <span className="min-w-0">
               <span className="block truncate text-[13px] font-medium text-white">{owner.name}</span>
               <span className="flex items-center gap-1.5 text-[11.5px] text-white/50">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> Self-hosted, v0.1
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> {ROLE_LABEL[owner.role]}
               </span>
             </span>
           </button>
@@ -189,7 +190,14 @@ export function Shell({ children, owner, sending }: { children: React.ReactNode;
         </nav>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-[1240px] px-4 py-6 md:px-8 md:py-8">{children}</div>
+          <div className="mx-auto max-w-[1240px] px-4 py-6 md:px-8 md:py-8">
+            {owner.role === "viewer" && (
+              <p role="note" className="mb-5 rounded-lg bg-mist px-4 py-2.5 text-[13px] text-muted">
+                You are a viewer: you can look at everything, but not change it. Ask the owner or an admin if you need more.
+              </p>
+            )}
+            {children}
+          </div>
         </main>
       </div>
     </div>

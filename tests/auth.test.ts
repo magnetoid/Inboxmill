@@ -1,8 +1,13 @@
 import { beforeEach, expect, test } from "vitest";
 import { createOwner, ownerExists, signIn } from "@/lib/auth";
 import { resetDb } from "./helpers/db";
+import { resetSiteLimits } from "@/lib/site/limit";
 
-beforeEach(resetDb);
+beforeEach(async () => {
+  await resetDb();
+  // Sign-ins from tests share one address and one limit across files.
+  resetSiteLimits();
+});
 
 test("first account can be created, second is refused", async () => {
   expect(await ownerExists()).toBe(false);

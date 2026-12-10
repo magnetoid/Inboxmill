@@ -31,7 +31,7 @@ export function Panel({
   flush?: boolean;
 }) {
   return (
-    <section id={id} className={`scroll-mt-20 rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(20,33,61,0.04)] ${className}`}>
+    <section id={id} aria-label={title} className={`scroll-mt-20 rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(20,33,61,0.04)] ${className}`}>
       {title && (
         <div className="flex items-center justify-between gap-3 px-5 pt-4">
           <h2 className="flex items-center gap-2 font-display text-base font-semibold">

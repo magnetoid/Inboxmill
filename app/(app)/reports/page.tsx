@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { PageHeader, Panel, Stat, td, th } from "@/components/ui";
 import { Legend, LineChart } from "@/components/charts";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { report } from "@/lib/reports";
 import { platformLabel } from "@/lib/social/platforms";
 import { socialReport } from "@/lib/social/metrics";
@@ -15,7 +15,7 @@ const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).
 const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IE", { day: "numeric", month: "short", timeZone: "UTC" });
 
 export default async function Reports({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const days = (await searchParams).days === "90" ? 90 : 30;
   const [r, shop, risk, social, zernio] = await Promise.all([report(days), getShop(), predictionCounts(), socialReport(days), zernioConnection()]);
   const predicted = risk.low + risk.medium + risk.high;

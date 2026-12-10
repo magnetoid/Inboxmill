@@ -1,4 +1,5 @@
 "use client";
+import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useState } from "react";
 import { Dialog } from "../../forms/forms-client";
@@ -6,7 +7,7 @@ import { field, primary, quiet } from "../../forms/styles";
 import { confirmBoostAction, dropBoostAction, prepareBoostAction, stopBoostAction } from "../actions";
 import { useRun } from "../run";
 
-export function ConfirmBoost({ id, seenHash, most }: { id: string; seenHash: string; most: string }) {
+function ConfirmBoostInner({ id, seenHash, most }: { id: string; seenHash: string; most: string }) {
   const { run, pending, line } = useRun();
   return (
     <div className="mt-4">
@@ -23,7 +24,7 @@ export function ConfirmBoost({ id, seenHash, most }: { id: string; seenHash: str
   );
 }
 
-export function StopBoost({ id }: { id: string }) {
+function StopBoostInner({ id }: { id: string }) {
   const { run, pending, line } = useRun();
   return (
     <div className="mt-4">
@@ -126,4 +127,12 @@ export function BoostButton({ targetId, accounts, goals, link }: { targetId: str
       )}
     </>
   );
+}
+
+export function ConfirmBoost(props: Parameters<typeof ConfirmBoostInner>[0]) {
+  return useCan("send") ? <ConfirmBoostInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY}</p>;
+}
+
+export function StopBoost(props: Parameters<typeof StopBoostInner>[0]) {
+  return useCan("send") ? <StopBoostInner {...props} /> : null;
 }

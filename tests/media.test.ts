@@ -10,8 +10,15 @@ import { GET } from "@/app/m/[id]/[name]/route";
 import { POST } from "@/app/api/media/route";
 import { resetDb } from "./helpers/db";
 
-const session = vi.hoisted(() => ({ on: true }));
-vi.mock("@/lib/auth", () => ({ getAuth: () => ({ api: { getSession: async () => (session.on ? { user: { id: "1" } } : null) } }) }));
+const session = vi.hoisted(() => ({ on: true, role: "editor" }));
+vi.mock("@/lib/session", () => ({
+  userForRoute: async (_req: Request, p: string) =>
+    !session.on
+      ? Response.json({ error: "Sign in again." }, { status: 401 })
+      : p === "edit" && session.role === "viewer"
+        ? Response.json({ error: "Your role cannot do this." }, { status: 403 })
+        : { id: "1", email: "e@example.com", name: "E", role: session.role },
+}));
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(100, 7)]);
@@ -87,10 +94,13 @@ describe("media", () => {
     expect(readdirSync(dir)).toEqual([]);
     expect((await get(m.id)).status).toBe(404);
   });
-  it("takes uploads from the signed-in owner on this site only", async () => {
+  it("takes uploads from signed-in people who may edit, on this site only", async () => {
     const post = (headers = {}) => POST(new Request("http://localhost:3999/api/media?name=a.png", { method: "POST", body: new Uint8Array(PNG), headers: { "content-type": "image/png", ...headers } }));
     expect((await post({ origin: "https://evil.example.com" })).status).toBe(403);
     expect((await post({ origin: "http://localhost:3999" })).status).toBe(200);
+    session.role = "viewer";
+    expect((await post({ origin: "http://localhost:3999" })).status).toBe(403);
+    session.role = "editor";
     session.on = false;
     expect((await post()).status).toBe(401);
     expect(await db.select().from(media)).toHaveLength(1);

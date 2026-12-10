@@ -1,4 +1,5 @@
 "use client";
+import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useState } from "react";
 import { Dialog, primary, quiet } from "../../forms/forms-client";
@@ -6,7 +7,7 @@ import { useRun } from "../run";
 import { approvePostAction, declinePostAction, retryAction, unscheduleAction } from "../actions";
 
 /** The owner's yes or no to a post an agent wrote. */
-export function Decision({ id, seenHash, label, blocked }: { id: string; seenHash: string; label: string; blocked: boolean }) {
+function DecisionInner({ id, seenHash, label, blocked }: { id: string; seenHash: string; label: string; blocked: boolean }) {
   const { run, pending, line } = useRun();
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
@@ -37,7 +38,7 @@ export function Decision({ id, seenHash, label, blocked }: { id: string; seenHas
   );
 }
 
-export function RetryButton({ id, unsure }: { id: string; unsure: boolean }) {
+function RetryButtonInner({ id, unsure }: { id: string; unsure: boolean }) {
   const { run, pending, line } = useRun();
   return (
     <div>
@@ -55,7 +56,7 @@ export function RetryButton({ id, unsure }: { id: string; unsure: boolean }) {
   );
 }
 
-export function Unschedule({ id }: { id: string }) {
+function UnscheduleInner({ id }: { id: string }) {
   const { run, pending, line } = useRun();
   return (
     <div>
@@ -65,4 +66,16 @@ export function Unschedule({ id }: { id: string }) {
       {line}
     </div>
   );
+}
+
+export function Decision(props: Parameters<typeof DecisionInner>[0]) {
+  return useCan("send") ? <DecisionInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY}</p>;
+}
+
+export function RetryButton(props: Parameters<typeof RetryButtonInner>[0]) {
+  return useCan("send") ? <RetryButtonInner {...props} /> : null;
+}
+
+export function Unschedule(props: Parameters<typeof UnscheduleInner>[0]) {
+  return useCan("send") ? <UnscheduleInner {...props} /> : null;
 }

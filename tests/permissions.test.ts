@@ -1,0 +1,114 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const jar = vi.hoisted(() => ({ cookie: "" }));
+vi.mock("next/headers", () => ({ headers: async () => new Headers(jar.cookie ? { cookie: jar.cookie } : {}), cookies: async () => ({ get: () => undefined, set: () => {} }) }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("next/navigation", () => ({
+  redirect: (to: string) => {
+    throw new Error(`NEXT_REDIRECT ${to}`);
+  },
+}));
+
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { user } from "@/db/schema";
+import { resetDb } from "./helpers/db";
+
+// Other test files share this module cache (isolate: false) and may have loaded these with the real
+// next/headers. Load them again, after the mocks above.
+vi.resetModules();
+const { createOwner, getAuth, signUpInvited } = await import("@/lib/auth");
+const { NOT_ALLOWED } = await import("@/lib/session");
+const { findInvitation, invite } = await import("@/lib/team");
+const { newCampaignAction, startCampaignAction } = await import("@/app/(app)/campaigns/actions");
+const { flowStatusAction } = await import("@/app/(app)/flows/actions");
+const { createKeyAction } = await import("@/app/(app)/settings/agent-actions");
+const { inviteAction, setRoleAction } = await import("@/app/(app)/settings/team-actions");
+
+const PW = "correct horse battery";
+
+async function signInAs(email: string) {
+  const r = await getAuth().api.signInEmail({ body: { email, password: PW }, returnHeaders: true });
+  jar.cookie = (r.headers.getSetCookie?.() ?? [r.headers.get("set-cookie") ?? ""]).map((c) => c.split(";")[0]).join("; ");
+}
+
+async function team() {
+  await createOwner({ name: "Owner", email: "owner@example.com", password: PW });
+  const [o] = await db.select().from(user);
+  for (const [email, role] of [["admin@example.com", "admin"], ["ed@example.com", "editor"], ["vi@example.com", "viewer"]] as const) {
+    const r = await invite({ id: o.id, role: "owner" }, { email, role });
+    if (!("ok" in r)) throw new Error(r.error);
+    const inv = await findInvitation(r.link.split("/invite/")[1]);
+    await signUpInvited(inv!.id, { name: role, email, password: PW });
+  }
+}
+
+beforeEach(async () => {
+  await resetDb();
+  jar.cookie = "";
+});
+
+describe("server actions check the role", () => {
+  it("nobody signed in is sent to sign in", async () => {
+    await team();
+    await expect(newCampaignAction("x")).rejects.toThrow("NEXT_REDIRECT /sign-in");
+  });
+
+  it("a viewer can change nothing", async () => {
+    await team();
+    await signInAs("vi@example.com");
+    await expect(newCampaignAction("x")).rejects.toThrow(NOT_ALLOWED);
+  });
+
+  it("an editor writes, but does not send, turn flows on, or touch settings", async () => {
+    await team();
+    await signInAs("ed@example.com");
+    const c = await newCampaignAction("Spring");
+    expect(c).toHaveProperty("id");
+    if (!("id" in c)) return;
+    await expect(startCampaignAction(c.id)).rejects.toThrow(NOT_ALLOWED);
+    await expect(flowStatusAction("00000000-0000-0000-0000-000000000000", "live")).rejects.toThrow(NOT_ALLOWED);
+    await expect(createKeyAction({ name: "k", access: "read" })).rejects.toThrow(NOT_ALLOWED);
+    await expect(inviteAction("x@example.com", "admin")).rejects.toThrow(NOT_ALLOWED);
+  });
+
+  it("an admin manages the team and settings, a role change applies at once", async () => {
+    await team();
+    await signInAs("admin@example.com");
+    expect(await createKeyAction({ name: "k", access: "read" })).toHaveProperty("secret");
+    expect(await inviteAction("new@example.com", "viewer")).toMatchObject({ ok: true });
+    const [ed] = await db.select().from(user).where(eq(user.email, "ed@example.com"));
+    expect(await setRoleAction(ed.id, "viewer")).toEqual({ ok: true });
+
+    await signInAs("ed@example.com");
+    await expect(newCampaignAction("x")).rejects.toThrow(NOT_ALLOWED);
+  });
+});
+
+describe("every server action", () => {
+  it("checks the person's role before anything else", () => {
+    const files = readdirSync("app", { recursive: true, encoding: "utf8" })
+      .filter((f) => f.endsWith("actions.ts"))
+      .map((f) => `app/${f}`)
+      .filter((f) => readFileSync(f, "utf8").startsWith('"use server"'));
+    expect(files.length).toBeGreaterThan(15);
+    const unchecked: string[] = [];
+    for (const f of files) {
+      const src = readFileSync(f, "utf8");
+      // A helper like `const me = async () => ... requireUser(...)` counts when the function calls it first.
+      const helpers = [...src.matchAll(/const (\w+) = async \(\) => [^\n]*requireUser\(/g)].map((m) => m[1]);
+      const parts = src.split(/\nexport async function /).slice(1);
+      for (const part of parts) {
+        const name = part.slice(0, part.indexOf("("));
+        // The body starts after the line that ends the signature with "{".
+        const body = part.slice(part.indexOf("{\n") + 2);
+        const first = body.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("//"));
+        const ok = !!first && (/requireUser\(|needsSetup|ownerExists/.test(first) || helpers.some((h) => first.includes(`${h}()`)));
+        // The sign-in pages and a subscriber's own unsubscribe page are for people without an account.
+        if (!ok && !f.startsWith("app/(auth)/") && !f.startsWith("app/u/")) unchecked.push(`${f} ${name}`);
+      }
+    }
+    expect(unchecked).toEqual([]);
+  });
+});

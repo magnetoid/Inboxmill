@@ -2,12 +2,12 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { getActiveProviderRow } from "@/lib/providers";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { getForm } from "@/lib/site/forms";
 import { FormEditor } from "./editor";
 
 export default async function FormPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const [f, provider] = await Promise.all([getForm(id), getActiveProviderRow()]);

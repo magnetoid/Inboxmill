@@ -137,5 +137,6 @@ describe("moving saved keys into connections", () => {
       await pool.end();
       await db.$client.query(`drop database if exists ${name}`);
     }
-  });
+    // Making a database and running 18 migrations takes 10 to 25 seconds on a busy machine.
+  }, 60_000);
 });

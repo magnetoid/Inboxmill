@@ -4,11 +4,11 @@ import { PageHeader } from "@/components/ui";
 import { toView } from "@/lib/media/service";
 import { listAccounts } from "@/lib/social/accounts";
 import { getPost } from "@/lib/social/posts";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { Composer } from "./composer";
 
 export default async function Compose({ searchParams }: { searchParams: Promise<{ id?: string; day?: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { id, day } = await searchParams;
   if (id && !z.uuid().safeParse(id).success) notFound();
   const post = id ? await getPost(id) : null;

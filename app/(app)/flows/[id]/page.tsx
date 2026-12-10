@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { flowStepStats, getFlow, listFlows } from "@/lib/flows/service";
 import { listFieldNames, listTagNames } from "@/lib/contacts/service";
 import { getTextSettings } from "@/lib/channels/settings";
@@ -7,7 +7,7 @@ import { getActiveProviderRow } from "@/lib/providers";
 import { FlowEditor } from "./flow-editor";
 
 export default async function FlowPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { id } = await params;
   const f = await getFlow(id);
   if (!f) notFound();

@@ -1,5 +1,5 @@
 import { notFound, redirect } from "next/navigation";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { getCampaign } from "@/lib/campaigns/service";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
 import { listFieldNames } from "@/lib/contacts/service";
@@ -11,7 +11,7 @@ import { getShop } from "@/lib/shop/connection";
 import { shopConnector } from "@/lib/shop/connectors";
 
 export default async function EditCampaign({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ step?: string }> }) {
-  const owner = await requireOwner();
+  const owner = await requireUser("view");
   const { id } = await params;
   const { step } = await searchParams;
   const c = await getCampaign(id).catch(() => null);

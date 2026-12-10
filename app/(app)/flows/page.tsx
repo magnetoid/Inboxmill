@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { listFlows } from "@/lib/flows/service";
 import { allSteps, describeTrigger, type FlowStatus, type Step } from "@/lib/flows/types";
 import { listFieldNames, listTagNames } from "@/lib/contacts/service";
@@ -20,7 +20,7 @@ function stepSummary(tree: Step[]): string {
 }
 
 export default async function Flows() {
-  await requireOwner();
+  await requireUser("view");
   const [flows, tags, fields] = await Promise.all([listFlows(), listTagNames(), listFieldNames()]);
   return (
     <>

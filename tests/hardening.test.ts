@@ -30,8 +30,8 @@ describe("the owner account", () => {
     expect(tries.filter((t) => t.status === "fulfilled")).toHaveLength(1);
     for (const t of tries) if (t.status === "rejected") expect(String(t.reason)).toMatch(/already set up/i);
     expect(await db.select().from(user)).toHaveLength(1);
-    // The database itself refuses a second one, whichever way it arrives.
-    await expect(db.insert(user).values({ id: "second", name: "Second", email: "second@example.com" })).rejects.toThrow();
+    // The database itself refuses a second owner, whichever way it arrives.
+    await expect(db.insert(user).values({ id: "second", name: "Second", email: "second@example.com", role: "owner" })).rejects.toThrow();
   });
 
   it("guessing the password is slowed down per address, also when a guess is right", async () => {

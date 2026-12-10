@@ -1031,3 +1031,97 @@ test("the owner connects Meta ads and sends a saved filter as an ad audience", a
     await meta.stop();
   }
 });
+
+test("the owner invites an editor, who joins, resets a forgotten password, and is made a viewer", async ({ page, browser }) => {
+  const shots = process.env.E2E_SHOTS;
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  // Invite: the link is emailed and shown once
+  await page.goto("/settings");
+  const team = page.getByRole("region", { name: "Team" });
+  await team.getByRole("button", { name: "Invite someone" }).click();
+  const invite = page.getByRole("dialog", { name: "Invite someone" });
+  await invite.getByLabel("Email").fill("Editor@Example.com");
+  await invite.getByLabel(/^Editor/).check();
+  const before = smtp.messages.length;
+  await invite.getByRole("button", { name: "Invite" }).click();
+  const made = page.getByRole("dialog", { name: "Invitation made" });
+  await expect(made.getByText("We emailed editor@example.com a link.")).toBeVisible();
+  const link = await made.getByLabel("Invitation link").inputValue();
+  expect(smtp.messages.slice(before).map((m) => m.subject)).toContain("You are invited to Inboxmill");
+  await made.getByRole("button", { name: "Done" }).click();
+  await expect(team.getByText("Editor, invited")).toBeVisible();
+
+  // The editor joins in their own browser
+  const theirs = await browser.newContext();
+  const ed = await theirs.newPage();
+  await ed.goto(link);
+  await expect(ed.getByLabel("Email")).toHaveValue("editor@example.com");
+  await ed.getByLabel("Your name").fill("Eda Editor");
+  await ed.getByLabel("Password").fill("editor-password-1");
+  await ed.getByRole("button", { name: "Make my account" }).click();
+  await ed.waitForURL((u) => u.pathname === "/");
+  await expect(ed.getByText("Editor", { exact: true }).first()).toBeVisible();
+  // The link works once
+  const again = await browser.newContext();
+  const other = await again.newPage();
+  await other.goto(link);
+  await expect(other.getByRole("heading", { name: "This invitation does not work" })).toBeVisible();
+  await again.close();
+
+  // Editors write, but settings are for the owner and admins
+  await ed.goto("/settings");
+  await expect(ed.getByText("Only the owner and admins change settings.")).toBeVisible();
+  await expect(ed.getByRole("region", { name: "Mail provider" })).toHaveCount(0);
+  await expect(ed.getByRole("region", { name: "Team" }).getByText("Eda Editor (you)")).toBeVisible();
+  if (shots) await ed.screenshot({ path: `${shots}/team-editor-settings.png`, fullPage: true });
+
+  // A forgotten password: a link by email, then sign in with the new one
+  await theirs.clearCookies();
+  await ed.goto("/sign-in");
+  await ed.getByRole("link", { name: "Forgot your password?" }).click();
+  await ed.waitForURL(/\/forgot-password$/);
+  await expect(ed.getByRole("heading", { name: "Forgot your password?" })).toBeVisible();
+  await ed.getByLabel("Email").fill("editor@example.com");
+  const sent = smtp.messages.length;
+  await ed.getByRole("button", { name: "Send the link" }).click();
+  await expect(ed.getByText(/If an account uses this address, we emailed it a link/)).toBeVisible();
+  await expect.poll(() => smtp.messages.slice(sent).find((m) => m.subject === "Set a new Inboxmill password")).toBeTruthy();
+  const mail = smtp.messages.slice(sent).find((m) => m.subject === "Set a new Inboxmill password")!;
+  expect(mail.to).toBe("editor@example.com");
+  const resetUrl = mail.html.match(/href="([^"]+)"/)![1].replace(/&amp;/g, "&");
+  await ed.goto(resetUrl);
+  await ed.waitForURL(/\/reset-password\?/);
+  await ed.getByLabel("New password").fill("a-new-editor-password");
+  await ed.getByRole("button", { name: "Set the password" }).click();
+  await ed.waitForURL(/\/sign-in\?reset=done/);
+  await expect(ed.getByText("Your new password is set.")).toBeVisible();
+  await ed.getByLabel("Email").fill("editor@example.com");
+  await ed.getByLabel("Password").fill("a-new-editor-password");
+  await ed.locator("form button").last().click();
+  await ed.waitForURL((u) => u.pathname === "/");
+
+  // The owner makes them a viewer; it applies at once
+  await page.reload();
+  await team.getByRole("button", { name: "Change Eda Editor" }).click();
+  const change = page.getByRole("dialog", { name: "Change Eda Editor" });
+  await change.getByLabel(/^Viewer/).check();
+  await change.getByRole("button", { name: "Save role" }).click();
+  await expect(change).toHaveCount(0);
+  await expect(team.getByText("Viewer", { exact: true })).toBeVisible();
+  await ed.reload();
+  await expect(ed.getByText("You are a viewer: you can look at everything, but not change it.")).toBeVisible();
+
+  // And the activity log says who did it
+  await page.reload();
+  const log = page.getByRole("region", { name: "Activity" });
+  await expect(log.getByText("Invited editor@example.com as Editor")).toBeVisible();
+  await expect(log.getByText("editor@example.com is now Viewer")).toBeVisible();
+  await expect(log.getByText("editor@example.com set a new password")).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/team-owner-settings.png`, fullPage: true });
+  await theirs.close();
+});

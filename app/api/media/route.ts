@@ -1,13 +1,14 @@
-import { getAuth } from "@/lib/auth";
+import { userForRoute } from "@/lib/session";
 import { env } from "@/lib/env";
 import { saveUpload, toView } from "@/lib/media/service";
 
 /**
  * Takes one file as the request body; its name is in ?name=. proxy.ts lets this address through untouched
- * (it would hold the whole file in memory), so the sign-in check here is the only one.
+ * (it would hold the whole file in memory), so the sign-in and role check here is the only one.
  */
 export async function POST(req: Request): Promise<Response> {
-  if (!(await getAuth().api.getSession({ headers: req.headers }))) return Response.json({ error: "Sign in again." }, { status: 401 });
+  const who = await userForRoute(req, "edit");
+  if (who instanceof Response) return who;
   const origin = req.headers.get("origin");
   if (origin && origin !== new URL(env.APP_URL).origin) return Response.json({ error: "Not allowed from another site." }, { status: 403 });
   if (!req.body) return Response.json({ error: "The file is empty." }, { status: 400 });

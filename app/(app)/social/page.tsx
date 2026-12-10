@@ -8,7 +8,7 @@ import { openItems } from "@/lib/social/inbox";
 import { platformLabel } from "@/lib/social/platforms";
 import { listPosts } from "@/lib/social/posts";
 import { zernioConnection } from "@/lib/social/zernio";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { primary, quiet } from "../forms/styles";
 import { Channels, ChoosePages } from "./channels";
 import { formatWhen, StatusBadge } from "./shared";
@@ -23,7 +23,7 @@ const tabs = [
 ];
 
 export default async function Social({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requireOwner();
+  await requireUser("view");
   const q = await searchParams;
   const connection = await zernioConnection();
   const tab = tabs.find((t) => t.key === q.status) ?? tabs[0];
