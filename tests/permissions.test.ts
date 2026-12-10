@@ -21,7 +21,8 @@ vi.resetModules();
 const { createOwner, getAuth, signUpInvited } = await import("@/lib/auth");
 const { NOT_ALLOWED } = await import("@/lib/session");
 const { findInvitation, invite } = await import("@/lib/team");
-const { newCampaignAction, sendTestAction, startCampaignAction } = await import("@/app/(app)/campaigns/actions");
+const { newCampaignAction, saveDraftAction, sendTestAction, startCampaignAction } = await import("@/app/(app)/campaigns/actions");
+const { newChatAction } = await import("@/app/(app)/janus/actions");
 const { deleteFlowAction, flowStatusAction } = await import("@/app/(app)/flows/actions");
 const { addSiteAction, deleteFormAction, saveFormAction } = await import("@/app/(app)/forms/actions");
 const { createKeyAction } = await import("@/app/(app)/settings/agent-actions");
@@ -72,6 +73,18 @@ describe("server actions check the role", () => {
     await expect(flowStatusAction("00000000-0000-0000-0000-000000000000", "live")).rejects.toThrow(NOT_ALLOWED);
     await expect(createKeyAction({ name: "k", access: "read" })).rejects.toThrow(NOT_ALLOWED);
     await expect(inviteAction("x@example.com", "admin")).rejects.toThrow(NOT_ALLOWED);
+
+    // A scheduled campaign is the owner's or an admin's to change.
+    const { campaigns } = await import("@/db/schema");
+    await db.update(campaigns).set({ status: "scheduled", scheduledAt: new Date(Date.now() + 86_400_000) }).where(eq(campaigns.id, c.id));
+    expect(await saveDraftAction(c.id, { subject: "Changed behind their back" })).toHaveProperty("error");
+    expect((await db.select().from(campaigns).where(eq(campaigns.id, c.id)))[0].subject).not.toBe("Changed behind their back");
+
+    // Janus can hold full control of the server: owner and admins only.
+    const { POST: janusChat } = await import("@/app/api/janus/chat/route");
+    const chat = await janusChat(new Request("http://localhost/api/janus/chat", { method: "POST", headers: { cookie: jar.cookie, "content-type": "application/json" }, body: JSON.stringify({ text: "hi" }) }));
+    expect(chat.status).toBe(403);
+    await expect(newChatAction()).rejects.toThrow(NOT_ALLOWED);
 
     // Tests reach only the team; text tests cost money and need send.
     expect(await sendTestAction(c.id, "stranger@example.com")).toEqual({ error: "Editors can send tests only to people on the team." });

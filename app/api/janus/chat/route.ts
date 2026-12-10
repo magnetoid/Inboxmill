@@ -1,11 +1,11 @@
-// The Janus chat page posts here. Only people who may edit can talk to Janus.
+// The Janus chat page posts here. Janus may hold full control of the server, so only the owner and admins talk to it.
 import { userForRoute } from "@/lib/session";
 import { askJanus } from "@/lib/janus/chat";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request): Promise<Response> {
-  const who = await userForRoute(request, "edit");
+  const who = await userForRoute(request, "manage");
   if (who instanceof Response) return who;
   // A form post from another site cannot carry JSON without a preflight, which this route never answers.
   if (!(request.headers.get("content-type") ?? "").startsWith("application/json")) return Response.json({ error: "Send JSON." }, { status: 415 });

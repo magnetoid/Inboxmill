@@ -32,9 +32,10 @@ export async function newCampaignAction(name: string, channel: "email" | "sms" |
 export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null; coupon?: CouponSettings | null };
 
 export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ ok: true } | { error: string }> {
-  await requireUser("edit");
+  const me = await requireUser("edit");
   try {
-    await updateCampaign(id, patch as never);
+    // A scheduled campaign goes out as it is: only those who may send can change it.
+    await updateCampaign(id, patch as never, can(me.role, "send") ? {} : { allowed: ["draft"] });
     return { ok: true };
   } catch (e) {
     return { error: msg(e) };

@@ -8,7 +8,7 @@ import { removeJanus, saveJanusSettings } from "@/lib/janus/settings";
 type Result = { ok: true } | { error: string };
 
 export async function newChatAction(): Promise<Result> {
-  await requireUser("edit");
+  await requireUser("manage");
   await newConversation();
   revalidatePath("/janus");
   return { ok: true };

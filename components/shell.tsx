@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ROLE_LABEL, type Role } from "@/lib/roles";
+import { can, ROLE_LABEL, type Role } from "@/lib/roles";
 import { usePathname } from "next/navigation";
 import { createContext, use, useState } from "react";
 import { signOutAction } from "@/app/(auth)/actions";
@@ -83,7 +83,7 @@ export function Shell({ children, owner, sending }: { children: React.ReactNode;
         </div>
 
         <nav className="flex flex-1 flex-col overflow-y-auto" aria-label="Main">
-          {groups.map((g) => (
+          {groups.filter((g) => g.label !== "Assistant" || can(owner.role, "manage")).map((g) => (
             <div key={g.label ?? "top"} className="mb-4">
               {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/40">{g.label}</p>}
               <div className="flex flex-col gap-0.5">
