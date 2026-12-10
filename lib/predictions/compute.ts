@@ -1,6 +1,6 @@
-import { eq, sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { predictions } from "@/db/schema";
+import { contacts, predictions } from "@/db/schema";
 import { COUNTED } from "@/lib/shop/link";
 import { getShop } from "@/lib/shop/connection";
 
@@ -79,4 +79,28 @@ export async function predictionCounts(): Promise<Record<Risk, number>> {
   const out: Record<Risk, number> = { low: 0, medium: 0, high: 0 };
   for (const x of r.rows) if (x.risk in out) out[x.risk] = x.n;
   return out;
+}
+
+export type TopPrediction = { contactId: string; name: string; email: string; expectedCents: number; risk: Risk; nextOrderAt: Date; currency: string };
+
+/** The contacts expected to spend most in the next 12 months. */
+export async function topPredictions(limit = 5): Promise<TopPrediction[]> {
+  const [rows, shop] = await Promise.all([
+    db
+      .select({ contactId: predictions.contactId, expectedCents: predictions.expectedCents, risk: predictions.risk, nextOrderAt: predictions.nextOrderAt, email: contacts.email, firstName: contacts.firstName, lastName: contacts.lastName })
+      .from(predictions)
+      .innerJoin(contacts, eq(contacts.id, predictions.contactId))
+      .orderBy(desc(predictions.expectedCents), contacts.email)
+      .limit(limit),
+    getShop(),
+  ]);
+  return rows.map((r) => ({
+    contactId: r.contactId,
+    name: [r.firstName, r.lastName].filter(Boolean).join(" ") || r.email,
+    email: r.email,
+    expectedCents: r.expectedCents,
+    risk: r.risk as Risk,
+    nextOrderAt: r.nextOrderAt,
+    currency: shop?.currency ?? "EUR",
+  }));
 }

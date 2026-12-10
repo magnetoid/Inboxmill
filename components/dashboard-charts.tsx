@@ -1,22 +1,23 @@
 "use client";
 
 import { useState } from "react";
-import { eur } from "@/lib/data";
+import { money, moneyShort } from "@/lib/money";
 
 const niceMax = (v: number) => {
+  if (!(v > 0)) return 1;
   const pow = 10 ** Math.floor(Math.log10(v));
   const step = [1, 2, 2.5, 5, 10].find((s) => s * pow >= v / 4)! * pow;
   return step * 4;
 };
 
-/** Sales chart with a scale, and a readout that follows the pointer. */
-export function RevenueChart({ labels, store, mill }: { labels: string[]; store: number[]; mill: number[] }) {
+/** Sales chart with a scale, and a readout that follows the pointer. Amounts are in cents. */
+export function RevenueChart({ labels, store, mill, currency }: { labels: string[]; store: number[]; mill: number[]; currency: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const n = labels.length;
-  const max = niceMax(Math.max(...store));
+  const max = niceMax(Math.max(...store, ...mill) / 100) * 100;
   const W = 1000;
   const H = 260;
-  const x = (i: number) => (i / (n - 1)) * W;
+  const x = (i: number) => (n > 1 ? (i / (n - 1)) * W : W / 2);
   const y = (v: number) => H - (v / max) * H;
   const line = (vals: number[]) => vals.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   const ticks = [1, 0.75, 0.5, 0.25, 0];
@@ -28,7 +29,7 @@ export function RevenueChart({ labels, store, mill }: { labels: string[]; store:
       <div className="num flex h-[260px] flex-col justify-between py-0 text-right text-[11px] leading-none text-muted">
         {ticks.map((t) => (
           <span key={t} className="-translate-y-1/2 last:translate-y-0">
-            {t === 0 ? "€0" : `€${(max * t) / 1000}k`}
+            {moneyShort(max * t, currency)}
           </span>
         ))}
       </div>
@@ -78,15 +79,15 @@ export function RevenueChart({ labels, store, mill }: { labels: string[]; store:
                   <span className="flex items-center gap-1.5 text-muted">
                     <span className="h-2 w-2 rounded-full bg-[#b4bfd0]" /> Whole store
                   </span>
-                  <span className="font-medium">{eur(store[i])}</span>
+                  <span className="font-medium">{money(store[i], currency)}</span>
                 </p>
                 <p className="num mt-0.5 flex justify-between">
                   <span className="flex items-center gap-1.5 text-muted">
                     <span className="h-2 w-2 rounded-full bg-blue" /> From Inboxmill
                   </span>
-                  <span className="font-medium">{eur(mill[i])}</span>
+                  <span className="font-medium">{money(mill[i], currency)}</span>
                 </p>
-                <p className="num mt-1.5 border-t border-line pt-1.5 text-muted">{((mill[i] / store[i]) * 100).toFixed(0)}% of the day&apos;s sales</p>
+                {store[i] > 0 && <p className="num mt-1.5 border-t border-line pt-1.5 text-muted">{((mill[i] / store[i]) * 100).toFixed(0)}% of the day&apos;s sales</p>}
               </div>
             </>
           )}
@@ -152,12 +153,12 @@ export function Funnel({ steps }: { steps: { label: string; value: number; displ
 }
 
 export function GrowthBars({ weeks }: { weeks: { week: string; joined: number; left: number }[] }) {
-  const max = Math.max(...weeks.map((w) => w.joined));
+  const max = Math.max(1, ...weeks.map((w) => Math.max(w.joined, w.left)));
   return (
-    <div className="flex h-[170px] items-end gap-2" role="img" aria-label="New subscribers and unsubscribes per week">
+    <div className="flex h-[170px] items-end gap-2" role="img" aria-label="People who joined and left, per week">
       {weeks.map((w) => (
         <div key={w.week} className="group flex h-full flex-1 flex-col justify-end" title={`Week of ${w.week}: ${w.joined} joined, ${w.left} left`}>
-          <span className="num mb-1 text-center text-[11px] font-medium text-ink opacity-0 group-hover:opacity-100">+{w.joined - w.left}</span>
+          <span className="num mb-1 text-center text-[11px] font-medium text-ink opacity-0 group-hover:opacity-100">{w.joined - w.left >= 0 ? "+" : ""}{w.joined - w.left}</span>
           <div className="shrink-0 rounded-t-[4px] bg-blue group-hover:bg-[#1b39c4]" style={{ height: `${(w.joined / max) * 62}%` }} />
           <div className="mt-px shrink-0 rounded-b-[4px] bg-stamp/55" style={{ height: `${(w.left / max) * 62}%` }} />
           <span className="num mt-1.5 whitespace-nowrap text-center text-[10.5px] text-muted">{w.week}</span>

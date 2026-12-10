@@ -54,10 +54,4 @@ export async function campaignRevenue(ids: string[]): Promise<Map<string, { orde
   return out;
 }
 
-export const money = (cents: number, currency: string) => {
-  try {
-    return new Intl.NumberFormat("en-IE", { style: "currency", currency }).format(cents / 100);
-  } catch {
-    return `${(cents / 100).toFixed(2)} ${currency}`;
-  }
-};
+export { money } from "@/lib/money";

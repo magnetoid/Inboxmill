@@ -15,9 +15,7 @@ import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats, overviewStats } from "@/lib/campaigns/stats";
 import { getActiveProviderRow } from "@/lib/providers";
 import { NewCampaignButton } from "./campaigns/list-client";
-import { HomePreview } from "./home-preview";
-import { money, shopOverview } from "@/lib/shop/stats";
-import { predictionCounts } from "@/lib/predictions/compute";
+import { HomeSales, RANGES, type Range } from "./home-sales";
 
 const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   draft: ["Draft", "grey"],
@@ -32,8 +30,10 @@ const int = (n: number) => n.toLocaleString("en-IE");
 const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "–");
 const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IE", { day: "numeric", month: "short", timeZone: "UTC" });
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
   const owner = await requireOwner();
+  const asked = Number((await searchParams).days);
+  const days: Range = RANGES.find((d) => d === asked) ?? 30;
   const first = owner.name.split(/\s+/)[0];
   const [o, provider, [{ n: contactCount }], [{ n: startedCount }], latest] = await Promise.all([
     overviewStats(30),
@@ -43,8 +43,6 @@ export default async function Home() {
     listCampaigns(),
   ]);
   const [{ n: subscribed }] = await db.select({ n: count() }).from(contacts).where(eq(contacts.status, "subscribed"));
-  const shop = await shopOverview(30);
-  const risk = await predictionCounts();
   const top = latest.slice(0, 5);
   const stats = await listStats(top.map((c) => c.id));
   const started = startedCount > 0;
@@ -108,40 +106,6 @@ export default async function Home() {
           <span className="font-semibold">{waiting === 1 ? "1 campaign waits for your approval" : `${waiting} campaigns wait for your approval`}</span>
           <span className="text-muted">An agent asked to send. Nothing goes out until you approve.</span>
         </Link>
-      )}
-
-      {shop.connected && (
-        <Panel title="Your shop" aside={<span className="text-xs text-muted">Last 30 days</span>} className="mb-5">
-          <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
-            <div>
-              <p className="text-xs text-muted">Revenue</p>
-              <p className="num mt-1 font-display text-2xl font-semibold">{money(shop.revenueCents, shop.currency)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted">Orders</p>
-              <p className="num mt-1 font-display text-2xl font-semibold">{int(shop.orders)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted">Revenue from campaigns</p>
-              <p className="num mt-1 font-display text-2xl font-semibold">{money(shop.fromCampaigns.revenueCents, shop.currency)}</p>
-              <p className="text-xs text-muted">{pct(shop.fromCampaigns.revenueCents, shop.revenueCents)} of revenue</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted">Orders from campaigns</p>
-              <p className="num mt-1 font-display text-2xl font-semibold">{int(shop.fromCampaigns.orders)}</p>
-              <p className="text-xs text-muted">within 5 days after a click</p>
-            </div>
-          </div>
-          {risk.high > 0 && (
-            <p className="mt-5 border-t border-line pt-4 text-[13.5px]">
-              <span className="font-semibold">{risk.high === 1 ? "1 customer is" : `${int(risk.high)} customers are`} probably lost.</span>{" "}
-              <span className="text-muted">They are three times later than usual with their next order.</span>{" "}
-              <Link href="/reports" className="underline">
-                See Reports
-              </Link>
-            </p>
-          )}
-        </Panel>
       )}
 
       {!started && (
@@ -231,7 +195,7 @@ export default async function Home() {
         </>
       )}
 
-      <HomePreview />
+      <HomeSales days={days} />
     </>
   );
 }
