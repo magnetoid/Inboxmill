@@ -42,7 +42,7 @@ export function RevenueChart({ labels, store, mill, currency }: { labels: string
           }}
           onMouseLeave={() => setHover(null)}
         >
-          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full" role="img" aria-label="Sales per day: whole store and from Inboxmill">
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full" role="img" aria-label="Sales per day: whole shop and from Inboxmill">
             <defs>
               <linearGradient id="millFill" x1="0" x2="0" y1="0" y2="1">
                 <stop offset="0" stopColor="#2347e6" stopOpacity="0.22" />
@@ -77,7 +77,7 @@ export function RevenueChart({ labels, store, mill, currency }: { labels: string
                 <p className="mb-1.5 font-semibold">{labels[i]}</p>
                 <p className="num flex justify-between">
                   <span className="flex items-center gap-1.5 text-muted">
-                    <span className="h-2 w-2 rounded-full bg-[#b4bfd0]" /> Whole store
+                    <span className="h-2 w-2 rounded-full bg-[#b4bfd0]" /> Whole shop
                   </span>
                   <span className="font-medium">{money(store[i], currency)}</span>
                 </p>

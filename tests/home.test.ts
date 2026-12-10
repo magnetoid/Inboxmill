@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, contacts, flows, orders, predictions, sends, shops, socialPosts, suppressions } from "@/db/schema";
 import { resetDb } from "./helpers/db";
@@ -133,6 +133,28 @@ describe("home: sending health", () => {
 
     expect(await sendingHealth(30)).toEqual({ sent: 10, delivered: 9, bounced: 1, complained: 1, sleepers: 1 });
     expect(await sendingHealth(7)).toEqual({ sent: 4, delivered: 3, bounced: 1, complained: 1, sleepers: 1 });
+  });
+});
+
+describe("home: text campaigns are not emails", () => {
+  beforeEach(resetDb);
+
+  it("leaves SMS and WhatsApp sends out of emails sent, sending health and sleepers", async () => {
+    await shop();
+    const sms = await createCampaign("Flash sale");
+    await db.update(campaigns).set({ channel: "sms" }).where(eq(campaigns.id, sms.id));
+    const person = await makeContact({ email: "texted@example.com" });
+    const { campaign: flowSms } = await flowWith("Texts", { type: "subscribed" });
+    await db.update(campaigns).set({ channel: "whatsapp" }).where(eq(campaigns.id, flowSms.id));
+    for (let i = 0; i < 3; i++) await db.insert(sends).values(sent((await createCampaign(`T${i}`)).id, person.email, { contactId: person.id }));
+    await db.update(campaigns).set({ channel: "sms" }).where(sql`name like 'T%'`);
+    await db.insert(sends).values([sent(sms.id, "a@example.com", { status: "bounced" }), sent(flowSms.id, "b@example.com")]);
+
+    expect((await homeSales(7)).now.sent).toBe(0);
+    expect((await homeSales(7)).split).toEqual({ flows: { earnedCents: 0, orders: 0, sent: 0 }, campaigns: { earnedCents: 0, orders: 0, sent: 0 } });
+    expect(await topFlows(7)).toEqual([]);
+    expect(await sendingHealth(7)).toEqual({ sent: 0, delivered: 0, bounced: 0, complained: 0, sleepers: 0 });
+    expect((await suggestions()).map((s) => s.key)).not.toContain("sleepers");
   });
 });
 

@@ -6,6 +6,8 @@ import { getShop } from "@/lib/shop/connection";
 import { COUNTED } from "@/lib/shop/link";
 
 const DELIVERED_OR_BOUNCED = sql`('sent', 'bounced', 'complained')`;
+/** SMS and WhatsApp campaigns write to `sends` too; only emails count here. */
+const EMAIL = sql`join campaigns ec on ec.id = s.campaign_id and ec.channel = 'email'`;
 const clamp = (n: number) => Math.max(1, Math.min(366, Math.floor(n)));
 const today = sql`(now() at time zone 'utc')::date`;
 /** The start of the day `back` days before today, UTC, as a timestamp. */
@@ -47,7 +49,7 @@ export async function homeSales(days: number): Promise<HomeSales> {
         select (o.placed_at at time zone 'utc')::date as day, sum(o.total_cents) as store,
           sum(o.total_cents) filter (where o.campaign_id is not null) as mill, count(*) filter (where o.campaign_id is not null) as orders
         from orders o where ${paid} and o.placed_at >= ${from} group by 1),
-      s as (select (s.sent_at at time zone 'utc')::date as day, count(*) as sent from sends s where s.status in ${DELIVERED_OR_BOUNCED} and s.sent_at >= ${from} group by 1)
+      s as (select (s.sent_at at time zone 'utc')::date as day, count(*) as sent from sends s ${EMAIL} where s.status in ${DELIVERED_OR_BOUNCED} and s.sent_at >= ${from} group by 1)
       select to_char(d.day, 'YYYY-MM-DD') as day, coalesce(o.store, 0)::bigint as store, coalesce(o.mill, 0)::bigint as mill,
         coalesce(o.orders, 0)::int as orders, coalesce(s.sent, 0)::int as sent
       from d left join o on o.day = d.day left join s on s.day = d.day order by d.day`),
@@ -56,7 +58,7 @@ export async function homeSales(days: number): Promise<HomeSales> {
       from orders o join campaigns c on c.id = o.campaign_id where ${paid} and o.placed_at >= ${nowFrom} group by 1`),
     db.execute<{ flow: boolean; sent: number }>(sql`
       select c.flow_id is not null as flow, count(*)::int as sent
-      from sends s join campaigns c on c.id = s.campaign_id where s.status in ${DELIVERED_OR_BOUNCED} and s.sent_at >= ${nowFrom} group by 1`),
+      from sends s join campaigns c on c.id = s.campaign_id and c.channel = 'email' where s.status in ${DELIVERED_OR_BOUNCED} and s.sent_at >= ${nowFrom} group by 1`),
   ]);
   const rows = series.rows.map((r) => ({ day: r.day, store: Number(r.store), mill: Number(r.mill), orders: Number(r.orders), sent: Number(r.sent) }));
   const older = rows.slice(0, n);
@@ -98,7 +100,7 @@ export async function topFlows(days: number, limit = 5): Promise<FlowSales[]> {
       from flows f
       left join (
         select c.flow_id, count(*) as sent, count(*) filter (where s.first_clicked_at is not null) as clicked
-        from sends s join campaigns c on c.id = s.campaign_id
+        from sends s join campaigns c on c.id = s.campaign_id and c.channel = 'email'
         where c.flow_id is not null and s.status in ${DELIVERED_OR_BOUNCED} and s.sent_at >= ${from} group by 1) s on s.flow_id = f.id
       left join (
         select c.flow_id, count(*) as orders, sum(o.total_cents) as earned
@@ -112,6 +114,7 @@ export async function topFlows(days: number, limit = 5): Promise<FlowSales[]> {
 /**
  * Subscribed contacts now, and how many joined (added, not waiting to confirm) and left (unsubscribed, bounced
  * or complained) in the period. `daily` estimates the subscribed count at the end of each day, working back from now.
+ * An estimate: suppressions are kept by address, a resubscribe removes one, and a contact imported as unsubscribed counts as joined and left.
  */
 export async function audienceChange(days: number): Promise<{ subscribed: number; joined: number; left: number; daily: number[] }> {
   const n = clamp(days);
@@ -150,7 +153,7 @@ export async function growth(weeks = 12): Promise<{ week: string; joined: number
 async function sleepers(): Promise<number> {
   const r = await db.execute<{ n: number }>(sql`
     select count(*)::int as n from (
-      select s.contact_id from sends s join contacts c on c.id = s.contact_id and c.status = 'subscribed'
+      select s.contact_id from sends s ${EMAIL} join contacts c on c.id = s.contact_id and c.status = 'subscribed'
       where s.status in ('sent', 'complained') and s.sent_at > now() - interval '120 days'
       group by s.contact_id
       having count(*) >= 3 and bool_and(s.first_opened_at is null and s.first_clicked_at is null)) x`);
@@ -164,9 +167,9 @@ export async function sendingHealth(days: number): Promise<Health> {
   const from = dayStart(clamp(days) - 1);
   const [r, sleeping] = await Promise.all([
     db.execute<{ sent: number; delivered: number; bounced: number; complained: number }>(sql`
-      select count(*)::int as sent, count(*) filter (where status in ('sent', 'complained'))::int as delivered,
-        count(*) filter (where status = 'bounced')::int as bounced, count(*) filter (where status = 'complained')::int as complained
-      from sends where status in ${DELIVERED_OR_BOUNCED} and sent_at >= ${from}`),
+      select count(*)::int as sent, count(*) filter (where s.status in ('sent', 'complained'))::int as delivered,
+        count(*) filter (where s.status = 'bounced')::int as bounced, count(*) filter (where s.status = 'complained')::int as complained
+      from sends s ${EMAIL} where s.status in ${DELIVERED_OR_BOUNCED} and s.sent_at >= ${from}`),
     sleepers(),
   ]);
   const x = r.rows[0];
@@ -218,7 +221,7 @@ export async function suggestions(): Promise<Suggestion[]> {
   if (shop && !live.has("cart_abandoned"))
     out.push({ key: "cart", title: "Remind people about their cart", body: "Your shop is connected, but no live flow writes to people who leave items in their cart.", href: "/flows", action: "Open Flows" });
   if (lost > 0 && !live.has("no_order"))
-    out.push({ key: "winback", title: `Win back ${customers(lost)} who are probably lost`, body: "They are three times later than usual with their next order. A flow that starts when someone has not ordered can write to them.", href: "/flows", action: "Open Flows" });
+    out.push({ key: "winback", title: `Win back ${customers(lost)} who are probably lost`, body: "Since their last order, three times their usual gap between orders has passed. A flow that starts when someone has not ordered can write to them.", href: "/flows", action: "Open Flows" });
   if (sleeping > 0)
     out.push({ key: "sleepers", title: `Stop writing to ${people(sleeping)} who never open`, body: "They got 3 or more emails in the last 120 days and opened none. Mailing them makes mail providers trust your other emails less.", href: "/audience?tab=filters", action: "Make a saved filter" });
   return out.slice(0, 3);
