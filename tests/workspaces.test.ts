@@ -31,7 +31,15 @@ async function make(slug: string, by: { id: string }): Promise<Workspace> {
   return r.workspace;
 }
 
+async function dropMade() {
+  for (const d of made) {
+    await endPool(d);
+    await controlDb.execute(sql.raw(`drop database if exists "${d}" with (force)`));
+  }
+}
+
 beforeEach(async () => {
+  await dropMade();
   await resetDb();
   resetSiteLimits();
 });
@@ -46,9 +54,9 @@ afterAll(async () => {
 describe("workspaces", () => {
   it("makes a database of its own, and db follows the workspace it runs in", async () => {
     const tea = await make("tea-shop", await owner());
-    expect(tea.database).toBe("inboxmill_ws_tea_shop");
+    expect(tea.database).toBe(databaseName("tea-shop"));
     expect(await dbName()).toBe("inboxmill_test");
-    expect(await runInWorkspace(tea, dbName)).toBe("inboxmill_ws_tea_shop");
+    expect(await runInWorkspace(tea, dbName)).toBe(databaseName("tea-shop"));
   }, 60_000);
 
   it("keeps each workspace's data apart, transactions included", async () => {
@@ -242,5 +250,26 @@ describe("workspaces", () => {
     await checkCustomDomain(tea.id!, async () => ["tea-shop.localhost."]);
     expect((await freshWorkspace(tea)).baseUrl).toBe("http://mail.teashop.com");
     expect(await freshWorkspace({ ...tea, id: null })).toMatchObject({ id: null });
+  }, 60_000);
+
+  it("names workspace databases after their control database, and never takes over one that exists", async () => {
+    expect(databaseName("tea-shop", "postgres://localhost:5432/inboxmill_dev")).not.toBe(databaseName("tea-shop", "postgres://localhost:5432/inboxmill_test"));
+    expect(databaseName("a".repeat(40), "postgres://h/" + "x".repeat(60)).length).toBeLessThanOrEqual(63);
+    const me = await owner();
+    const name = databaseName("taken");
+    made.add(name);
+    await controlDb.execute(sql.raw(`create database "${name}"`));
+    expect(await createWorkspace(me, { name: "Taken", slug: "taken" })).toEqual({ error: expect.stringMatching(/already exists/) });
+  }, 60_000);
+
+  it("applies a DNS answer only to the domain that was looked up", async () => {
+    const tea = await make("tea-shop", await owner());
+    await setCustomDomain(tea.id!, "old.teashop.com");
+    const r = await checkCustomDomain(tea.id!, async () => {
+      await setCustomDomain(tea.id!, "new.teashop.com");
+      return ["tea-shop.localhost."];
+    });
+    expect(r.active).toBe(false);
+    await expect(workspaceForHost("new.teashop.com")).resolves.toMatchObject({ id: null });
   }, 60_000);
 });

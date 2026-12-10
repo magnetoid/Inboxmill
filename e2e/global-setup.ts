@@ -13,6 +13,7 @@ export default async function setup() {
   if (rows.length) await db.query(`truncate ${rows.map((r) => `"${r.tablename}"`).join(", ")} restart identity cascade`);
   await db.query("drop schema if exists pgboss cascade");
   // The workspace the run makes: its database is left from the run before.
-  await db.query(`drop database if exists "inboxmill_ws_e2e_tea" with (force)`);
+  const { rows: left } = await db.query<{ datname: string }>(`select datname from pg_database where datname like '%\\_ws\\_e2e\\_tea'`);
+  for (const r of left) await db.query(`drop database if exists "${r.datname}" with (force)`);
   await db.end();
 }

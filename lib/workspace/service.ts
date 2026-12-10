@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { resolveCname as dnsCname } from "node:dns/promises";
@@ -39,7 +40,16 @@ export function findMigrations(cwd: string): string {
   return candidates.find((c) => existsSync(path.join(/* turbopackIgnore: true */ c, "meta", "_journal.json"))) ?? candidates[0]!;
 }
 const migrationsFolder = () => findMigrations(process.cwd());
-export const databaseName = (slug: string) => `inboxmill_ws_${slug.replace(/-/g, "_")}`;
+/**
+ * A workspace's database name, made from its control database's name as well as its slug, so two installs
+ * on one Postgres server (development and tests, say) never share a workspace database. At most 63 characters.
+ */
+export function databaseName(slug: string, controlUrl: string = getEnv().DATABASE_URL): string {
+  const control = decodeURIComponent(new URL(controlUrl).pathname.slice(1)) || "postgres";
+  const tag = createHash("sha256").update(control).digest("hex").slice(0, 6);
+  const readable = control.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 12);
+  return `${readable}_${tag}_ws_${slug.replace(/-/g, "_")}`;
+}
 
 /** Brings one workspace's database up to date. */
 export async function migrateWorkspace(database: string): Promise<void> {
@@ -60,8 +70,10 @@ export async function createWorkspace(by: { id: string }, raw: { name: string; s
   if (!row) return { error: "Another workspace already has this address." };
   try {
     const exists = await controlDb.execute(sql`select 1 from pg_database where datname = ${database}`);
-    // The name is checked above to letters, digits and underscores, so quoting it is enough.
-    if (!exists.rows.length) await controlDb.execute(sql.raw(`create database "${database}"`));
+    // Never take over a database that is already there: it may hold someone else's data.
+    if (exists.rows.length) throw new Error(`a database named ${database} already exists on this Postgres server`);
+    // The name is made of letters, digits and underscores only, so quoting it is enough.
+    await controlDb.execute(sql.raw(`create database "${database}"`));
     await migrateWorkspace(database);
     await controlDb.insert(workspaceMembers).values({ workspaceId: row.id, userId: by.id, role: "owner" }).onConflictDoNothing();
     const [ready] = await controlDb.update(workspaces).set({ status: "ready", error: null }).where(eq(workspaces.id, row.id)).returning();
@@ -186,12 +198,18 @@ export type Resolver = (host: string) => Promise<string[]>;
 export async function checkCustomDomain(workspaceId: string, resolve: Resolver = dnsCname): Promise<{ active: boolean; found: string[] }> {
   const [row] = await controlDb.select().from(workspaces).where(eq(workspaces.id, workspaceId));
   if (!row?.customDomain) return { active: false, found: [] };
-  const found = await resolve(row.customDomain).catch(() => [] as string[]);
+  const domain = row.customDomain;
+  const found = await resolve(domain).catch(() => [] as string[]);
   const target = cnameTarget(row);
   const points = found.some((f) => f.replace(/\.$/, "").toLowerCase() === target);
   const active = points || row.domainStatus === "active";
-  await controlDb.update(workspaces).set({ domainStatus: active ? "active" : "checking", domainCheckedAt: new Date() }).where(eq(workspaces.id, workspaceId));
-  return { active, found };
+  // Only for the domain that was looked up: if it was changed meanwhile, this answer is about another one.
+  const done = await controlDb
+    .update(workspaces)
+    .set({ domainStatus: active ? "active" : "checking", domainCheckedAt: new Date() })
+    .where(and(eq(workspaces.id, workspaceId), eq(workspaces.customDomain, domain)))
+    .returning({ id: workspaces.id });
+  return { active: active && done.length > 0, found };
 }
 
 /** Checks every workspace domain still waiting for its DNS record. Run from the main workspace's round. */
