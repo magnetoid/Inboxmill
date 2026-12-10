@@ -1,3 +1,4 @@
+import { isProductLink } from "@/lib/email/merge";
 import { Code, Columns2, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Share2, ShoppingBag, Sparkles, Type } from "lucide-react";
 import type { Block, ProductSource } from "@/lib/email/blocks";
 
@@ -41,15 +42,16 @@ export const SOURCES: Record<ProductSource, [string, string]> = {
 };
 
 export const isUrl = (u: string | undefined) => !!u && /^https?:\/\/\S+$/i.test(u);
+const isLink = (u: string | undefined) => isUrl(u) || (!!u && isProductLink(u));
 /** What a block still needs before it can be saved, or null. */
 export function missing(b: Block): string | null {
   switch (b.type) {
     case "image":
-      return !isUrl(b.src) ? "Choose a picture." : b.href && !isUrl(b.href) ? "The link must start with https://." : null;
+      return !isUrl(b.src) ? "Choose a picture." : b.href && !isLink(b.href) ? "The link must start with https://." : null;
     case "button":
-      return !b.label.trim() ? "Give the button a label." : !isUrl(b.href) ? "Give the button a link that starts with https://." : null;
+      return !b.label.trim() ? "Give the button a label." : !isLink(b.href) ? "Give the button a link that starts with https://." : null;
     case "product":
-      return !b.name.trim() ? "Choose a product." : !isUrl(b.href) ? "Give the product a link that starts with https://." : b.image && !isUrl(b.image) ? "The picture's address must start with https://." : null;
+      return !b.name.trim() ? "Choose a product." : !isLink(b.href) ? "Give the product a link that starts with https://." : b.image && !isUrl(b.image) ? "The picture's address must start with https://." : null;
     case "social":
       return b.links.every((l) => isUrl(l.url)) ? null : "Give every network a link that starts with https://.";
     case "columns":

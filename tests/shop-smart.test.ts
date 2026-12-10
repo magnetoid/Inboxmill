@@ -88,6 +88,27 @@ describe("shop-smart emails", () => {
     expect(htmlTo("b@example.com")[0]).not.toContain(`href="${page(4)}"`);
   });
 
+  it("{{product_url}} works as a link in every kind of block, and its clicks are tracked", async () => {
+    const tag = "{{product_url}}";
+    const own = "{{ product_url | https://shop.example.com/all?a=1&b=2 }}";
+    const BLOCKS = [
+      { id: "b", type: "button", label: "Look again", href: tag },
+      { id: "t", type: "text", text: "See it", html: `<p><a href="${tag}">See it</a></p>` },
+      { id: "h", type: "html", html: `<p><a href="${own}">Here</a></p>` },
+      { id: "i", type: "image", src: "https://shop.example.com/a.png", alt: "", href: own },
+    ];
+    const [a] = [await makeContact({ email: "a@example.com" }), await makeContact({ email: "b@example.com" })];
+    await did(a.id, "add_to_cart", 1, ago(3 * HOUR));
+    await send(BLOCKS);
+    expect((await db.select().from(links)).map((l) => l.url).sort()).toEqual(["https://shop.example.com/all?a=1&amp;b=2", page(1)]);
+    expect(htmlTo("a@example.com")[0].match(/\/t\/c\//g)).toHaveLength(4);
+    // Nothing in the cart: the link after the bar is used, where there is one.
+    expect(htmlTo("b@example.com")[0].match(/\/t\/c\//g)).toHaveLength(2);
+    for (const m of smtp.messages) expect(String(m.html)).not.toContain("product_url");
+    for (const bad of ["{{product_url|javascript:alert(1)}}", "{{email}}", `${tag}x`]) expect(() => parseBlocks([{ id: "b", type: "button", label: "x", href: bad }])).toThrow();
+    expect(JSON.stringify(parseBlocks([{ id: "h", type: "html", html: '<a href="{{product_url|javascript:alert(1)}}">x</a>' }]))).not.toContain("javascript");
+  });
+
   it("an emptied cart starts nothing, and ends a reminder that was waiting", async () => {
     const [a, b] = [await makeContact({ email: "a@example.com" }), await makeContact({ email: "b@example.com" })];
     await live({ type: "cart_abandoned", hours: 2 }, [CART], "Hi", [{ type: "wait", amount: 1, unit: "days" }]);
@@ -207,6 +228,29 @@ describe("shop-smart emails", () => {
       await storeProduct(wooProduct(2, { stock_status: "outofstock" }));
       await storeProduct(wooProduct(2, { stock_status: "instock" }));
       expect(await enterTimedFlows()).toBe(0);
+    });
+
+    it("takes a request up together with its flow run, so a crash in between cannot block the person's other requests", async () => {
+      const formId = await stockForm();
+      await live({ type: "back_in_stock" }, BLOCKS);
+      for (const n of [2, 3]) {
+        await storeProduct(wooProduct(n, { stock_status: "outofstock" }));
+        await subscribe({ formId, email: "a@example.com", product: { id: String(n) } });
+        await storeProduct(wooProduct(n, { stock_status: "instock" }));
+      }
+      await db.execute(sql`alter table stock_alerts add constraint no_mark check (notified_at is null)`);
+      try {
+        await expect(enterTimedFlows()).rejects.toThrow();
+      } finally {
+        await db.execute(sql`alter table stock_alerts drop constraint no_mark`);
+      }
+      expect(await db.select().from(flowRuns)).toHaveLength(0);
+      for (let i = 0; i < 2; i++) {
+        expect(await enterTimedFlows()).toBe(1);
+        await db.update(flowRuns).set({ status: "done" });
+      }
+      expect(await enterTimedFlows()).toBe(0);
+      expect((await db.select().from(stockAlerts)).every((x) => x.notifiedAt)).toBe(true);
     });
 
     it("says nothing when the product sold out again before the email", async () => {

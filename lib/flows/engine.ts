@@ -163,7 +163,9 @@ export async function enterTimedFlows(now: Date = new Date()): Promise<number> {
     on conflict do nothing`);
   entered += dates.rowCount ?? 0;
   // One request at a time for each person: the next one follows in a later round.
-  const stock = await db.execute(sql`
+  // Entering the flow and marking the request go together: a request left unmarked would be picked again and again, and hold up the next ones.
+  const stock = await db.transaction(async (tx) => {
+    const r = await tx.execute(sql`
     insert into flow_runs (flow_id, contact_id, entry_key)
     select distinct on (f.id, a.contact_id) f.id, a.contact_id, 'stock:' || a.id from flows f
     join stock_alerts a on a.notified_at is null
@@ -172,8 +174,10 @@ export async function enterTimedFlows(now: Date = new Date()): Promise<number> {
     where f.status = 'live' and f.trigger ->> 'type' = 'back_in_stock' and ${notWaiting(sql`f.id`, sql`a.contact_id`)}
     order by f.id, a.contact_id, a.created_at
     on conflict do nothing`);
+    if (r.rowCount) await tx.execute(sql`update stock_alerts a set notified_at = now() where a.notified_at is null and exists (select 1 from flow_runs r where r.contact_id = a.contact_id and r.entry_key = 'stock:' || a.id)`);
+    return r;
+  });
   entered += stock.rowCount ?? 0;
-  if (stock.rowCount) await db.execute(sql`update stock_alerts a set notified_at = now() where a.notified_at is null and exists (select 1 from flow_runs r where r.contact_id = a.contact_id and r.entry_key = 'stock:' || a.id)`);
   entered += await enterPriceDrops(at);
   return entered;
 }

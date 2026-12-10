@@ -1,7 +1,8 @@
 import sanitizeHtml from "sanitize-html";
+import { isProductLink } from "./merge";
 
 const UNSUBSCRIBE = /^\{\{\s*unsubscribe_url\s*\}\}$/;
-const okHref = (h: string | undefined) => !!h && (/^(https?:\/\/|mailto:|tel:)\S+$/i.test(h.trim()) || UNSUBSCRIBE.test(h.trim()));
+const okHref = (h: string | undefined) => !!h && (/^(https?:\/\/|mailto:|tel:)\S+$/i.test(h.trim()) || UNSUBSCRIBE.test(h.trim()) || isProductLink(h));
 const link = (extra: Record<string, string> = {}) => (_: string, a: Record<string, string>) => {
   const { href, ...rest } = a;
   return { tagName: "a", attribs: { ...rest, ...(okHref(href) ? { href: href.trim() } : {}), ...extra } };

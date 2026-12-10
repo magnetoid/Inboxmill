@@ -8,7 +8,7 @@ import { AB_MIN_RECIPIENTS, senderMissing } from "./service";
 import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings";
 import { sendText, STOPPED } from "@/lib/channels/twilio";
 import { withdrawByPhone } from "@/lib/channels/consent";
-import { applyMerge, escapeHtml, usesProduct } from "@/lib/email/merge";
+import { applyMerge, fillProductLink, usesProduct } from "@/lib/email/merge";
 import { blocksFor, isPersonal } from "@/lib/email/personal";
 import { productFinder, type Who } from "@/lib/shop/personal";
 import { ensureCoupon } from "./coupons";
@@ -434,8 +434,10 @@ async function sendLoop(
           await db.update(sends).set({ status: "skipped", error: "The product can no longer be bought." }).where(mine);
           continue;
         }
-        if (product) html = html.replace(/\{\{\s*product_url\s*(\|[^}]*)?\}\}/g, () => escapeHtml(product.url));
-        if (personal || product) await addLinks(id, html, linkIds);
+        const linked = fillProductLink(html, product?.url);
+        const changed = linked !== html;
+        html = linked;
+        if (personal || changed) await addLinks(id, html, linkIds);
         email = prepareForRecipient({
           base: await baseUrl(),
           subject: v.subject,
