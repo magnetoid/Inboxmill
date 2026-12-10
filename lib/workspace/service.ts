@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { resolveCname as dnsCname } from "node:dns/promises";
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -29,7 +30,15 @@ const input = z.object({
     .refine((s) => !RESERVED.has(s), "This address is reserved. Choose another."),
 });
 
-const migrationsFolder = () => path.join(/* turbopackIgnore: true */ process.cwd(), "db", "migrations");
+/**
+ * The migrations folder. The standalone server runs from .next/standalone, two levels below the app,
+ * where db/migrations is not copied; the image has it in the app folder.
+ */
+export function findMigrations(cwd: string): string {
+  const candidates = [path.join(/* turbopackIgnore: true */ cwd, "db", "migrations"), path.join(/* turbopackIgnore: true */ cwd, "..", "..", "db", "migrations")];
+  return candidates.find((c) => existsSync(path.join(/* turbopackIgnore: true */ c, "meta", "_journal.json"))) ?? candidates[0]!;
+}
+const migrationsFolder = () => findMigrations(process.cwd());
 export const databaseName = (slug: string) => `inboxmill_ws_${slug.replace(/-/g, "_")}`;
 
 /** Brings one workspace's database up to date. */
@@ -64,9 +73,15 @@ export async function createWorkspace(by: { id: string }, raw: { name: string; s
   }
 }
 
-/** Takes away a workspace whose making failed, so its address can be used again. Its database, if one was made, stays. */
+/**
+ * Takes away a workspace whose making failed, or stopped halfway (the app restarted) more than ten minutes ago,
+ * so its address can be used again. Its database, if one was made, stays.
+ */
 export async function removeFailedWorkspace(id: string): Promise<R> {
-  const done = await controlDb.delete(workspaces).where(and(eq(workspaces.id, id), eq(workspaces.status, "failed"))).returning({ id: workspaces.id });
+  const done = await controlDb
+    .delete(workspaces)
+    .where(and(eq(workspaces.id, id), sql`(${workspaces.status} = 'failed' or (${workspaces.status} = 'creating' and ${workspaces.createdAt} < now() - interval '10 minutes'))`))
+    .returning({ id: workspaces.id });
   return done.length ? { ok: true } : { error: "Only a workspace that failed to be made can be removed." };
 }
 
@@ -117,23 +132,37 @@ const domainInput = z
   .max(253, "That domain is too long.")
   .regex(/^(?!-)([a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}$/, "Enter a domain such as mail.yourshop.com, without https://.");
 
-/** Where a custom domain must point: the host of APP_URL. */
-export const cnameTarget = () => new URL(getEnv().APP_URL).hostname;
+/**
+ * Where a workspace's own domain must point: its subdomain. That proves which workspace the domain is for,
+ * not only that it reaches this install.
+ */
+export const cnameTarget = (ws: { slug: string | null }) => `${ws.slug}.${new URL(getEnv().APP_URL).hostname}`;
+
+/** The workspace as it is now, for long-running work (the worker) that would otherwise keep an old address. */
+export async function freshWorkspace(ws: Workspace): Promise<Workspace> {
+  if (!ws.id) return defaultWorkspace();
+  const [row] = await controlDb.select().from(workspaces).where(eq(workspaces.id, ws.id));
+  return row ? toWorkspace(row) : ws;
+}
 
 /** Sets (or clears, with "") the workspace's own domain. Links keep using the subdomain until the domain checks out. */
 export async function setCustomDomain(workspaceId: string, raw: string): Promise<R> {
   if (!raw.trim()) {
-    await controlDb.update(workspaces).set({ customDomain: null, domainStatus: "none", domainCheckedAt: null }).where(eq(workspaces.id, workspaceId));
+    const [row] = await controlDb.select().from(workspaces).where(eq(workspaces.id, workspaceId));
+    if (row) await controlDb.update(workspaces).set({ customDomain: null, domainStatus: "none", domainCheckedAt: null, formerDomains: retire(row) }).where(eq(workspaces.id, workspaceId));
     return { ok: true };
   }
   const parsed = domainInput.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Enter a domain." };
   const domain = parsed.data;
-  const app = cnameTarget();
+  const app = new URL(getEnv().APP_URL).hostname;
   if (domain === app || domain.endsWith(`.${app}`)) return { error: "Use a domain of your own, not one under this app's address." };
+  const [row] = await controlDb.select().from(workspaces).where(eq(workspaces.id, workspaceId));
+  if (!row) return { error: "This workspace no longer exists." };
+  if (row.customDomain === domain) return { ok: true };
   const done = await controlDb
     .update(workspaces)
-    .set({ customDomain: domain, domainStatus: "checking", domainCheckedAt: null })
+    .set({ customDomain: domain, domainStatus: "checking", domainCheckedAt: null, formerDomains: retire(row) })
     .where(eq(workspaces.id, workspaceId))
     .returning({ id: workspaces.id })
     .catch((e: { code?: string; cause?: { code?: string } }) => {
@@ -143,6 +172,10 @@ export async function setCustomDomain(workspaceId: string, raw: string): Promise
   if (done === "taken") return { error: "Another workspace already uses this domain." };
   return done.length ? { ok: true } : { error: "This workspace no longer exists." };
 }
+
+/** A domain that was in use goes on the list of former ones, so links already sent through it keep opening. */
+const retire = (row: WorkspaceRow): string[] =>
+  row.customDomain && row.domainStatus === "active" && !row.formerDomains.includes(row.customDomain) ? [...row.formerDomains, row.customDomain] : row.formerDomains;
 
 export type Resolver = (host: string) => Promise<string[]>;
 
@@ -154,7 +187,7 @@ export async function checkCustomDomain(workspaceId: string, resolve: Resolver =
   const [row] = await controlDb.select().from(workspaces).where(eq(workspaces.id, workspaceId));
   if (!row?.customDomain) return { active: false, found: [] };
   const found = await resolve(row.customDomain).catch(() => [] as string[]);
-  const target = cnameTarget();
+  const target = cnameTarget(row);
   const points = found.some((f) => f.replace(/\.$/, "").toLowerCase() === target);
   const active = points || row.domainStatus === "active";
   await controlDb.update(workspaces).set({ domainStatus: active ? "active" : "checking", domainCheckedAt: new Date() }).where(eq(workspaces.id, workspaceId));

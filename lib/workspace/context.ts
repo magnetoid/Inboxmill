@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { controlDb } from "@/db/control";
 import { workspaces } from "@/db/schema/workspaces";
 import { getEnv } from "@/lib/env";
@@ -64,11 +64,14 @@ export async function workspaceForHost(rawHost: string | null): Promise<Workspac
     if (!row) throw new WorkspaceNotFound(host);
     return toWorkspace(row);
   }
-  // A custom domain. Hosts that are neither (a health check by IP, say) keep reaching the default workspace, as before workspaces.
-  const [row] = await controlDb.select().from(workspaces).where(eq(workspaces.customDomain, host.replace(/:\d+$/, "")));
-  if (!row) return defaultWorkspace();
-  if (row.status !== "ready" || row.domainStatus !== "active") throw new WorkspaceNotFound(host);
-  return toWorkspace(row);
+  // A workspace's own domain, once proven, or one it used before. A domain saved but not proven takes nothing over.
+  // Hosts that are neither (a health check by IP, say) keep reaching the default workspace, as before workspaces.
+  const name = host.replace(/:\d+$/, "");
+  const ready = eq(workspaces.status, "ready");
+  const [active] = await controlDb.select().from(workspaces).where(and(eq(workspaces.customDomain, name), eq(workspaces.domainStatus, "active"), ready));
+  if (active) return toWorkspace(active);
+  const [former] = await controlDb.select().from(workspaces).where(and(sql`${name} = any(${workspaces.formerDomains})`, ready));
+  return former ? toWorkspace(former) : defaultWorkspace();
 }
 
 async function requestHeaders(): Promise<Headers | null> {

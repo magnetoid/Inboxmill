@@ -1,3 +1,4 @@
+import { currentWorkspace } from "@/lib/workspace/context";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sites } from "@/db/schema";
@@ -15,15 +16,19 @@ export function hostOf(input: string): string | null {
   }
 }
 
-let cache: { at: number; hosts: string[] } | null = null;
+/** Per workspace database: each workspace has its own sites. */
+const cache = new Map<string, { at: number; hosts: string[] }>();
 const fresh = () => process.env.NODE_ENV === "test";
 
 /** The owner's sites. Cached for 30 seconds: every recorded event asks. */
 export async function listSites(): Promise<string[]> {
-  if (!fresh() && cache && Date.now() - cache.at < 30_000) return cache.hosts;
+  const key = (await currentWorkspace()).database ?? "";
+  const hit = cache.get(key);
+  if (!fresh() && hit && Date.now() - hit.at < 30_000) return hit.hosts;
   const rows = await db.select({ host: sites.host }).from(sites).orderBy(sites.host);
-  cache = { at: Date.now(), hosts: rows.map((r) => r.host) };
-  return cache.hosts;
+  const hosts = rows.map((r) => r.host);
+  cache.set(key, { at: Date.now(), hosts });
+  return hosts;
 }
 
 export async function addSite(input: string): Promise<{ ok: true; host: string } | { ok: false; error: string }> {
@@ -31,13 +36,13 @@ export async function addSite(input: string): Promise<{ ok: true; host: string }
   if (!host) return { ok: false, error: "Enter your shop's address, for example shop.example.com." };
   if ((await listSites()).length >= 20 && !(await listSites()).includes(host)) return { ok: false, error: "You can name at most 20 sites." };
   await db.insert(sites).values({ host }).onConflictDoNothing();
-  cache = null;
+  cache.clear();
   return { ok: true, host };
 }
 
 export async function removeSite(host: string): Promise<void> {
   await db.delete(sites).where(eq(sites.host, host));
-  cache = null;
+  cache.clear();
 }
 
 /** True if this address is on one of the owner's sites. */

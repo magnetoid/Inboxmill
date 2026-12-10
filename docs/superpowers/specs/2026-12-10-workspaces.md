@@ -12,7 +12,7 @@ One Inboxmill install can hold several workspaces, for example one per shop or b
   - Every public link (tracking, unsubscribe, preference centre, webhooks, the site script, forms, media, the MCP and REST endpoints) uses the workspace's own base URL.
   - Deploy needs a wildcard DNS record (`*.mail.example.com`) and a wildcard certificate.
 - **A workspace can use a domain of its own**, for example `https://mail.teashop.com`. Its links then carry the brand's domain instead of the install's.
-  - The owner or an admin of that workspace sets the domain in Settings. Inboxmill shows the DNS record to add (a CNAME to the install's host).
+  - The owner or an admin of that workspace sets the domain in Settings. Inboxmill shows the DNS record to add: a CNAME to the workspace's own subdomain. That proves which workspace the domain is for, not only that it reaches this install.
   - Inboxmill checks the record with a DNS lookup and switches the workspace's base URL over only once the record is in place.
   - The subdomain keeps working after the switch, so links already sent stay valid.
   - TLS for the custom domain comes from the proxy in front of Inboxmill (Coolify or Caddy issue a certificate per domain). Inboxmill does not issue certificates itself.
@@ -39,7 +39,8 @@ New tables, in the current database:
   3. Otherwise, the control database.
 - Auth tables always go to the control database. `lib/auth.ts` gets its own `controlDb`.
 - An unknown subdomain answers 404 (in `proxy.ts`, before any page runs). It never falls back to the default workspace.
-  - So does a custom domain that is saved but not active yet.
+  - A custom domain that is saved but not proven yet takes nothing over: the host keeps reaching what it reached before.
+  - A domain a workspace used before keeps reaching it (`former_domains`), so links already sent still open after a change.
   - A host that is neither (for example a health check by IP) reaches the default workspace, as before workspaces.
 - Pools are made per workspace on first use and kept, with a small `max` each.
 

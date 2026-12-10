@@ -22,6 +22,8 @@ export const workspaces = pgTable(
     /** none, checking or active. Links use the domain only when it is active. */
     domainStatus: text("domain_status").notNull().default("none"),
     domainCheckedAt: ts("domain_checked_at"),
+    /** Domains it used before. They keep reaching it, so links already sent through them still open. */
+    formerDomains: text("former_domains").array().notNull().default(sql`'{}'::text[]`),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },

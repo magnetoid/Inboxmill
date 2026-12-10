@@ -1,0 +1,1 @@
+ALTER TABLE "workspaces" ADD COLUMN "former_domains" text[] DEFAULT '{}'::text[] NOT NULL;

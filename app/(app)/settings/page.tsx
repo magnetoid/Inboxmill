@@ -56,7 +56,7 @@ async function WorkspaceSettings() {
   if (!row) return null;
   return (
     <Panel id="address" title="Address" aside={row.customDomain ? row.domainStatus === "active" ? <Badge tone="leaf">Own domain</Badge> : <Badge tone="wheat">Domain not pointing here</Badge> : <Badge tone="grey">Subdomain</Badge>} className="mb-5" flush>
-      <AddressPanel url={ws.baseUrl} subdomainUrl={baseUrlOf({ slug: row.slug, customDomain: null, domainStatus: "none" })} domain={row.customDomain} domainStatus={row.domainStatus} target={cnameTarget()} canManage />
+      <AddressPanel url={ws.baseUrl} subdomainUrl={baseUrlOf({ slug: row.slug, customDomain: null, domainStatus: "none" })} domain={row.customDomain} domainStatus={row.domainStatus} target={cnameTarget(row)} canManage />
     </Panel>
   );
 }

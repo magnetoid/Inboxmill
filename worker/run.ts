@@ -1,6 +1,6 @@
 import { bossFor, JOBS, stopBoss } from "@/lib/queue";
 import { currentWorkspace, defaultWorkspace, runInWorkspace, type Workspace } from "@/lib/workspace/context";
-import { checkPendingDomains, readyWorkspaces } from "@/lib/workspace/service";
+import { checkPendingDomains, freshWorkspace, readyWorkspaces } from "@/lib/workspace/service";
 import { recheckDue } from "@/lib/domains/service";
 import { runImport } from "@/lib/contacts/import";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
@@ -56,7 +56,9 @@ async function serve(ws: Workspace, pollSeconds: number): Promise<() => Promise<
     await boss.work<Record<string, string>>(name, { pollingIntervalSeconds: pollSeconds }, async (jobs) => {
       for (const job of jobs) {
         try {
-          await runInWorkspace(ws, () => fn(job.data));
+          // Read again for each job: the workspace may have moved to its own domain since the worker started.
+          const now = await freshWorkspace(ws);
+          await runInWorkspace(now, () => fn(job.data));
         } catch (e) {
           // The queue tries again by itself, but says nothing; without this line the reason is lost.
           console.error(`[worker] ${ws.slug ?? "default"} ${name} failed`, e);

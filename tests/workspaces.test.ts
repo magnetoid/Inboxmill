@@ -2,9 +2,12 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import { controlDb, db } from "@/db";
 import { endPool } from "@/db/pools";
-import { contacts, user, workspaceMembers } from "@/db/schema";
+import { contacts, user, workspaceMembers, workspaces } from "@/db/schema";
 import { publicUrl, runInWorkspace, workspaceForHost, WorkspaceNotFound, type Workspace } from "@/lib/workspace/context";
-import { checkCustomDomain, createWorkspace, databaseName, roleIn, setCustomDomain, workspacesFor } from "@/lib/workspace/service";
+import { checkCustomDomain, cnameTarget, createWorkspace, databaseName, findMigrations, freshWorkspace, removeFailedWorkspace, roleIn, setCustomDomain, workspacesFor } from "@/lib/workspace/service";
+import { addSite, listSites } from "@/lib/site/sites";
+import { siteSeen } from "@/lib/site/events";
+import path from "node:path";
 import { joinWithInvitation, signUpInvited } from "@/lib/auth";
 import { recordAudit } from "@/lib/audit";
 import { getBoss } from "@/lib/queue";
@@ -86,12 +89,11 @@ describe("workspaces", () => {
     expect(await setCustomDomain(tea.id!, "https://bad")).toEqual({ error: expect.stringMatching(/Enter a domain/) });
     expect(await setCustomDomain(tea.id!, "x.localhost")).toEqual({ error: expect.stringMatching(/Enter a domain|of your own/) });
     expect(await setCustomDomain(tea.id!, "Mail.TeaShop.com")).toEqual({ ok: true });
-    // Not pointing here yet: the domain is refused, links keep the subdomain.
-    await expect(workspaceForHost("mail.teashop.com")).rejects.toBeInstanceOf(WorkspaceNotFound);
+    // Not pointing here yet: links keep the subdomain.
     expect(await checkCustomDomain(tea.id!, async () => ["elsewhere.example.net"])).toMatchObject({ active: false });
     expect((await workspaceForHost("tea-shop.localhost:3999")).baseUrl).toBe("http://tea-shop.localhost:3999");
 
-    expect(await checkCustomDomain(tea.id!, async () => ["localhost."])).toMatchObject({ active: true });
+    expect(await checkCustomDomain(tea.id!, async () => ["tea-shop.localhost."])).toMatchObject({ active: true });
     const viaDomain = await workspaceForHost("mail.teashop.com");
     expect(viaDomain.id).toBe(tea.id);
     expect(viaDomain.baseUrl).toBe("http://mail.teashop.com");
@@ -179,5 +181,66 @@ describe("workspaces", () => {
     const n = async () => Number((await db.execute<{ n: string }>(sql`select count(*) as n from pgboss.job where data->>'probe' = 'tea'`)).rows[0]!.n);
     expect(await runInWorkspace(tea, n)).toBe(1);
     expect(await n()).toBe(0);
+  }, 60_000);
+
+  it("finds the migrations from the standalone server's folder too", () => {
+    const root = process.cwd();
+    expect(findMigrations(root)).toBe(path.join(root, "db", "migrations"));
+    expect(findMigrations(path.join(root, ".next", "standalone"))).toBe(path.join(root, "db", "migrations"));
+  });
+
+  it("keeps each workspace's site list apart, even while cached", async () => {
+    const tea = await make("tea-shop", await owner());
+    await addSite("main-shop.com");
+    await runInWorkspace(tea, () => addSite("tea-shop.com"));
+    const was = process.env.NODE_ENV;
+    (process.env as Record<string, string>).NODE_ENV = "production";
+    try {
+      expect(await listSites()).toEqual(["main-shop.com"]);
+      expect(await runInWorkspace(tea, listSites)).toEqual(["tea-shop.com"]);
+      expect((await runInWorkspace(tea, () => siteSeen(false))).hosts).toEqual([]);
+    } finally {
+      (process.env as Record<string, string>).NODE_ENV = was!;
+    }
+  }, 60_000);
+
+  it("activates a domain only when it points at that workspace's own subdomain; until then the host is not taken", async () => {
+    const tea = await make("tea-shop", await owner());
+    expect(cnameTarget(tea)).toBe("tea-shop.localhost");
+    await setCustomDomain(tea.id!, "mail.teashop.com");
+    // Saved but not proven: the host is not refused, it keeps reaching what it reached before.
+    expect((await workspaceForHost("mail.teashop.com")).id).toBeNull();
+    // Pointing at the install alone does not prove which workspace it is for.
+    expect(await checkCustomDomain(tea.id!, async () => ["localhost."])).toMatchObject({ active: false });
+    expect(await checkCustomDomain(tea.id!, async () => ["tea-shop.localhost."])).toMatchObject({ active: true });
+    expect((await workspaceForHost("mail.teashop.com")).id).toBe(tea.id);
+  }, 60_000);
+
+  it("keeps serving a domain the workspace used before, so links already sent still open", async () => {
+    const tea = await make("tea-shop", await owner());
+    await setCustomDomain(tea.id!, "mail.teashop.com");
+    await checkCustomDomain(tea.id!, async () => ["tea-shop.localhost."]);
+    await setCustomDomain(tea.id!, "news.teashop.com");
+    expect((await workspaceForHost("mail.teashop.com")).id).toBe(tea.id);
+    await setCustomDomain(tea.id!, "");
+    expect((await workspaceForHost("mail.teashop.com")).id).toBe(tea.id);
+    // Links now use the subdomain again.
+    expect((await workspaceForHost("mail.teashop.com")).baseUrl).toBe("http://tea-shop.localhost:3999");
+  }, 60_000);
+
+  it("lets a workspace whose making stopped halfway be removed after a while", async () => {
+    const me = await owner();
+    const [stuck] = await controlDb.insert(workspaces).values({ slug: "stuck", name: "Stuck", database: "inboxmill_ws_stuck", createdBy: me.id, createdAt: new Date(Date.now() - 20 * 60_000) }).returning();
+    const [fresh] = await controlDb.insert(workspaces).values({ slug: "fresh", name: "Fresh", database: "inboxmill_ws_fresh", createdBy: me.id }).returning();
+    expect(await removeFailedWorkspace(fresh!.id)).toEqual({ error: expect.any(String) });
+    expect(await removeFailedWorkspace(stuck!.id)).toEqual({ ok: true });
+  });
+
+  it("gives the worker a workspace's current address, not the one it started with", async () => {
+    const tea = await make("tea-shop", await owner());
+    await setCustomDomain(tea.id!, "mail.teashop.com");
+    await checkCustomDomain(tea.id!, async () => ["tea-shop.localhost."]);
+    expect((await freshWorkspace(tea)).baseUrl).toBe("http://mail.teashop.com");
+    expect(await freshWorkspace({ ...tea, id: null })).toMatchObject({ id: null });
   }, 60_000);
 });
