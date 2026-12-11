@@ -7,7 +7,7 @@ import { ownerEmail } from "@/lib/team";
 import { countRecipients } from "@/lib/contacts/filter";
 import { COMPLAINED_LOCKED, getContact, INVALID_EMAIL, normalizeEmail, setStatus, setTags, updateContactDetails, upsertContact } from "@/lib/contacts/service";
 import { upsertSavedFilter, getSavedFilter } from "@/lib/contacts/saved-filters";
-import { ALREADY_SENT, COUPON_INVALID, COUPON_MADE, FLOW_EMAIL_OWNER_ONLY, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
+import { ALREADY_SENT, COUPON_INVALID, COUPON_MADE, FLOW_EMAIL_OWNER_ONLY, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, FLOW_TIMING, TEXT_TIMING, RESEND_ONLY_SENT, resendDraft, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
 import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
 import { parseBlocks } from "@/lib/email/blocks";
@@ -16,10 +16,11 @@ import { campaignWords } from "@/lib/campaigns/approval";
 import { idArg, tool, ToolError } from "./tool";
 import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+import { countLimited, sendingRules } from "@/lib/campaigns/timing";
 import { noteAgentChange } from "@/lib/flows/service";
 
 /** Messages the app's own functions raise that are written for people, so an agent may see them as they are. */
-const PLAIN = new Set([FLOW_EMAIL_OWNER_ONLY, INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, COUPON_INVALID, COUPON_MADE, "This campaign no longer exists.", "Contact not found."]);
+const PLAIN = new Set([FLOW_EMAIL_OWNER_ONLY, INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, COUPON_INVALID, COUPON_MADE, RESEND_ONLY_SENT, FLOW_TIMING, TEXT_TIMING, "This campaign no longer exists.", "Contact not found."]);
 async function plain<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
@@ -226,7 +227,8 @@ export const prepareTools = [
     description:
       "Changes a draft, or the email of a flow that is not live: name, subject, preview text, content and audience. Content is either blocks (mode \"blocks\") or your own HTML (mode \"html\", which must contain {{unsubscribe_url}}). " +
       "filter: null means everyone subscribed. text is the message of an SMS or WhatsApp campaign (at most 1,600 characters, personal fields allowed). topic_id (from list_topics) leaves out people who said no to that topic; null removes it. " +
-      "ab_test tests a second subject line: test_percent (10-50) of people get A or B, and after wait_hours (1-48) the rest get the one with more opens or clicks; null turns it off. " +
+      "ab_test tests a second subject line: test_percent (10-50) of people get A or B, and after wait_hours (1-48) the rest get the one with more opens or clicks; blocks_b gives B its own content in the same format as blocks (left out, it stays as it is); null turns it off. " +
+      "send_time is once (everyone at the same moment), zone (at send_hour where each person lives) or habit (at the hour each person usually opens); an A/B test needs once. ignore_message_limit sends also to people the owner's message limit would skip: the owner sees it when approving. " +
       "coupon adds a discount code that {{coupon}} shows: type \"percent\" or \"fixed\", amount, days valid; the code is made in the WooCommerce or Shopify shop only when the owner starts or approves the sending; null removes it. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
     access: "prepare",
     input: {
@@ -247,14 +249,18 @@ export const prepareTools = [
           test_percent: z.number().int().min(10).max(50).optional(),
           wait_hours: z.number().int().min(1).max(48).optional(),
           metric: z.enum(["opens", "clicks"]).optional(),
+          blocks_b: z.unknown().optional(),
         })
         .nullable()
         .optional(),
       coupon: z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365) }).nullable().optional(),
+      send_time: z.enum(["once", "zone", "habit"]).optional(),
+      send_hour: z.number().int().min(0).max(23).optional(),
+      ignore_message_limit: z.boolean().optional(),
     },
     summary: (a) => `campaign ${a.id}: ${Object.keys(a).filter((k) => k !== "id" && (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
     async run(a, key) {
-      await mustGetCampaign(a.id);
+      const current = await mustGetCampaign(a.id);
       const blocks = a.blocks === undefined ? undefined : readBlocks(a.blocks);
       const filter = a.filter === undefined ? undefined : a.filter === null ? null : readFilter(a.filter);
       const c = await plain(() => updateCampaign(
@@ -270,12 +276,15 @@ export const prepareTools = [
             text: a.text,
             topicId: a.topic_id,
             coupon: a.coupon,
+            sendTime: a.send_time,
+            sendHour: a.send_hour,
+            ignoreLimit: a.ignore_message_limit,
             abTest:
               a.ab_test === undefined
                 ? undefined
                 : a.ab_test === null
                   ? null
-                  : { subjectB: a.ab_test.subject_b, previewTextB: a.ab_test.preview_text_b ?? "", testPercent: a.ab_test.test_percent ?? 20, waitHours: a.ab_test.wait_hours ?? 4, metric: a.ab_test.metric ?? "opens" },
+                  : { subjectB: a.ab_test.subject_b, previewTextB: a.ab_test.preview_text_b ?? "", testPercent: a.ab_test.test_percent ?? 20, waitHours: a.ab_test.wait_hours ?? 4, metric: a.ab_test.metric ?? "opens", blocksB: a.ab_test.blocks_b === undefined ? (current.abTest?.blocksB ?? null) : a.ab_test.blocks_b === null ? null : readBlocks(a.ab_test.blocks_b) },
           },
           { allowed: ["draft"], byAgent: true },
         )).catch((e) => {
@@ -297,6 +306,19 @@ export const prepareTools = [
     async run(a) {
       await mustGetCampaign(a.id);
       return campaignOut(await duplicateCampaign(a.id));
+    },
+  }),
+  tool({
+    name: "resend_to_non_openers",
+    title: "Prepare a campaign again for people who did not open it",
+    description: "Makes a new draft of a sent email campaign for the people who got it and did not open it. Give it another subject with update_campaign, then ask for the send. Nothing is sent.",
+    access: "prepare",
+    input: { id: idArg("campaign") },
+    summary: (a) => `campaign ${a.id}`,
+    async run(a) {
+      await mustGetCampaign(a.id);
+      const c = await plain(() => resendDraft(a.id));
+      return { ...campaignOut(c), people: await countCampaignRecipients(c) };
     },
   }),
   tool({
@@ -339,7 +361,10 @@ export const prepareTools = [
       await mustGetCampaign(a.id);
       const r = await requestSend(a.id, { keyId: key.id, at, note: a.note });
       if (!r.ok) throw new ToolError(r.error);
-      return { id: a.id, status: "awaiting_approval", recipients: r.recipients, requested_send_at: at?.toISOString() ?? null, note: "The owner now approves or declines in Inboxmill. Nothing has been sent." };
+      const { limitHours } = await sendingRules();
+      const asked = await mustGetCampaign(a.id);
+      const skipped = limitHours && !asked.ignoreLimit && asked.channel === "email" ? await countLimited(asked, limitHours) : 0;
+      return { id: a.id, status: "awaiting_approval", recipients: r.recipients, skipped_by_message_limit_now: skipped, requested_send_at: at?.toISOString() ?? null, note: "The owner now approves or declines in Inboxmill. Nothing has been sent." };
     },
   }),
   tool({

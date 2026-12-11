@@ -1072,6 +1072,105 @@ test("the owner makes a back-in-stock form and flow, with products and a block c
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
 });
 
+test("the owner sets a message limit, tests a whole email, picks each person's own time, and splits a flow by chance", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  test.setTimeout(4 * 60_000);
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  // Sending rules
+  await page.goto("/settings");
+  const rules = page.locator("#sending");
+  await expect(rules.getByText(/^No message limit/)).toBeVisible();
+  await rules.getByRole("button", { name: "Change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Sending rules" });
+  await dialog.getByLabel("Message limit").selectOption({ label: "At most one email in 24 hours" });
+  await dialog.getByLabel(/^Warm up a new sending address/).check();
+  if (shots) await page.screenshot({ path: `${shots}/sending-rules.png` });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(rules.getByText("A campaign skips people who had another email within 24 hours.")).toBeVisible();
+  await expect(rules.getByText(/^Warming up, day 1 of 28/)).toBeVisible();
+
+  // A test of the whole email: B starts as a copy of A, and each version keeps its own words
+  await page.goto("/campaigns");
+  await page.getByRole("button", { name: "New campaign" }).first().click();
+  await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill("Two letters");
+  await page.getByRole("button", { name: "Create and edit" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  await page.getByRole("textbox", { name: "Subject", exact: true }).fill("Letter A");
+  await page.getByLabel("A/B test", { exact: true }).check();
+  await page.getByRole("textbox", { name: "Subject B", exact: true }).fill("Letter B");
+  await page.getByLabel(/^Test the content too/).check();
+  await page.getByRole("button", { name: "Next: design" }).click();
+  const version = page.getByRole("radiogroup", { name: "Version" });
+  const add = page.getByText("Add a block").locator("..");
+  await add.getByRole("button", { name: "Heading", exact: true }).click();
+  await page.getByLabel("Heading", { exact: true }).last().fill("Only in A");
+  await version.getByRole("radio", { name: "Version B" }).click();
+  await expect(page.locator('[data-block="heading"]')).toHaveCount(0);
+  await add.getByRole("button", { name: "Heading", exact: true }).click();
+  await page.getByLabel("Heading", { exact: true }).last().fill("Only in B");
+  if (shots) await page.screenshot({ path: `${shots}/ab-version-b.png`, fullPage: true });
+  await version.getByRole("radio", { name: "Version A" }).click();
+  await expect(page.locator('[data-block="heading"]')).toContainText("Only in A");
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Next: review and send" }).click();
+  const email = page.frameLocator('iframe[title="Email preview"]');
+  await expect(email.getByText("Only in A")).toBeVisible();
+  await version.getByRole("radio", { name: "Version B" }).click();
+  await expect(email.getByText("Only in B")).toBeVisible();
+  await expect(page.getByText(/^B: Letter B, with its own content\./)).toBeVisible();
+
+  // Each person's own time does not go with a test; without the test it does
+  const send = page.getByRole("region", { name: "Send" });
+  await send.getByLabel("Each person gets it").selectOption("zone");
+  await expect(send.getByText(/^An A\/B test needs everyone at the same moment/)).toBeVisible();
+  await send.getByLabel(/^Hour/).selectOption("9");
+  await expect(send.getByLabel("Also send to people who had another email within 24 hours")).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/campaign-timing.png`, fullPage: true });
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: "3 Review and send", exact: true }).click();
+  await expect(send.getByLabel("Each person gets it")).toHaveValue("zone");
+  await expect(send.getByLabel(/^Hour/)).toHaveValue("9");
+
+  // Again, for the people who did not open the first campaign of this run
+  await page.goto("/campaigns");
+  await page.getByRole("link", { name: "Winter tea letter", exact: true }).first().click();
+  await page.getByRole("button", { name: "Send again to people who did not open" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  await expect(page.getByText(/^Goes to people who got/)).toBeVisible();
+  await expect(page.getByText(/people will get this$/)).toBeVisible();
+
+  // A flow that splits by chance
+  await page.goto("/flows");
+  await page.getByRole("button", { name: "New flow" }).first().click();
+  const create = page.getByRole("dialog", { name: "New flow" });
+  await create.getByLabel("Name").fill("Two ways");
+  await create.getByRole("button", { name: "Create flow" }).click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  await page.getByRole("button", { name: "Add a step" }).click();
+  const step = page.getByRole("dialog", { name: "Add a step" });
+  await step.getByText("Split", { exact: true }).click();
+  await step.getByLabel("A random share of people").check();
+  await step.getByLabel("Percent in the yes branch").fill("30");
+  await step.getByRole("button", { name: "Add step" }).click();
+  await expect(page.getByText("At random: 30% and 70%")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Step 1, no branch" }).getByText("70%", { exact: true })).toBeVisible();
+
+  // Off again, so the rest of the run sends as before
+  await page.goto("/settings");
+  await rules.getByRole("button", { name: "Change" }).click();
+  await dialog.getByLabel("Message limit").selectOption({ label: "No limit" });
+  await dialog.getByLabel(/^Warm up a new sending address/).uncheck();
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(rules.getByText("No warm-up is running.")).toBeVisible();
+});
+
 test("the owner connects Meta ads and sends a saved filter as an ad audience", async ({ page }) => {
   const { startFakeMeta, META_TOKEN } = await import("../tests/helpers/ads");
   const meta = await startFakeMeta(Number(new URL(E2E.env.META_API_BASE).port));

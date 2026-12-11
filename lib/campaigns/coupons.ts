@@ -7,7 +7,7 @@ import { campaigns, type CouponSettings } from "@/db/schema";
 import { getShop, shopKeys } from "@/lib/shop/connection";
 import { shopConnector } from "@/lib/shop/connectors";
 import { ShopError } from "@/lib/shop/types";
-import { campaignHtml, getCampaign, type Campaign } from "./service";
+import { blocksOfB, campaignHtml, getCampaign, type Campaign } from "./service";
 
 export const NO_COUPON = "This email shows {{coupon}}, but has no discount code. Add one under Setup, or take {{coupon}} out.";
 export const NO_SHOP = "Connect a WooCommerce or Shopify shop first: the discount code is made in your shop.";
@@ -18,7 +18,8 @@ const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /** Whether the email's words use {{coupon}}. */
 export async function usesCoupon(c: Campaign): Promise<boolean> {
   if (c.channel === "sms" || c.channel === "whatsapp") return TAG.test(c.text);
-  return [c.subject, c.previewText ?? "", c.abTest?.subjectB ?? "", c.abTest?.previewTextB ?? "", await campaignHtml(c)].some((t) => TAG.test(t));
+  const other = blocksOfB(c);
+  return [c.subject, c.previewText ?? "", c.abTest?.subjectB ?? "", c.abTest?.previewTextB ?? "", await campaignHtml(c), other ? await campaignHtml({ ...c, blocks: other }) : ""].some((t) => TAG.test(t));
 }
 
 /** A code people can type: four letters from the campaign's name, then six random ones. */

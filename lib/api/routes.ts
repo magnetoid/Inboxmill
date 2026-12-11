@@ -32,6 +32,7 @@ export const ROUTES: Route[] = [
   r("GET", "/campaigns/:id/preview", "preview_campaign", "Campaigns"),
   r("GET", "/campaigns/:id/report", "get_campaign_report", "Campaigns"),
   r("POST", "/campaigns/:id/duplicate", "duplicate_campaign", "Campaigns"),
+  r("POST", "/campaigns/:id/resend", "resend_to_non_openers", "Campaigns"),
   r("POST", "/campaigns/:id/test", "send_test", "Campaigns"),
   r("POST", "/campaigns/:id/send-request", "request_send", "Campaigns"),
   r("DELETE", "/campaigns/:id/send-request", "withdraw_send_request", "Campaigns"),

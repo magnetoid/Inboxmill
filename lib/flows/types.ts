@@ -22,7 +22,8 @@ export type Step =
   | { id: string; type: "whatsapp"; text: string }
   | { id: string; type: "push"; title: string; text: string; url: string }
   | { id: string; type: "check"; filter: Filter }
-  | { id: string; type: "split"; filter: Filter; yes: Step[]; no: Step[] };
+  /** With `percent`, the split is by chance: that share of people takes the yes branch, whatever the filter says. */
+  | { id: string; type: "split"; filter: Filter; percent?: number; yes: Step[]; no: Step[] };
 export type FlowStatus = "draft" | "live" | "paused";
 /** Triggers that may bring the same person in again, once for each new occasion. */
 export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event", "back_in_stock", "price_drop"];
@@ -53,6 +54,19 @@ export function describeTrigger(t: Trigger): string {
     case "price_drop":
       return `When a product someone looked at gets at least ${t.percent}% cheaper`;
   }
+}
+
+/**
+ * Which way chance sends a person: always the same way at the same split, so a step that runs twice after a crash, or a second
+ * time through the flow, keeps them where they were.
+ */
+export function byChance(contactId: string, splitId: string, percent: number): boolean {
+  let h = 2166136261;
+  for (const ch of `${splitId}:${contactId}`) h = Math.imul(h ^ ch.charCodeAt(0), 16777619) >>> 0;
+  // One more mixing round: names that differ in one place must not land side by side.
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h % 100 < percent;
 }
 
 export const waitMinutes = (s: { amount: number; unit: WaitUnit }) => s.amount * (s.unit === "minutes" ? 1 : s.unit === "hours" ? 60 : 1440);

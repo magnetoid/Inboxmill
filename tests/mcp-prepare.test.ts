@@ -201,6 +201,16 @@ describe("MCP prepare tools", () => {
     expect(mail.messages.map((m) => m.to)).toEqual([OWNER]);
   });
 
+  it("changing one setting of an A/B test keeps the content of version B, and the preview shows it", async () => {
+    const c = await agent();
+    const id = (await call(c, "create_campaign", { name: "Two versions" })).data.id;
+    const ab = { subject_b: "B", blocks_b: [{ type: "text", text: "Words of B" }] };
+    expect((await call(c, "update_campaign", { id, subject: "A", ab_test: ab })).data.ab_test.blocks_b).toHaveLength(1);
+    expect((await call(c, "update_campaign", { id, ab_test: { subject_b: "B2", wait_hours: 6 } })).data.ab_test).toMatchObject({ subject_b: "B2", wait_hours: 6, blocks_b: [{ text: "Words of B" }] });
+    expect((await call(c, "preview_campaign", { id })).data.version_b).toMatchObject({ subject: "B2", text: expect.stringContaining("Words of B") });
+    expect((await call(c, "update_campaign", { id, ab_test: { subject_b: "B2", blocks_b: null } })).data.ab_test.blocks_b).toBeNull();
+  });
+
   it("pauses and cancels only where that makes sense", async () => {
     const c = await agent();
     const id = (await call(c, "create_campaign", { name: "Still a draft" })).data.id;

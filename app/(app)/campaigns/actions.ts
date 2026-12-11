@@ -8,7 +8,7 @@ import { z } from "zod";
 import { can } from "@/lib/roles";
 import { listMembers } from "@/lib/team";
 import { requireUser } from "@/lib/session";
-import { createCampaign, deleteCampaign, duplicateCampaign, getCampaign, sendTests, sendTextTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
+import { createCampaign, deleteCampaign, duplicateCampaign, getCampaign, resendDraft, sendTests, sendTextTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
 import { getTextSettings } from "@/lib/channels/settings";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { deleteTemplate, listTemplates, saveTemplate, STARTERS, type Template } from "@/lib/email/templates";
@@ -17,6 +17,7 @@ import { searchProducts } from "@/lib/shop/products";
 import { sampleHtml } from "@/lib/email/merge";
 import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign, stopCampaign } from "@/lib/campaigns/send";
 import { getActiveProviderRow } from "@/lib/providers";
+import { countLimited, sendingRules } from "@/lib/campaigns/timing";
 
 const msg = (e: unknown) =>
   e instanceof z.ZodError ? (e.issues[0]?.message ?? "Check the content.") : e instanceof Error ? e.message : "Something went wrong.";
@@ -29,7 +30,7 @@ export async function newCampaignAction(name: string, channel: "email" | "sms" |
   return { id: c.id };
 }
 
-export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null; coupon?: CouponSettings | null };
+export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null; coupon?: CouponSettings | null; sendTime?: string; sendHour?: number; ignoreLimit?: boolean };
 
 export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ ok: true } | { error: string }> {
   const me = await requireUser("edit");
@@ -89,6 +90,18 @@ export async function duplicateAction(id: string): Promise<{ id: string } | { er
   }
 }
 
+/** A draft for the people who got this campaign and did not open it. */
+export async function resendAction(id: string): Promise<{ id: string } | { error: string }> {
+  await requireUser("edit");
+  try {
+    const c = await resendDraft(id);
+    revalidatePath("/campaigns");
+    return { id: c.id };
+  } catch (e) {
+    return { error: msg(e) };
+  }
+}
+
 export async function deleteAction(id: string): Promise<{ ok: true } | { error: string }> {
   await requireUser("edit");
   try {
@@ -101,7 +114,7 @@ export async function deleteAction(id: string): Promise<{ ok: true } | { error: 
 }
 
 /** What the send dialog shows before the owner confirms. */
-export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null; text?: boolean }> {
+export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null; text?: boolean; /** How many the message limit leaves out right now. */ limited?: number }> {
   await requireUser("view");
   const c = await getCampaign(id);
   if (c && c.channel !== "email") {
@@ -110,7 +123,9 @@ export async function sendInfoAction(id: string): Promise<{ recipients: number; 
     return { recipients: await countCampaignRecipients(c), from: number || null, text: true };
   }
   const p = await getActiveProviderRow();
+  const { limitHours } = await sendingRules();
   return {
+    limited: c && limitHours ? await countLimited(c, limitHours) : 0,
     recipients: c ? await countCampaignRecipients(c) : 0,
     from: p ? `${p.fromName} <${p.fromEmail}>` : null,
   };

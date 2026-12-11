@@ -19,10 +19,11 @@ import { sendText } from "@/lib/channels/twilio";
 import { applyMerge, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
 import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
 import { productFinder } from "@/lib/shop/personal";
+import { SEND_TIMES } from "./timing-types";
 
 export type CampaignStatus = (typeof campaigns.$inferSelect)["status"];
 export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks" | "styles"> & { blocks: Block[]; styles: ThemePatch | null };
-type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter" | "topicId" | "text" | "abTest" | "coupon">> & { styles?: ThemePatch | null };
+type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter" | "topicId" | "text" | "abTest" | "coupon" | "sendTime" | "sendHour" | "ignoreLimit">> & { styles?: ThemePatch | null };
 export const SCHEDULED_NO_COUPON = "This campaign is scheduled without a discount code. Cancel the schedule, add the code, and schedule it again: the code is made then.";
 export const COUPON_INVALID = "The discount code settings are not valid: up to 100% off, valid 1 to 365 days.";
 export const COUPON_MADE = "The discount code was already made in your shop, so it stays as it is. Make a copy of the email to use another one.";
@@ -35,6 +36,7 @@ const abTestSchema = z
     testPercent: z.number().int().min(10).max(50),
     waitHours: z.number().int().min(1).max(48),
     metric: z.enum(["opens", "clicks"]),
+    blocksB: z.array(z.unknown()).nullish(),
   })
   .strict();
 /** At least this many people, or the test proves nothing. */
@@ -43,6 +45,8 @@ export const AB_MIN_RECIPIENTS = 20;
 export const ALREADY_SENT = "This campaign has already been sent and cannot be changed.";
 export const FLOW_EMAIL = "This email belongs to a flow. It is sent by the flow.";
 export const FLOW_EMAIL_OWNER_ONLY = "This email belongs to a flow. Only the owner can change it, in Flows.";
+export const FLOW_TIMING = "A flow decides when its emails go out.";
+export const TEXT_TIMING = "Only an email campaign can go out at each person's own time.";
 export const DRAFT_ONLY = "Only a draft can be changed.";
 export const NO_PROVIDER = "Connect a mail provider in Settings first.";
 const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
@@ -102,7 +106,8 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
     else {
       const t = abTestSchema.safeParse(patch.abTest);
       if (!t.success) throw new Error("The A/B test settings are not valid: test 10 to 50% of people and wait 1 to 48 hours.");
-      set.abTest = t.data;
+      const { blocksB, ...rest } = t.data;
+      set.abTest = blocksB ? { ...rest, blocksB: parseBlocks(blocksB) } : rest;
     }
   }
   if (patch.coupon !== undefined) {
@@ -114,6 +119,17 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
     if (c.couponCode && !same) throw new Error(COUPON_MADE);
     set.coupon = value;
   }
+  if (patch.sendTime !== undefined) {
+    if (!(SEND_TIMES as readonly string[]).includes(patch.sendTime)) throw new Error("Choose when people get this campaign.");
+    if (c.flowId && patch.sendTime !== "once") throw new Error(FLOW_TIMING);
+    if (c.channel !== "email" && patch.sendTime !== "once") throw new Error(TEXT_TIMING);
+    set.sendTime = patch.sendTime;
+  }
+  if (patch.sendHour !== undefined) {
+    if (!Number.isInteger(patch.sendHour) || patch.sendHour < 0 || patch.sendHour > 23) throw new Error("Choose an hour between 0 and 23.");
+    set.sendHour = patch.sendHour;
+  }
+  if (patch.ignoreLimit !== undefined) set.ignoreLimit = !!patch.ignoreLimit;
   if (patch.topicId !== undefined) {
     if (patch.topicId !== null && !(await topicExists(patch.topicId))) throw new Error("That topic no longer exists.");
     set.topicId = patch.topicId;
@@ -122,7 +138,7 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   // A code is made when the campaign is scheduled. One scheduled without a code would go out with an empty {{coupon}}.
   if (c.status === "scheduled" && !c.couponCode) {
     const m = { ...c, ...set } as typeof c;
-    const words = [m.subject, m.previewText ?? "", m.text, m.html, JSON.stringify(m.blocks), m.abTest?.subjectB ?? "", m.abTest?.previewTextB ?? ""].join(" ");
+    const words = [m.subject, m.previewText ?? "", m.text, m.html, JSON.stringify(m.blocks), m.abTest?.subjectB ?? "", m.abTest?.previewTextB ?? "", JSON.stringify(m.abTest?.blocksB ?? "")].join(" ");
     if (m.coupon || /\{\{\s*coupon\b/.test(words)) throw new Error(SCHEDULED_NO_COUPON);
   }
   // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
@@ -135,10 +151,37 @@ export async function duplicateCampaign(id: string): Promise<Campaign> {
   const c = await mustGet(id);
   const [row] = await db
     .insert(campaigns)
-    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter, topicId: c.topicId, channel: c.channel, text: c.text, abTest: c.abTest, coupon: c.coupon })
+    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter, topicId: c.topicId, channel: c.channel, text: c.text, abTest: c.abTest, coupon: c.coupon, sendTime: c.sendTime, sendHour: c.sendHour, ignoreLimit: c.ignoreLimit, resendOf: c.resendOf })
     .returning();
   return toCampaign(row);
 }
+
+export const RESEND_ONLY_SENT = "Only an email campaign that has been sent can go again to people who did not open it.";
+/** A new draft of a sent campaign, for the people who got it and did not open it. It copies what they got: the winner of an A/B test. */
+export async function resendDraft(id: string): Promise<Campaign> {
+  const c = await mustGet(id);
+  if (c.status !== "sent" || c.flowId || c.channel !== "email") throw new Error(RESEND_ONLY_SENT);
+  const b = c.abWinner === "b" ? c.abTest : null;
+  const [row] = await db
+    .insert(campaigns)
+    .values({
+      name: `${c.name} (again)`.slice(0, 200),
+      subject: b?.subjectB || c.subject,
+      previewText: b?.previewTextB?.trim() ? b.previewTextB : c.previewText,
+      mode: c.mode,
+      blocks: c.mode === "blocks" && b?.blocksB ? b.blocksB : c.blocks,
+      html: c.html,
+      styles: c.styles,
+      topicId: c.topicId,
+      coupon: c.coupon,
+      resendOf: c.id,
+    })
+    .returning();
+  return toCampaign(row);
+}
+
+/** What B shows, when the test is of the whole email. */
+export const blocksOfB = (c: Pick<Campaign, "mode" | "abTest" | "channel">): Block[] | null => (c.channel === "email" && c.mode === "blocks" && c.abTest?.blocksB ? (c.abTest.blocksB as Block[]) : null);
 
 export async function deleteCampaign(id: string): Promise<void> {
   const c = await mustGet(id);
@@ -168,11 +211,20 @@ export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" 
   return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand() });
 }
 
-/** Sends one copy to `to` with sample personal fields. Writes nothing to the database. */
+/** Sends one copy to `to` with sample personal fields, and one of each version of an A/B test. Writes nothing to the database. */
 export async function sendTest(campaignId: string, to: string): Promise<SendResult> {
   const active = await getActiveProvider();
   if (!active) return { ok: false, permanent: true, error: NO_PROVIDER };
   const c = await mustGet(campaignId);
+  const b = c.abTest?.subjectB.trim() && c.channel === "email" ? versionB(c) : null;
+  const first = await sendSample(active, c, to, b ? "Test A" : "Test");
+  return b && first.ok ? sendSample(active, b, to, "Test B") : first;
+}
+
+/** The campaign as people who get B see it. */
+export const versionB = (c: Campaign): Campaign => ({ ...c, subject: c.abTest?.subjectB || c.subject, previewText: c.abTest?.previewTextB || c.previewText, blocks: blocksOfB(c) ?? c.blocks });
+
+async function sendSample(active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>, c: Campaign, to: string, label: string): Promise<SendResult> {
   const email = prepareForRecipient({
     base: await baseUrl(),
     html: await campaignHtml(c),
@@ -181,7 +233,7 @@ export async function sendTest(campaignId: string, to: string): Promise<SendResu
     sendId: "test",
     linkIds: new Map(),
   });
-  return active.provider.send({ to, subject: `[Test] ${email.subject}`, html: email.html, text: email.text, headers: email.headers });
+  return active.provider.send({ to, subject: `[${label}] ${email.subject}`, html: email.html, text: email.text, headers: email.headers });
 }
 
 const MAX_TEST_ADDRESSES = 5;
