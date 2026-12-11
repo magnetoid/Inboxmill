@@ -66,6 +66,11 @@ const BODY = String.raw`
     }
   } catch (e) {}
 
+  var zone;
+  try {
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch (e) {}
+
   function send(ev) {
     var v = visitor();
     if (!v) {
@@ -73,6 +78,7 @@ const BODY = String.raw`
       return;
     }
     ev.v = v;
+    ev.tz = zone;
     if (im) {
       ev.im = im;
       im = null;
@@ -390,7 +396,7 @@ const BODY = String.raw`
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Enter a valid email address.");
       go.disabled = true;
       if (opts.preview) return thanks();
-      var body = JSON.stringify({ form: form.id, email: email, first_name: name ? name.value : undefined, v: visitor() || undefined, url: location.href, hp: trap.value, phone: tel && tel.value ? tel.value : undefined, product: kind === "stock" ? opts.product || undefined : undefined });
+      var body = JSON.stringify({ form: form.id, email: email, first_name: name ? name.value : undefined, v: visitor() || undefined, url: location.href, tz: zone, hp: trap.value, phone: tel && tel.value ? tel.value : undefined, product: kind === "stock" ? opts.product || undefined : undefined });
       fetch(BASE + "/subscribe", { method: "POST", body: body, mode: "cors", credentials: "omit" })
         .then(function (res) {
           if (res.ok) return thanks();

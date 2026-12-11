@@ -14,7 +14,11 @@ import { stopBoss } from "@/lib/queue";
 const test = { subjectB: "B: {{first_name}}, new teas", previewTextB: "", testPercent: 20, waitHours: 4, metric: "opens" as "opens" | "clicks" };
 const run = (id: string) => runCampaign(id, { sleep: async () => {} });
 /** As if the test group was sent `hours` ago. */
-const age = (id: string, hours: number) => db.update(campaigns).set({ startedAt: new Date(Date.now() - hours * 3600_000) }).where(eq(campaigns.id, id));
+const age = async (id: string, hours: number) => {
+  const then = new Date(Date.now() - hours * 3600_000);
+  await db.update(campaigns).set({ startedAt: then }).where(eq(campaigns.id, id));
+  await db.update(sends).set({ sentAt: then }).where(and(eq(sends.campaignId, id), eq(sends.status, "sent")));
+};
 
 describe("A/B tests of the subject", () => {
   let smtp: Awaited<ReturnType<typeof startFakeSmtp>>;

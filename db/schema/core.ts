@@ -83,6 +83,8 @@ export const contacts = pgTable("contacts", {
   /** When the last "confirm your subscription" email went out, so the same address is not mailed again and again. */
   /** Full international number, for SMS and WhatsApp. */
   phone: text("phone"),
+  /** Where the person's browser says they are, for example Europe/Dublin. From the site script and signup forms. */
+  timeZone: text("time_zone"),
   /** When the person agreed to SMS. Empty means they did not, or took it back. */
   smsConsentAt: ts("sms_consent_at"),
   whatsappConsentAt: ts("whatsapp_consent_at"),
@@ -129,7 +131,7 @@ export const topicOptouts = pgTable(
 
 /** An A/B test of the subject line. A goes with the campaign's own subject. */
 export type CouponSettings = { type: "percent" | "fixed"; amount: number; days: number };
-export type AbTest = { subjectB: string; previewTextB: string; testPercent: number; waitHours: number; metric: "opens" | "clicks" };
+export type AbTest = { subjectB: string; previewTextB: string; testPercent: number; waitHours: number; metric: "opens" | "clicks"; /** The whole email of B, made of blocks. Empty: B looks like A. */ blocksB?: unknown[] | null };
 
 /** A flow sends by itself when something happens. Trigger and steps are described in lib/flows/types.ts. */
 export const flows = pgTable("flows", {
@@ -185,6 +187,13 @@ export const campaigns = pgTable("campaigns", {
   coupon: jsonb("coupon").$type<CouponSettings>(),
   couponCode: text("coupon_code"),
   couponMadeAt: ts("coupon_made_at"),
+  /** When each person gets it: once, zone or habit (lib/campaigns/timing-types.ts). */
+  sendTime: text("send_time").notNull().default("once"),
+  sendHour: integer("send_hour").notNull().default(10),
+  /** Goes out even to people who had another email within the owner's message limit. */
+  ignoreLimit: boolean("ignore_limit").notNull().default(false),
+  /** The campaign this one is sent again for: only people who got that one and did not open it. No foreign key on purpose: were it gone, nobody matches. */
+  resendOf: uuid("resend_of"),
   createdAt: createdAt(),
 });
 
@@ -277,6 +286,7 @@ export const sends = pgTable(
     index("sends_provider_message").on(t.providerMessageId),
     index("sends_contact").on(t.contactId),
     index("sends_sent_at").on(t.sentAt),
+    index("sends_handed_at").on(t.handedAt),
     index("sends_first_opened_at").on(t.firstOpenedAt),
     index("sends_first_clicked_at").on(t.firstClickedAt),
   ],

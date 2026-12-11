@@ -5,7 +5,7 @@ import { filterToSql } from "@/lib/contacts/filter";
 import { queueFlowEmail } from "@/lib/campaigns/send";
 import { deliverStep } from "@/lib/channels/deliver";
 import { COUNTED } from "@/lib/shop/link";
-import { findStep, firstOf, stepAfter, waitMinutes, type Step, type Trigger } from "./types";
+import { byChance, findStep, firstOf, stepAfter, waitMinutes, type Step, type Trigger } from "./types";
 import { bare, cartEmptied, productOf } from "@/lib/shop/personal";
 import type { Filter } from "@/lib/contacts/filter-types";
 
@@ -54,7 +54,7 @@ async function advanceRun(run: Due, { steps, trigger }: { steps: Step[]; trigger
     if (step.type === "check") {
       if (!(await matches(step.filter))) return void (await save({ step: passed, stepId: id, status: "left", reason: "Did not match the condition." }));
     } else if (step.type === "split") {
-      next = firstOf(steps, (await matches(step.filter)) ? step.yes : step.no, step.id);
+      next = firstOf(steps, (step.percent ? byChance(run.contact_id, step.id, step.percent) : await matches(step.filter)) ? step.yes : step.no, step.id);
     } else if (step.type === "email") {
       // Consent is looked at now, not when the person entered: they may have unsubscribed while waiting.
       const [c] = await db.select({ id: contacts.id, email: contacts.email, status: contacts.status }).from(contacts).where(eq(contacts.id, run.contact_id));

@@ -13,6 +13,7 @@ import { previewCount } from "@/app/(app)/audience/actions";
 import { saveDraftAction, sendInfoAction, sendTestAction, startCampaignAction, type DraftPatch } from "../../actions";
 import { resolveTheme, type Brand, type ThemePatch } from "@/lib/email/theme";
 import type { AbTest, CouponSettings } from "@/db/schema";
+import type { SendTime } from "@/lib/campaigns/timing-types";
 import { copyBlock, findBlock, replaceBlock } from "@/lib/email/tree";
 import { missing, newId } from "./blank";
 import { Canvas } from "./canvas";
@@ -36,11 +37,22 @@ type Draft = {
   abTest: AbTest | null;
   coupon: CouponSettings | null;
   couponCode: string | null;
+  sendTime: SendTime;
+  sendHour: number;
+  ignoreLimit: boolean;
+  resendOf: string | null;
+  /** Which version's blocks are in `blocks`. While it is B, A's wait in abTest.blocksB; only the design step shows B. */
+  side: "a" | "b";
 };
+const turned = (d: Draft, side: "a" | "b"): Draft => (d.side === side || !d.abTest?.blocksB ? { ...d, side: d.abTest?.blocksB ? d.side : "a" } : { ...d, side, blocks: d.abTest.blocksB as Block[], abTest: { ...d.abTest, blocksB: d.blocks } });
+/** What is wrong in either version of the content. */
+const badBlock = (d: Draft) => [...d.blocks, ...((d.abTest?.blocksB ?? []) as Block[])].map(missing).find(Boolean);
 type TopicChoice = { id: string; name: string };
 
 /** What is saved. Blocks that are not valid yet are left out, so the rest still saves. */
-const patchOf = (d: Draft, withBlocks = true): DraftPatch => ({
+const patchOf = (shown: Draft, withBlocks = true): DraftPatch => {
+  const d = turned(shown, "a");
+  return {
   name: d.name,
   subject: d.subject,
   previewText: d.previewText,
@@ -50,10 +62,13 @@ const patchOf = (d: Draft, withBlocks = true): DraftPatch => ({
   filter: d.filter,
   topicId: d.topicId,
   text: d.text,
-  abTest: d.abTest,
   coupon: d.coupon,
-  ...(withBlocks ? { blocks: d.blocks } : {}),
-});
+  sendTime: d.sendTime,
+  sendHour: d.sendHour,
+  ignoreLimit: d.ignoreLimit,
+  ...(withBlocks ? { blocks: d.blocks, abTest: d.abTest } : {}),
+  };
+};
 type Saved = { id: string; name: string; filter: Filter; count: number };
 
 const input = "h-9 w-full rounded-lg border border-line bg-surface px-3 text-[13px]";
@@ -65,7 +80,7 @@ const STEP_OF: Record<string, Step> = { setup: 1, design: 2, review: 3 };
 /** Which blocks there are, and in what order. */
 const shape = (blocks: Block[]): string => JSON.stringify(blocks.map((b) => (b.type === "columns" ? [b.id, b.columns.map((x) => x.map((y) => y.id))] : b.id)));
 
-export function Editor({ campaign, savedFilters, fields, brand, flow = null, initialStep, ownerEmail = "", topics = [], couponShop = "none" }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null; initialStep?: string; ownerEmail?: string; topics?: TopicChoice[]; couponShop?: CouponShop }) {
+export function Editor({ campaign, savedFilters, fields, brand, flow = null, initialStep, ownerEmail = "", topics = [], couponShop = "none", resendName = null, limitHours = null }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null; initialStep?: string; ownerEmail?: string; topics?: TopicChoice[]; couponShop?: CouponShop; resendName?: string | null; limitHours?: number | null }) {
   const [d, setD] = useState<Draft>(campaign);
   const [step, setStep] = useState<Step>(STEP_OF[initialStep ?? ""] ?? 1);
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | { error: string }>("saved");
@@ -74,6 +89,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
   const [testTo, setTestTo] = useState(campaign.channel === "email" ? ownerEmail : "");
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useState<"design" | "preview">("design");
+  const [looking, setLooking] = useState<"a" | "b">("a");
   const [templates, setTemplates] = useState(false);
   /** Puts a personal field where the owner last wrote. */
   const insert = useRef<((tag: string) => void) | null>(null);
@@ -98,7 +114,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
     const t = setTimeout(async () => {
       unsaved.current = null;
       setStatus("saving");
-      const bad = d.blocks.map(missing).find(Boolean);
+      const bad = badBlock(d);
       const ok = !bad;
       const patch = patchOf(d, ok);
       const r = await saveDraftAction(d.id, patch).catch(() => ({ error: "Not saved. Check your connection, then change something to try again." }));
@@ -112,7 +128,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
   useEffect(
     () => () => {
       const x = unsaved.current;
-      if (x) void saveDraftAction(x.id, patchOf(x, !x.blocks.some(missing))).catch(() => {});
+      if (x) void saveDraftAction(x.id, patchOf(x, !badBlock(x))).catch(() => {});
     },
     [],
   );
@@ -206,7 +222,19 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
     { n: 2, key: "design", label: d.channel === "email" ? "Design" : "Message" },
     { n: 3, key: "review", label: flow ? "Review" : "Review and send" },
   ] as const;
+  const showSide = (side: "a" | "b") => {
+    if (d.side === side) return;
+    // Undo belongs to the version it was made in.
+    past.current = [];
+    future.current = [];
+    lastChange.current = 0;
+    setSelected(null);
+    insert.current = null;
+    setD((x) => turned(x, side));
+  };
   const go = (n: Step) => {
+    showSide("a");
+    insert.current = null;
     setStep(n);
     setSelected(null);
     setView("design");
@@ -214,15 +242,15 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
     window.scrollTo({ top: 0 });
   };
   const save = async () => {
-    const bad = d.blocks.map(missing).find(Boolean);
+    const bad = badBlock(d);
     if (bad) return bad;
     const r = await saveDraftAction(d.id, patchOf(d));
     return "error" in r ? r.error : null;
   };
-  const audienceName = !d.filter ? "Everyone subscribed" : audience === "custom" ? "A custom filter" : (savedFilters.find((x) => x.id === audience)?.name ?? "A filter");
+  const audienceName = d.resendOf ? `People who did not open ${resendName}` : !d.filter ? "Everyone subscribed" : audience === "custom" ? "A custom filter" : (savedFilters.find((x) => x.id === audience)?.name ?? "A filter");
   const isText = d.channel !== "email";
   const channelName = d.channel === "sms" ? "SMS" : "WhatsApp";
-  const contentProblem = isText ? (d.text.trim() ? null : "The message is empty.") : d.mode === "html" ? (d.html.trim() ? null : "The email has no content yet.") : !d.blocks.length ? "The email has no blocks yet." : (d.blocks.map(missing).find(Boolean) ?? null);
+  const contentProblem = isText ? (d.text.trim() ? null : "The message is empty.") : d.mode === "html" ? (d.html.trim() ? null : "The email has no content yet.") : !d.blocks.length ? "The email has no blocks yet." : (badBlock(d) ?? null);
 
   return (
     <div>
@@ -285,7 +313,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           <div className="flex justify-end">
             <FieldMenu fields={fields} onPick={insertTag} />
           </div>
-          {!flow && <AbFields value={d.abTest} onChange={(v) => set("abTest", v)} track={track} />}
+          {!flow && <AbFields value={d.abTest} onChange={(next) => setD((x) => ({ ...x, abTest: next(x.abTest) }))} track={track} blocks={d.mode === "blocks" ? d.blocks : null} />}
           </>
           )}
           <CouponFields value={d.coupon} code={d.couponCode} shop={couponShop} flow={!!flow} onChange={(v) => set("coupon", v)} />
@@ -293,6 +321,11 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
             <p className="rounded-xl bg-mist px-3 py-2.5 text-[13px] text-muted">
               This email belongs to the flow <span className="font-medium text-ink">{flow.name}</span>. It goes to each person when they reach its step, so it has no audience of its own.
             </p>
+          ) : d.resendOf ? (
+            <div className="rounded-xl bg-mist px-3 py-2.5 text-[13px] text-muted">
+              Goes to people who got <span className="font-medium text-ink">{resendName}</span> and did not open it{d.filter ? ", and match the filter an agent set" : ""}. Change the subject: the first one did not catch their eye.
+              <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} resendOf={d.resendOf} />
+            </div>
           ) : (
             <div>
               <label className="block">
@@ -359,6 +392,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
         <>
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
             <section aria-label="Content" className="space-y-3">
+              {d.abTest?.blocksB && d.mode === "blocks" && <SideSwitch side={d.side} onChange={showSide} />}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label="Content type">
                   {(["blocks", "html"] as const).map((m) => (
@@ -389,7 +423,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
               </div>
 
               {view === "preview" ? (
-                <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} />
+                <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={(d.side === "b" && d.abTest?.previewTextB) || d.previewText} subject={(d.side === "b" && d.abTest?.subjectB) || d.subject} styles={d.styles} />
               ) : d.mode === "html" ? (
                 <label className="block">
                   <span className="sr-only">HTML</span>
@@ -439,7 +473,18 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
       {step === 3 && (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
           <section aria-label="How it looks">
-            {isText ? <TextPreview channel={channelName} text={d.text} /> : <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} />}
+            {!isText && d.abTest && (
+              <div className="mb-3">
+                <SideSwitch side={looking} onChange={setLooking} />
+              </div>
+            )}
+            {isText ? (
+              <TextPreview channel={channelName} text={d.text} />
+            ) : looking === "b" && d.abTest ? (
+              <Preview key="b" mode={d.mode} blocks={(d.abTest.blocksB as Block[] | null | undefined) ?? d.blocks} html={d.html} previewText={d.abTest.previewTextB || d.previewText} subject={d.abTest.subjectB} styles={d.styles} />
+            ) : (
+              <Preview key="a" mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} />
+            )}
           </section>
           <div className="space-y-5 self-start lg:sticky lg:top-20">
             <section aria-label="Check" className="rounded-2xl border border-line bg-surface p-5">
@@ -450,12 +495,12 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                   <CheckRow
                     ok={!!d.abTest.subjectB.trim()}
                     label="A/B test"
-                    value={d.abTest.subjectB.trim() ? `B: ${d.abTest.subjectB}. ${d.abTest.testPercent}% get A or B; after ${d.abTest.waitHours} ${d.abTest.waitHours === 1 ? "hour" : "hours"} the rest get the one with more ${d.abTest.metric}.` : "No second subject yet"}
+                    value={d.abTest.subjectB.trim() ? `B: ${d.abTest.subjectB}${d.abTest.blocksB && d.mode === "blocks" ? ", with its own content" : ""}. ${d.abTest.testPercent}% get A or B; after ${d.abTest.waitHours} ${d.abTest.waitHours === 1 ? "hour" : "hours"} the rest get the one with more ${d.abTest.metric}.` : "No second subject yet"}
                     onChange={() => go(1)}
                   />
                 )}
                 {!isText && <CheckRow ok label="Preview text" value={d.previewText.trim() || "None: inboxes show the start of the email"} onChange={() => go(1)} />}
-                {!flow && <CheckRow ok label="Send to" value={<>{audienceName}{d.topicId ? `, topic ${topics.find((t) => t.id === d.topicId)?.name ?? ""}` : ""}. <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} inline /></>} onChange={() => go(1)} />}
+                {!flow && <CheckRow ok label="Send to" value={<>{audienceName}{d.topicId ? `, topic ${topics.find((t) => t.id === d.topicId)?.name ?? ""}` : ""}. <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} resendOf={d.resendOf} inline /></>} onChange={() => go(1)} />}
                 {(d.coupon || showsCoupon(d)) && (
                   <CheckRow
                     ok={!!d.coupon && couponShop === "ok"}
@@ -488,7 +533,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                 </Link>
               </section>
             ) : (
-              <SendPanel id={d.id} save={save} problem={isText ? contentProblem : !d.subject.trim() ? "Add a subject first." : d.abTest && !d.abTest.subjectB.trim() ? "Write the second subject line for the A/B test." : contentProblem} />
+              <SendPanel id={d.id} save={save} timing={isText ? null : <TimingFields d={d} limitHours={limitHours} onChange={(p) => setD((x) => ({ ...x, ...p }))} />} limitHours={isText || d.ignoreLimit ? null : limitHours} problem={isText ? contentProblem : !d.subject.trim() ? "Add a subject first." : d.abTest && !d.abTest.subjectB.trim() ? "Write the second subject line for the A/B test." : contentProblem} />
             )}
             <button type="button" onClick={() => go(2)} className={quietButton}>
               <ArrowLeft size={15} /> Back: design
@@ -558,7 +603,7 @@ const COUPON_SHOP: Record<Exclude<CouponShop, "ok">, string> = {
   unsupported: "Discount codes work with WooCommerce and Shopify shops for now.",
 };
 const COUPON_DEFAULT: CouponSettings = { type: "percent", amount: 10, days: 14 };
-const showsCoupon = (d: Draft) => /\{\{\s*coupon\b/.test([d.subject, d.previewText, d.text, d.html, JSON.stringify(d.blocks), d.abTest?.subjectB ?? ""].join(" "));
+const showsCoupon = (d: Draft) => /\{\{\s*coupon\b/.test([d.subject, d.previewText, d.text, d.html, JSON.stringify(d.blocks), d.abTest?.subjectB ?? "", JSON.stringify(d.abTest?.blocksB ?? "")].join(" "));
 const describeCoupon = (c: CouponSettings, flow = false) => `${c.type === "percent" ? `${c.amount}%` : c.amount.toFixed(2)} off${flow ? "" : `, valid ${c.days} ${c.days === 1 ? "day" : "days"}`}`;
 
 /** A discount code: off, or what it takes off and for how long. Made in the shop when the sending starts. */
@@ -615,15 +660,21 @@ function CouponFields({ value, code, shop, flow, onChange }: { value: CouponSett
 
 const AB_DEFAULT: AbTest = { subjectB: "", previewTextB: "", testPercent: 20, waitHours: 4, metric: "opens" };
 
-/** The A/B test of the subject line: off, or a second subject and how the winner is picked. */
-function AbFields({ value, onChange, track }: { value: AbTest | null; onChange: (v: AbTest | null) => void; track: (set: (v: string) => void) => object }) {
+/** The A/B test: off, or a second subject (and content, when wanted) and how the winner is picked. */
+function AbFields({ value, onChange, track, blocks }: { value: AbTest | null; /** Told how to change the test as it is at that moment: a personal field can be put in long after its box was drawn. */ onChange: (next: (now: AbTest | null) => AbTest | null) => void; track: (set: (v: string) => void) => object; /** The content of A, when it is made of blocks. */ blocks: Block[] | null }) {
   const t = value ?? AB_DEFAULT;
-  const put = (p: Partial<AbTest>) => onChange({ ...t, ...p });
+  const put = (p: Partial<AbTest>) => onChange((now) => (now ? { ...now, ...p } : now));
   return (
     <fieldset className="rounded-xl border border-line p-4">
       <label className="flex items-center gap-2 text-[13px] font-medium">
-        <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked ? t : null)} className="accent-blue" />
-        A/B test the subject line
+        <input type="checkbox" checked={!!value} onChange={(e) => {
+            const on = e.target.checked;
+            if (!on && value?.blocksB && !confirm("Turn the test off and remove the content of version B?")) return;
+            onChange(() => (on ? AB_DEFAULT : null));
+          }}
+          className="accent-blue"
+        />
+        A/B test
       </label>
       {value && (
         <div className="mt-3 space-y-3">
@@ -635,6 +686,23 @@ function AbFields({ value, onChange, track }: { value: AbTest | null; onChange: 
             <span className="mb-1 block text-[13px] font-medium">Preview text B</span>
             <input value={t.previewTextB} onChange={(e) => put({ previewTextB: e.target.value })} {...track((v) => put({ previewTextB: v }))} placeholder="Same as A when empty" className={input} />
           </label>
+          {blocks && (
+            <label className="flex items-start gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                checked={!!t.blocksB}
+                onChange={(e) => {
+                  if (!e.target.checked && !confirm("Remove the content of version B?")) return;
+                  put({ blocksB: e.target.checked ? blocks : null });
+                }}
+                className="mt-0.5 accent-blue"
+              />
+              <span>
+                Test the content too
+                <span className="block text-xs text-muted">B starts as a copy of A. Switch between the two in the design step.</span>
+              </span>
+            </label>
+          )}
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block">
               <span className="mb-1 block text-[13px] font-medium">Test group</span>
@@ -698,13 +766,66 @@ const iconButton = "grid h-8 w-8 place-items-center rounded-lg border border-lin
 const pad = (n: number) => String(n).padStart(2, "0");
 const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-function SendPanel(props: { id: string; save: () => Promise<string | null>; problem: string | null }) {
+/** Which version of an A/B test is on screen. */
+function SideSwitch({ side, onChange }: { side: "a" | "b"; onChange: (s: "a" | "b") => void }) {
+  return (
+    <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label="Version">
+      {(["a", "b"] as const).map((s) => (
+        <button key={s} type="button" role="radio" aria-checked={side === s} onClick={() => onChange(s)} className={`rounded-md px-3 py-1 text-xs font-semibold ${side === s ? "bg-surface shadow-sm" : "text-muted"}`}>
+          Version {s.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const HOURS = Array.from({ length: 24 }, (_, h) => h);
+/** At which moment each person gets it, and whether the message limit holds. */
+function TimingFields({ d, limitHours, onChange }: { d: Draft; limitHours: number | null; onChange: (p: Partial<Draft>) => void }) {
+  return (
+    <fieldset className="space-y-3 border-t border-line pt-4">
+      <label className="block">
+        <span className="mb-1 block text-[13px] font-medium">Each person gets it</span>
+        <select value={d.sendTime} onChange={(e) => onChange({ sendTime: e.target.value as SendTime })} className={input}>
+          <option value="once">At the same moment</option>
+          <option value="zone">At an hour where they live</option>
+          <option value="habit">At the hour they usually open email</option>
+        </select>
+      </label>
+      {d.sendTime !== "once" && (
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-medium">{d.sendTime === "zone" ? "Hour" : "Hour, while no opens are known"}</span>
+          <select value={d.sendHour} onChange={(e) => onChange({ sendHour: Number(e.target.value) })} className={input}>
+            {HOURS.map((h) => (
+              <option key={h} value={h}>
+                {pad(h)}:00
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block text-xs text-muted">
+            Each person&apos;s turn is the first time that hour comes round after the start, so everyone has it within a day. Where someone lives comes from your site&apos;s script and forms; without it, your own time zone counts.
+          </span>
+        </label>
+      )}
+      {d.abTest && d.sendTime !== "once" && <p className="text-[13px] text-stamp">An A/B test needs everyone at the same moment. Turn the test off, or choose that.</p>}
+      {limitHours !== null && (
+        <label className="flex items-start gap-2 text-[13px]">
+          <input type="checkbox" checked={d.ignoreLimit} onChange={(e) => onChange({ ignoreLimit: e.target.checked })} className="mt-0.5 accent-blue" />
+          <span>Also send to people who had another email within {limitHours === 1 ? "an hour" : `${limitHours} hours`}</span>
+        </label>
+      )}
+    </fieldset>
+  );
+}
+
+type SendPanelProps = { id: string; save: () => Promise<string | null>; problem: string | null; timing: React.ReactNode; limitHours: number | null };
+function SendPanel(props: SendPanelProps) {
   return useCan("send") ? <SendPanelInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY} Your draft is saved; they can send it from here.</p>;
 }
 
-function SendPanelInner({ id, save, problem }: { id: string; save: () => Promise<string | null>; problem: string | null }) {
+function SendPanelInner({ id, save, problem, timing, limitHours }: SendPanelProps) {
   const router = useRouter();
-  const [info, setInfo] = useState<{ recipients: number; from: string | null; text?: boolean } | null>(null);
+  const [info, setInfo] = useState<{ recipients: number; from: string | null; text?: boolean; limited?: number } | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");
   const [at, setAt] = useState(() => localInput(new Date(Date.now() + 3600_000)));
   const [error, setError] = useState<string | null>(null);
@@ -738,7 +859,10 @@ function SendPanelInner({ id, save, problem }: { id: string; save: () => Promise
       ) : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl bg-mist p-4 text-[13px]">
           <dt className="text-muted">To</dt>
-          <dd className="num font-semibold">{people}</dd>
+          <dd className="num font-semibold">
+            {people}
+            {limitHours !== null && !!info.limited && <span className="block font-normal text-muted">{info.limited.toLocaleString("en-IE")} of them had another email lately and would be skipped</span>}
+          </dd>
           <dt className="text-muted">From</dt>
           <dd className="truncate font-medium">{info.from ?? (info.text ? "No sender number" : "No mail provider connected")}</dd>
         </dl>
@@ -760,6 +884,8 @@ function SendPanelInner({ id, save, problem }: { id: string; save: () => Promise
           </label>
         )}
       </fieldset>
+
+      {timing}
 
       {(error ?? blocked) && <p role="alert" className="text-[13px] text-stamp">{error ?? blocked}</p>}
 
@@ -783,13 +909,13 @@ function SendPanelInner({ id, save, problem }: { id: string; save: () => Promise
   );
 }
 
-function AudienceCount({ filter, inline, topicId = null, channel = "email" }: { filter: Filter | null; inline?: boolean; topicId?: string | null; channel?: string }) {
+function AudienceCount({ filter, inline, topicId = null, channel = "email", resendOf = null }: { filter: Filter | null; inline?: boolean; topicId?: string | null; channel?: string; resendOf?: string | null }) {
   const [n, setN] = useState<number | null>(null);
-  const key = JSON.stringify({ filter, topicId, channel });
+  const key = JSON.stringify({ filter, topicId, channel, resendOf });
   useEffect(() => {
     let stale = false;
     const a = JSON.parse(key);
-    previewCount(a.filter, { topicId: a.topicId, channel: a.channel }).then((v) => !stale && setN(v), () => !stale && setN(null));
+    previewCount(a.filter, { topicId: a.topicId, channel: a.channel, resendOf: a.resendOf }).then((v) => !stale && setN(v), () => !stale && setN(null));
     return () => {
       stale = true;
     };

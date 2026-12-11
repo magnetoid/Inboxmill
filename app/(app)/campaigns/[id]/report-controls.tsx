@@ -4,7 +4,9 @@ import { useCan } from "@/components/role";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Pause, Play, Square, Undo2 } from "lucide-react";
-import { campaignControlAction } from "../actions";
+import { campaignControlAction, resendAction } from "../actions";
+
+type ControlsProps = { id: string; status: string; flow: boolean; /** Some people got it and did not open it. */ again?: boolean };
 
 /** Reloads the report every five seconds while the campaign is going out. */
 export function AutoRefresh() {
@@ -35,7 +37,10 @@ function useControl(id: string) {
   return { pending, error, run };
 }
 
-function StatusControlsInner({ id, status, flow }: { id: string; status: string; flow: boolean }) {
+function StatusControlsInner({ id, status, flow, again }: ControlsProps) {
+  const canEdit = useCan("edit");
+  const [resendError, setResendError] = useState<string | null>(null);
+  const [copying, startCopy] = useTransition();
   const { pending, error, run } = useControl(id);
   const router = useRouter();
   return (
@@ -60,6 +65,22 @@ function StatusControlsInner({ id, status, flow }: { id: string; status: string;
       {status === "paused" && (
         <button disabled={pending} onClick={() => run("resume")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50">
           <Play size={14} /> Resume
+        </button>
+      )}
+      {resendError && <span role="alert" className="text-[13px] text-stamp">{resendError}</span>}
+      {again && canEdit && (
+        <button
+          disabled={copying}
+          onClick={() =>
+            startCopy(async () => {
+              const r = await resendAction(id);
+              if ("error" in r) setResendError(r.error);
+              else router.push(`/campaigns/${r.id}/edit`);
+            })
+          }
+          className={quiet}
+        >
+          <Undo2 size={14} /> Send again to people who did not open
         </button>
       )}
       {status === "scheduled" && (

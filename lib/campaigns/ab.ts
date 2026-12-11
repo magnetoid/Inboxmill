@@ -9,8 +9,19 @@ type AbCampaign = { id: string; abTest: AbTest | null; abWinner: string | null; 
 /** Only email campaigns are tested. */
 export const testing = (c: AbCampaign): c is AbCampaign & { abTest: AbTest } => !!c.abTest && (c.channel ?? "email") === "email";
 
-/** When the test group has had its time. */
-export const decideAt = (c: AbCampaign & { abTest: AbTest }): Date => new Date((c.startedAt ?? new Date()).getTime() + c.abTest.waitHours * 3600_000);
+/**
+ * When the test group has had its time: counted from the last test email, because a warm-up or a pause can spread the group over days.
+ * Null while some of the group have not had theirs. Those being tried again after a failure are not waited for.
+ */
+export async function decideAt(c: AbCampaign & { abTest: AbTest }): Promise<Date | null> {
+  const [r] = (
+    await db.execute<{ open: number; last: string | null }>(
+      sql`select count(*) filter (where status in ('queued', 'sending', 'handing'))::int as open, max(sent_at) as last from sends where campaign_id = ${c.id} and variant is not null and attempts = 0`,
+    )
+  ).rows;
+  if (r.open > 0) return null;
+  return new Date(Math.max((c.startedAt ?? new Date()).getTime(), r.last ? new Date(r.last).getTime() : 0) + c.abTest.waitHours * 3600_000);
+}
 
 /** Picks the test group at random, half A and half B, once the recipient list is fixed. Everyone else gets no variant and waits. */
 export async function assignVariants(tx: Tx, c: AbCampaign): Promise<void> {
@@ -53,7 +64,8 @@ async function counts(campaignId: string): Promise<Record<"a" | "b" | "rest", Co
 export async function decideIfDue(c: AbCampaign, now: Date = new Date()): Promise<Variant | null> {
   if (!testing(c)) return null;
   if (c.abWinner) return c.abWinner as Variant;
-  if (now < decideAt(c)) return null;
+  const at = await decideAt(c);
+  if (!at || now < at) return null;
   const k = await counts(c.id);
   const score = (x: Counts) => (x.sent ? (c.abTest.metric === "clicks" ? x.clicked : x.opened) / x.sent : 0);
   const winner: Variant = score(k.b) > score(k.a) ? "b" : "a";
@@ -67,7 +79,7 @@ export async function abResults(campaignId: string) {
   const [c] = await db.select().from(campaigns).where(eq(campaigns.id, campaignId));
   if (!c || !testing(c)) return null;
   const k = await counts(campaignId);
-  return { metric: c.abTest!.metric, subjectA: c.subject, subjectB: c.abTest!.subjectB, winner: (c.abWinner as Variant | null) ?? null, decideAt: decideAt(c as AbCampaign & { abTest: AbTest }), ...k };
+  return { metric: c.abTest!.metric, subjectA: c.subject, subjectB: c.abTest!.subjectB, winner: (c.abWinner as Variant | null) ?? null, decideAt: c.abWinner ? null : await decideAt(c as AbCampaign & { abTest: AbTest }), ...k };
 }
 
 /** Rows still waiting for the winner. */

@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { createFlow, getFlow, LIVE_LOCKED, noteAgentChange, setFlowStatus, updateFlow, type Flow, type StepInput } from "@/lib/flows/service";
 import { describeTrigger, type Step, type Trigger } from "@/lib/flows/types";
-import { describeFilter } from "@/lib/contacts/filter-types";
+import { describeFilter, emptyFilter } from "@/lib/contacts/filter-types";
 import { createForm, FORM_KINDS, getForm, listForms, setFormStatus, updateForm, type Form } from "@/lib/site/forms";
 import { getActiveProviderRow } from "@/lib/providers";
 import { getTextSettings, quietZone, setQuietZone } from "@/lib/channels/settings";
@@ -51,12 +51,12 @@ const leafArg = [
   z.object({ id: z.string().max(60).optional(), type: z.literal("push"), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(200), url: z.string().max(1000).regex(/^https?:\/\//i, "The address must start with http:// or https://.") }),
   z.object({ id: z.string().max(60).optional(), type: z.literal("check"), filter: filterArg }),
 ] as const;
-type StepArg = z.infer<(typeof leafArg)[number]> | { id?: string; type: "split"; filter: unknown; yes: StepArg[]; no: StepArg[] };
+type StepArg = z.infer<(typeof leafArg)[number]> | { id?: string; type: "split"; filter?: unknown; percent?: number; yes: StepArg[]; no: StepArg[] };
 /** Branches nest at most three deep, so the schema is written out to that depth instead of being recursive. */
 const stepAt = (depth: number): z.ZodType<StepArg> =>
   depth === 0
     ? z.union(leafArg)
-    : z.union([...leafArg, z.object({ id: z.string().max(60).optional(), type: z.literal("split"), filter: filterArg, yes: z.array(stepAt(depth - 1)).max(30), no: z.array(stepAt(depth - 1)).max(30) })]);
+    : z.union([...leafArg, z.object({ id: z.string().max(60).optional(), type: z.literal("split"), filter: filterArg.optional(), percent: z.number().int().min(1).max(99).optional(), yes: z.array(stepAt(depth - 1)).max(30), no: z.array(stepAt(depth - 1)).max(30) })]);
 const stepArg = stepAt(3);
 const readStep = (s: StepArg): StepInput =>
   s.type === "email"
@@ -64,12 +64,12 @@ const readStep = (s: StepArg): StepInput =>
     : s.type === "check"
       ? { id: s.id, type: "check", filter: readFilter(s.filter as never) }
       : s.type === "split"
-        ? { id: s.id, type: "split", filter: readFilter(s.filter as never), yes: s.yes.map(readStep), no: s.no.map(readStep) }
+        ? { id: s.id, type: "split", filter: s.percent ? emptyFilter() : readFilter(s.filter as never), percent: s.percent, yes: s.yes.map(readStep), no: s.no.map(readStep) }
         : (s as StepInput);
 const STEPS_HELP =
   'The whole list of steps in order; it replaces the current list. Each is one of: {"type":"wait","amount":1,"unit":"days"}, {"type":"email"} (a new empty email is made; write it with update_campaign using the campaign_id you get back; pass that campaign_id again to keep the email), ' +
   '{"type":"sms","text":"..."}, {"type":"whatsapp","text":"..."}, {"type":"push","title":"...","text":"...","url":"https://..."}, {"type":"check","filter":{...}} (only people matching the filter go on), ' +
-  '{"type":"split","filter":{...},"yes":[steps],"no":[steps]} (people matching the filter take the yes branch, others the no branch; both then go on with the step after the split; at most 3 deep). Pass a step\'s id to keep it as the same step.';
+  '{"type":"split","filter":{...},"yes":[steps],"no":[steps]} (people matching the filter take the yes branch, others the no branch; both then go on with the step after the split; at most 3 deep), or with "percent":50 instead of the filter, a random share of people takes the yes branch. Pass a step\'s id to keep it as the same step.';
 
 const flowOut = (f: Flow) => ({
   id: f.id,
@@ -89,7 +89,7 @@ function stepOut(s: Step): Record<string, unknown> {
     case "check":
       return { id: s.id, type: "check", filter: describeFilter(s.filter) };
     case "split":
-      return { id: s.id, type: "split", filter: describeFilter(s.filter), yes: s.yes.map(stepOut), no: s.no.map(stepOut) };
+      return { id: s.id, type: "split", ...(s.percent ? { percent: s.percent } : { filter: describeFilter(s.filter) }), yes: s.yes.map(stepOut), no: s.no.map(stepOut) };
     case "push":
       return { id: s.id, type: "push", title: s.title, text: s.text, url: s.url };
     default:

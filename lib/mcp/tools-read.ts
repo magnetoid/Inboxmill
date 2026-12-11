@@ -8,7 +8,7 @@ function readStepOut(s: Step): Record<string, unknown> {
   if (s.type === "wait") return { id: s.id, type: "wait", for: `${s.amount} ${s.unit}` };
   if (s.type === "email") return { id: s.id, type: "email", campaign_id: s.campaignId };
   if (s.type === "check") return { id: s.id, type: "continue only if", filter: describeFilter(s.filter) };
-  if (s.type === "split") return { id: s.id, type: "split", if: describeFilter(s.filter), yes: s.yes.map(readStepOut), no: s.no.map(readStepOut) };
+  if (s.type === "split") return { id: s.id, type: "split", if: s.percent ? `${s.percent}% of people, at random` : describeFilter(s.filter), yes: s.yes.map(readStepOut), no: s.no.map(readStepOut) };
   if (s.type === "push") return { id: s.id, type: "push", title: s.title, text: s.text, url: s.url };
   return { id: s.id, type: s.type, text: s.text };
 }
@@ -21,11 +21,12 @@ import { COUNTED } from "@/lib/shop/link";
 import { countRecipients, parseFilter, type Filter } from "@/lib/contacts/filter";
 import { audienceCounts, getContact, listContacts, listFieldNames, listTagNames } from "@/lib/contacts/service";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
-import { campaignHtml, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
+import { versionB, campaignHtml, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
 import { campaignStats, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
 import { applyMerge } from "@/lib/email/merge";
 import { listTemplates, STARTERS } from "@/lib/email/templates";
 import { htmlToText } from "@/lib/email/render";
+import { describeSendTime } from "@/lib/campaigns/timing-types";
 import { getActiveProviderRow } from "@/lib/providers";
 import { listDomains } from "@/lib/domains/service";
 import { idArg, PAGE_SIZE, pageArg, tool, ToolError } from "./tool";
@@ -76,8 +77,11 @@ export const campaignOut = (c: Campaign) => ({
   text: c.channel === "email" ? undefined : c.text,
   topic_id: c.topicId ?? null,
   coupon: c.coupon ? { ...c.coupon, code: c.couponCode ?? null } : null,
-  ab_test: c.abTest ? { subject_b: c.abTest.subjectB, preview_text_b: c.abTest.previewTextB, test_percent: c.abTest.testPercent, wait_hours: c.abTest.waitHours, metric: c.abTest.metric, winner: c.abWinner ?? null } : null,
-  audience: c.filter == null ? "Everyone subscribed" : "A filter",
+  ab_test: c.abTest ? { subject_b: c.abTest.subjectB, preview_text_b: c.abTest.previewTextB, test_percent: c.abTest.testPercent, wait_hours: c.abTest.waitHours, metric: c.abTest.metric, blocks_b: c.abTest.blocksB ?? null, winner: c.abWinner ?? null } : null,
+  send_time: describeSendTime(c.sendTime, c.sendHour),
+  ignores_message_limit: c.ignoreLimit,
+  again_for_non_openers_of: c.resendOf,
+  audience: c.resendOf ? "People who got an earlier campaign and did not open it" : c.filter == null ? "Everyone subscribed" : "A filter",
   filter: c.filter ?? null,
   scheduled_at: iso(c.scheduledAt),
   started_at: iso(c.startedAt),
@@ -238,15 +242,18 @@ export const readTools = [
   tool({
     name: "preview_campaign",
     title: "Preview a campaign",
-    description: "The email as a sample person (Alex) would get it: rendered HTML and plain text.",
+    description: "The email as a sample person (Alex) would get it: rendered HTML and plain text. With an A/B test, version_b is the other version.",
     access: "read",
     input: { id: idArg("campaign") },
     summary: (a) => `campaign ${a.id}`,
     async run(a) {
       const c = await mustGetCampaign(a.id);
       const sample = { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} };
-      const html = applyMerge((await campaignHtml(c)).replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), sample, "html");
-      return { subject: applyMerge(c.subject, sample, "none"), html, text: htmlToText(html) };
+      const show = async (v: typeof c) => {
+        const html = applyMerge((await campaignHtml(v)).replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), sample, "html");
+        return { subject: applyMerge(v.subject, sample, "none"), html, text: htmlToText(html) };
+      };
+      return { ...(await show(c)), ...(c.abTest && c.channel === "email" ? { version_b: await show(versionB(c)) } : {}) };
     },
   }),
   tool({

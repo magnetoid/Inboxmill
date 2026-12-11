@@ -12,7 +12,7 @@ import { removeSuppression } from "@/lib/contacts/suppression";
 import { getActiveProvider } from "@/lib/providers";
 import { emitContact } from "@/lib/events/emit";
 import { enqueue, JOBS } from "@/lib/queue";
-import { cleanProduct, identify, recordEvent } from "./events";
+import { cleanProduct, identify, recordEvent, keepZone } from "./events";
 import { enterFlows } from "@/lib/flows/enter";
 import { getForm } from "./forms";
 
@@ -87,7 +87,7 @@ export async function prunePending(days = 30): Promise<number> {
  * A signup from a form on the shop's website. The answer is the same whoever the address belongs to,
  * so the form cannot be used to find out who is a contact.
  */
-export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string; phone?: string; /** The sold-out product of a back-in-stock form, as the page names it. */ product?: unknown }): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string; phone?: string; /** The sold-out product of a back-in-stock form, as the page names it. */ product?: unknown; timeZone?: unknown }): Promise<{ ok: true } | { ok: false; error: string }> {
   const email = normalizeEmail(input.email);
   if (!email) return { ok: false, error: INVALID_EMAIL };
   const form = UUID.test(input.formId) ? await getForm(input.formId) : null;
@@ -114,7 +114,9 @@ export async function subscribe(input: { formId: string; email: string; firstNam
 
   // A number is taken only from someone new, or from a browser that is already known to be this person:
   // whoever merely types an address must not be able to send its texts elsewhere. The answer says nothing of this.
-  if (phone && (!before || (await isTheirs(input.visitorId, contact.id)))) {
+  const theirs = !before || (await isTheirs(input.visitorId, contact.id));
+  if (theirs) await keepZone(contact.id, input.timeZone);
+  if (phone && theirs) {
     const saved = await setPhone(contact.id, phone);
     if (saved.ok) for (const channel of form.content.phoneChannels ?? []) await setChannelConsent(contact.id, channel, true);
   }
@@ -122,7 +124,7 @@ export async function subscribe(input: { formId: string; email: string; firstNam
     const productId = await matchProduct(cleanProduct(input.product));
     if (productId) {
       // Anyone can type anyone's address. A browser we do not know to be theirs can leave only a few open requests on it.
-      const most = !before || (await isTheirs(input.visitorId, contact.id)) ? MAX_ALERTS : MAX_STRANGER_ALERTS;
+      const most = theirs ? MAX_ALERTS : MAX_STRANGER_ALERTS;
       const open = await db.$count(stockAlerts, and(eq(stockAlerts.contactId, contact.id), isNull(stockAlerts.notifiedAt)));
       if (open < most) await db.insert(stockAlerts).values({ contactId: contact.id, productId }).onConflictDoNothing();
     }

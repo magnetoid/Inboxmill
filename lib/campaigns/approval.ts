@@ -4,7 +4,7 @@ import { campaigns, contacts } from "@/db/schema";
 import { recipientsWhere, type Filter } from "@/lib/contacts/filter";
 import { campaignRecipientsWhere } from "./audience";
 import { checkReady, startCampaign } from "./send";
-import { campaignHtml, getCampaign, WAITING, type Campaign } from "./service";
+import { blocksOfB, campaignHtml, getCampaign, WAITING, type Campaign } from "./service";
 
 export { WAITING };
 
@@ -79,7 +79,7 @@ export type FieldValues = { field: string; different: number; empty: number; com
  * the most common ones and the longest ones. The preview shows a sample person; this shows the real words.
  */
 /** `audience` is a campaign, or a bare filter (everyone subscribed it keeps). */
-export async function personalValues(audience: Filter | null | { filter: unknown; topicId?: string | null; channel?: string }, fields: string[]): Promise<FieldValues[]> {
+export async function personalValues(audience: Filter | null | { filter: unknown; topicId?: string | null; channel?: string; resendOf?: string | null }, fields: string[]): Promise<FieldValues[]> {
   const who = audience && "filter" in audience ? campaignRecipientsWhere(audience) : recipientsWhere(audience as Filter | null);
   const out: FieldValues[] = [];
   for (const field of fields.slice(0, 20)) {
@@ -110,7 +110,9 @@ export async function personalValues(audience: Filter | null | { filter: unknown
  */
 export async function campaignWords(c: Campaign): Promise<{ subject: string; html: string; text: string | null; subjectB: string | null; previewTextB: string | null }> {
   if (c.channel === "sms" || c.channel === "whatsapp") return { subject: c.text, html: "", text: c.text, subjectB: null, previewTextB: null };
-  const html = await campaignHtml(c);
+  let html = await campaignHtml(c);
   const b = c.abTest;
+  const other = blocksOfB(c);
+  if (other) html += await campaignHtml({ ...c, blocks: other, previewText: b?.previewTextB || c.previewText });
   return { subject: [c.subject, b?.subjectB ?? "", b?.previewTextB ?? ""].join(" "), html, text: null, subjectB: b?.subjectB ?? null, previewTextB: b?.previewTextB || null };
 }

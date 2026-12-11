@@ -26,7 +26,7 @@ const kinds: Record<Kind, { icon: typeof Mail; chip: string; label: string; abou
   whatsapp: { icon: MessageCircle, chip: "bg-leaf-soft text-leaf", label: "WhatsApp", about: "Message people who agreed to WhatsApp." },
   push: { icon: Bell, chip: "bg-wheat-soft text-[#8a5d0c]", label: "Notification", about: "Notify the person's browser, if it agreed." },
   check: { icon: FilterIcon, chip: "bg-mist text-ink", label: "Condition", about: "Only matching people go on. The others leave." },
-  split: { icon: GitFork, chip: "bg-ink/10 text-ink", label: "Split", about: "Matching people take one branch, the others another." },
+  split: { icon: GitFork, chip: "bg-ink/10 text-ink", label: "Split", about: "Two branches: by a condition, or at random to compare two ways." },
 };
 const blank: Record<Kind, () => StepInput> = {
   wait: () => ({ type: "wait", amount: 1, unit: "days" }),
@@ -73,6 +73,7 @@ function describe(step: Step, stat: StepStat | undefined): { title: string; sub:
     case "check":
       return { title: short(describeFilter(step.filter), 110), sub: "People who do not match leave the flow here." };
     case "split":
+      if (step.percent) return { title: `At random: ${step.percent}% and ${100 - step.percent}%`, sub: "Chance decides, and stays the same for each person. Both branches then go on below." };
       return { title: short(describeFilter(step.filter), 110), sub: "Matching people take the yes branch, the others the no branch. Both then go on below." };
   }
 }
@@ -155,14 +156,36 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
       </div>
     );
   if (draft.type !== "check" && draft.type !== "split") return null;
+  const byChance = draft.type === "split" && !!draft.percent;
   return (
     <div className="space-y-2">
+      {draft.type === "split" && (
+        <fieldset className="mb-3 space-y-2 text-[13px]">
+          <legend className="mb-1 font-medium">Who takes the yes branch</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="split" checked={!byChance} onChange={() => onChange({ ...draft, percent: undefined })} className="accent-blue" />
+            People who match a condition
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="split" checked={byChance} onChange={() => onChange({ ...draft, percent: 50 })} className="accent-blue" />
+            A random share of people
+          </label>
+        </fieldset>
+      )}
+      {draft.type === "split" && byChance ? (
+        <label className="block text-[13px] font-medium">
+          Percent in the yes branch
+          <input type="number" min={1} max={99} className={`${field} num mt-1`} value={draft.percent} onChange={(e) => onChange({ ...draft, percent: Math.min(99, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} required />
+          <span className="mt-1 block text-xs font-normal text-muted">Use it to compare two emails or two waits. Each step shows how many it reached; open an email&apos;s report to see its opens and clicks.</span>
+        </label>
+      ) : (
       <FilterBuilder value={draft.filter as Filter} onChange={(f) => onChange({ ...draft, filter: f })} fields={fields} />
-      <p className="text-xs text-muted">
+      )}
+      {!byChance && <p className="text-xs text-muted">
         {draft.type === "check"
           ? "Looked at when the person reaches this step. People who match go on; the others leave the flow."
           : "Looked at when the person reaches this step. People who match take the yes branch; the others take the no branch. Add the branches' steps on the canvas."}
-      </p>
+      </p>}
     </div>
   );
 }
@@ -271,7 +294,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
                   <ol key={branch} aria-label={`${where}, ${branch} branch`} className="flex min-w-[240px] flex-1 flex-col items-center">
                     <li className="flex flex-col items-center">
                       <Wire />
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${branch === "yes" ? "bg-leaf-soft text-leaf" : "bg-mist text-muted"}`}>{branch === "yes" ? "Yes" : "No"}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${branch === "yes" ? "bg-leaf-soft text-leaf" : "bg-mist text-muted"}`}>{s.percent ? `${branch === "yes" ? s.percent : 100 - s.percent}%` : branch === "yes" ? "Yes" : "No"}</span>
                     </li>
                     {stepList(s[branch], [...addr, { at: i, branch }])}
                   </ol>

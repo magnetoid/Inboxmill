@@ -1,9 +1,10 @@
 import { currentWorkspace } from "@/lib/workspace/context";
 import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { siteEvents, visitors, type SiteProduct } from "@/db/schema";
+import { contacts, siteEvents, visitors, type SiteProduct } from "@/db/schema";
 import { signToken, verifyToken } from "@/lib/crypto";
 import { isOwnSite, listSites } from "./sites";
+import { cleanZone } from "@/lib/campaigns/timing";
 
 export const SITE_EVENT_KINDS = ["page_view", "product_view", "form_view", "form_submit", "add_to_cart", "checkout", "remove_from_cart"] as const;
 export type SiteEventKind = (typeof SITE_EVENT_KINDS)[number];
@@ -31,7 +32,7 @@ export function cleanProduct(p: unknown): SiteProduct | null {
 }
 
 /** Stores one thing a visitor did. Returns false, storing nothing, for anything malformed. */
-export async function recordEvent(input: { visitorId: string; kind: SiteEventKind; url: string; title?: string; product?: unknown; formId?: string }): Promise<boolean> {
+export async function recordEvent(input: { visitorId: string; kind: SiteEventKind; url: string; title?: string; product?: unknown; formId?: string; timeZone?: unknown }): Promise<boolean> {
   if (!UUID.test(String(input.visitorId)) || !(SITE_EVENT_KINDS as readonly string[]).includes(input.kind)) return false;
   const url = cleanUrl(input.url);
   // Anyone can call the endpoint. Only what happened on the owner's own sites is kept.
@@ -48,11 +49,18 @@ export async function recordEvent(input: { visitorId: string; kind: SiteEventKin
       .onConflictDoUpdate({ target: visitors.id, set: { lastSeenAt: new Date() } })
       .returning({ contactId: visitors.contactId });
     await db.insert(siteEvents).values({ visitorId: input.visitorId, contactId: v.contactId, kind: input.kind, url, title: cut(input.title, 300) ?? null, product, formId });
+    if (v.contactId) await keepZone(v.contactId, input.timeZone);
     return true;
   } catch {
     // For example a form id that does not exist. A public endpoint drops it quietly.
     return false;
   }
+}
+
+/** Remembers where the person is, so campaigns can reach them at their own time of day. */
+export async function keepZone(contactId: string, raw: unknown): Promise<void> {
+  const zone = cleanZone(raw);
+  if (zone) await db.update(contacts).set({ timeZone: zone }).where(and(eq(contacts.id, contactId), sql`${contacts.timeZone} is distinct from ${zone}`));
 }
 
 /** From now on this browser is this contact. What the browser did before, while nobody knew who it was, is theirs too. */

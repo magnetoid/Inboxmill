@@ -8,9 +8,13 @@ export type Channel = "email" | "sms" | "whatsapp";
 export const CHANNELS: Channel[] = ["email", "sms", "whatsapp"];
 export const isChannel = (v: unknown): v is Channel => typeof v === "string" && (CHANNELS as string[]).includes(v);
 
-type Audience = { filter: unknown; topicId?: string | null; channel?: string };
+type Audience = { filter: unknown; topicId?: string | null; channel?: string; resendOf?: string | null };
 
 const filterOf = (c: Audience): Filter | null => (c.filter == null ? null : parseFilter(c.filter));
+
+/** Got that campaign, and neither opened it nor clicked in it. */
+const didNotOpen = (campaignId: string) =>
+  sql`exists (select 1 from sends s where s.campaign_id = ${campaignId} and s.contact_id = ${contacts.id} and s.status = 'sent' and s.first_opened_at is null and s.first_clicked_at is null)`;
 
 /** The contacts a campaign may go to. Email: subscribed and not suppressed. Text: a number and consent for that channel. */
 export function campaignRecipientsWhere(c: Audience): SQL {
@@ -21,7 +25,8 @@ export function campaignRecipientsWhere(c: Audience): SQL {
     // A spam complaint ends every channel, and someone who has not confirmed their signup is not a contact yet.
     return sql`${contacts.phone} is not null and ${consent} is not null and ${contacts.status} not in ('complained', 'pending') and ${filterToSql(filter)}${topic}`;
   }
-  return sql`${recipientsWhere(filter)}${topic}`;
+  const again = c.resendOf ? sql` and ${didNotOpen(c.resendOf)}` : sql``;
+  return sql`${recipientsWhere(filter)}${topic}${again}`;
 }
 
 /** A text goes once to each number, however many contacts share it. */

@@ -1,5 +1,5 @@
 import { baseUrl } from "@/lib/workspace/context";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, lte } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { campaigns, contacts, links, sends, suppressions, topicOptouts } from "@/db/schema";
 import { campaignRecipientsWhere, countCampaignRecipients } from "./audience";
@@ -12,11 +12,12 @@ import { applyMerge, fillProductLink, usesProduct } from "@/lib/email/merge";
 import { blocksFor, isPersonal } from "@/lib/email/personal";
 import { productFinder, type Who } from "@/lib/shop/personal";
 import { ensureCoupon } from "./coupons";
+import { hadEmailLately, limitReason, momentFor, sendingRules, warmupToday } from "./timing";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
 import { emit } from "@/lib/events/emit";
-import { ALREADY_SENT, FLOW_EMAIL, campaignHtml, getCampaign, NO_PROVIDER, WAITING, type Campaign } from "./service";
+import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, NO_PROVIDER, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 5;
@@ -89,7 +90,7 @@ async function saidNo(c: Pick<Campaign, "topicId">, contactId: string | null): P
 const isText = (c: Pick<Campaign, "channel">): c is Campaign & { channel: "sms" | "whatsapp" } => c.channel === "sms" || c.channel === "whatsapp";
 
 /** Moves the campaign to "sending" and fixes who gets it, unless that was already fixed at approval. */
-async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen): Promise<number | null> {
+async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen, byOwner = false): Promise<number | null> {
   const [claimed] = await tx
     .update(campaigns)
     .set({ status: "sending", startedAt: new Date() })
@@ -100,18 +101,34 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
     // The owner may have added an A/B test to the approved schedule: pick its test group now.
     const [picked] = await tx.select({ id: sends.id }).from(sends).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`)).limit(1);
     if (!picked) await assignVariants(tx, c);
+    // The owner starts an approved schedule earlier, or turned it into an A/B test since: people's own times are worked out again.
+    if (byOwner || testing(c)) await retime(tx, c, new Date());
     const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(sends).where(eq(sends.campaignId, c.id));
     return n.n;
   }
-  return checkPeople(await fixRecipients(tx, c), seen);
+  return checkPeople(await fixRecipients(tx, c, new Date()), seen);
 }
 
-/** Writes the recipient list and the tracked links. After this, nobody new joins the campaign. */
-async function fixRecipients(tx: Tx, c: Campaign): Promise<number> {
+/** A text, and an A/B test, goes to everyone at the same moment. */
+const timed = (c: Campaign): Campaign => (isText(c) || testing(c) ? { ...c, sendTime: "once" } : c);
+
+async function retime(tx: Tx, c: Campaign, start: Date): Promise<void> {
+  const { joins, moment } = await momentFor(timed(c), start);
+  await tx.execute(
+    sql`update sends set next_attempt_at = t.at
+        from (select ${contacts.id} as id, ${moment} as at from ${contacts} ${joins} where exists (select 1 from sends x where x.campaign_id = ${c.id} and x.contact_id = ${contacts.id})) t
+        where sends.campaign_id = ${c.id} and sends.contact_id = t.id and sends.status = 'queued' and sends.attempts = 0`,
+  );
+}
+
+/** Writes the recipient list and the tracked links. After this, nobody new joins the campaign. `start` is when sending begins. */
+async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<number> {
   if (!isText(c)) {
-    const urls = extractLinks(await campaignHtml(c, { blocks: "shared" }));
+    const other = blocksOfB(c);
+    const urls = [...new Set([...extractLinks(await campaignHtml(c, { blocks: "shared" })), ...(other ? extractLinks(await campaignHtml({ ...c, blocks: other }, { blocks: "shared" })) : [])])];
     if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
   }
+  const { joins, moment } = await momentFor(timed(c), start);
   // A text goes once to each number: the contact added first stands for everyone who shares it.
   const res = isText(c)
     ? await tx.execute(
@@ -122,8 +139,8 @@ async function fixRecipients(tx: Tx, c: Campaign): Promise<number> {
             on conflict do nothing`,
       )
     : await tx.execute(
-        sql`insert into sends (campaign_id, contact_id, email)
-            select ${c.id}, ${contacts.id}, ${contacts.email} from ${contacts}
+        sql`insert into sends (campaign_id, contact_id, email, next_attempt_at)
+            select ${c.id}, ${contacts.id}, ${contacts.email}, ${moment} from ${contacts} ${joins}
             where ${campaignRecipientsWhere(c)}
             on conflict do nothing`,
       );
@@ -148,6 +165,7 @@ export async function checkReady(c: Campaign | null, from: From, at?: Date): Pro
   const recipients = await countCampaignRecipients(c);
   if (recipients === 0) return { ok: false, error: "Nobody matches. Choose who gets this campaign." };
   if (testing(c)) {
+    if (c.sendTime !== "once") return { ok: false, error: "An A/B test compares people who get the email at the same time. Turn the test off, or send to everyone at once." };
     if (!c.abTest.subjectB.trim()) return { ok: false, error: "Write the second subject line for the A/B test." };
     if (recipients < AB_MIN_RECIPIENTS) return { ok: false, error: `An A/B test needs at least ${AB_MIN_RECIPIENTS} people. Turn the test off, or choose more people.` };
   }
@@ -200,15 +218,17 @@ async function claimAndQueue(
         .where(claimWhere(id, from, seen))
         .returning({ id: campaigns.id });
       if (!claimed) return null;
+      // A list and times fixed for an earlier date do not fit the new one.
+      if (c.recipientsFixedAt) await tx.delete(sends).where(eq(sends.campaignId, id));
       // Without fixRecipientsNow, recipients are fixed when the job fires, so people who join before then are included.
-      return opts.fixRecipientsNow ? checkPeople(await fixRecipients(tx, c), seen) : counted;
+      return opts.fixRecipientsNow ? checkPeople(await fixRecipients(tx, c, at), seen) : counted;
     });
     if (recipients === null) return { ok: false, error: lost };
     await enqueueSend(id, at);
     return { ok: true, recipients };
   }
 
-  const frozen = await db.transaction((tx) => freeze(tx, c, from, seen));
+  const frozen = await db.transaction((tx) => freeze(tx, c, from, seen, true));
   if (frozen === null) return { ok: false, error: lost };
   await enqueueSend(id);
   return { ok: true, recipients: frozen };
@@ -232,7 +252,7 @@ export async function stopCampaign(id: string): Promise<void> {
       .set({ status: "cancelled", finishedAt: new Date() })
       .where(and(eq(campaigns.id, id), eq(campaigns.status, "paused"), isNull(campaigns.flowId)))
       .returning({ id: campaigns.id });
-    if (row) await tx.update(sends).set({ status: "skipped", claimedAt: null }).where(and(eq(sends.campaignId, id), inArray(sends.status, ["queued", "sending"])));
+    if (row) await tx.update(sends).set({ status: "skipped", claimedAt: null, error: null }).where(and(eq(sends.campaignId, id), inArray(sends.status, ["queued", "sending"])));
   });
 }
 
@@ -251,20 +271,31 @@ export async function cancelCampaign(id: string): Promise<void> {
 
 type Claimed = { id: string; contact_id: string | null; email: string; attempts: number; variant: string | null; phone: string | null; entry_key: string };
 
-async function claimBatch(campaignId: string): Promise<Claimed[]> {
+async function claimBatch(campaignId: string, most = BATCH): Promise<Claimed[]> {
   const res = await db.execute<Claimed>(
     sql`update sends set status = 'sending', claimed_at = now()
         where id in (
           select id from sends
           where campaign_id = ${campaignId} and status = 'queued' and (next_attempt_at is null or next_attempt_at <= now())
             and ${releasedSql(campaignId)}
-          order by variant nulls last, created_at, id
+          order by (variant is null), created_at, id
           for update skip locked
-          limit ${BATCH}
+          limit ${Math.min(BATCH, most)}
         )
         returning id, contact_id, email, attempts, variant, phone, entry_key`,
   );
   return res.rows;
+}
+
+async function stillQuiet(campaignId: string, contactId: string): Promise<boolean> {
+  const [r] = await db.select({ id: sends.id }).from(sends).where(and(eq(sends.campaignId, campaignId), eq(sends.contactId, contactId), isNull(sends.firstOpenedAt), isNull(sends.firstClickedAt))).limit(1);
+  return !!r;
+}
+
+/** Someone's turn has come. */
+async function anyReady(campaignId: string): Promise<boolean> {
+  const r = await db.execute(sql`select 1 from sends where campaign_id = ${campaignId} and status = 'queued' and ${releasedSql(campaignId)} and (next_attempt_at is null or next_attempt_at <= now()) limit 1`);
+  return r.rows.length > 0;
 }
 
 /** Marks the campaign finished, or queues the job again for rows waiting on a retry. */
@@ -282,7 +313,7 @@ async function finishOrWait(campaignId: string) {
     // Rows that may go now go now. Otherwise wake at the next retry, or when the A/B test is due for rows held for its winner.
     if (Number(r.ready) > 0) return enqueueSend(campaignId);
     const c = await getCampaign(campaignId);
-    const due = Number(r.held) > 0 && c && testing(c) && !c.abWinner ? decideAt(c) : null;
+    const due = Number(r.held) > 0 && c && testing(c) && !c.abWinner ? ((await decideAt(c)) ?? new Date(Date.now() + 60_000)) : null;
     const next = r.next ? new Date(r.next) : null;
     const at = due && (!next || due < next) ? due : next;
     await enqueueSend(campaignId, at && at.getTime() > Date.now() ? at : undefined);
@@ -357,9 +388,10 @@ async function unmade(row: Claimed, e: unknown): Promise<void> {
 async function sendLoop(
   campaign: Campaign,
   active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>,
-  opts: { maxBatches?: number; maxMs?: number },
+  opts: { maxBatches?: number; maxMs?: number; now?: () => Date },
   sleep: (ms: number) => Promise<void>,
 ): Promise<void> {
+  const clock = opts.now ?? (() => new Date());
   let c = campaign;
   const id = c.id;
   let failuresInARow = 0;
@@ -371,18 +403,21 @@ async function sendLoop(
     await release("queued", unsent);
     await pauseCampaign(id, reason);
   };
+  const otherBlocks = blocksOfB(c);
+  /** A flow's emails are awaited by the person: they go out whatever the message limit or the warm-up says, and count towards both. */
+  const limitHours = c.flowId || c.ignoreLimit ? null : (await sendingRules()).limitHours;
   /** What each version of the email says. B may have its own preview text, which is part of the HTML. */
   const version = (variant: string | null) => {
     const v = variant ?? (testing(c) ? c.abWinner : null);
-    return v === "b" && testing(c) ? { subject: c.abTest.subjectB, previewText: c.abTest.previewTextB.trim() ? c.abTest.previewTextB : c.previewText } : { subject: c.subject, previewText: c.previewText };
+    return v === "b" && testing(c) ? { subject: c.abTest.subjectB, previewText: c.abTest.previewTextB.trim() ? c.abTest.previewTextB : c.previewText, blocks: otherBlocks ?? c.blocks } : { subject: c.subject, previewText: c.previewText, blocks: c.blocks };
   };
-  const personal = c.mode === "blocks" && isPersonal(c.blocks);
+  const personal = c.mode === "blocks" && isPersonal([...c.blocks, ...(otherBlocks ?? [])]);
   const finder = productFinder();
   /** Emails already rendered: the same blocks and words give the same HTML. */
   const rendered = new Map<string, string>();
-  const htmlOf = async (previewText: string, who: Who): Promise<string> => {
-    const blocks = personal ? await blocksFor(c.blocks, who, finder) : c.blocks;
-    const key = personal ? JSON.stringify([previewText, blocks]) : previewText;
+  const htmlOf = async ({ previewText, blocks: own }: { previewText: string; blocks: Campaign["blocks"] }, who: Who): Promise<string> => {
+    const blocks = personal ? await blocksFor(own, who, finder) : own;
+    const key = personal || otherBlocks ? JSON.stringify([previewText, blocks]) : previewText;
     const hit = rendered.get(key);
     if (hit !== undefined) return hit;
     const html = await campaignHtml({ ...c, previewText }, { blocks });
@@ -400,7 +435,15 @@ async function sendLoop(
     const [now] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, id));
     if (now?.status !== "sending") return;
 
-    const rows = await claimBatch(id);
+    const warmup = c.flowId ? null : await warmupToday(clock());
+    if (warmup?.left === 0) {
+      if (!(await anyReady(id))) return finishOrWait(id);
+      if (timed(c).sendTime === "once") return enqueueSend(id, warmup.nextDay);
+      // Their hour comes round again tomorrow.
+      await db.update(sends).set({ nextAttemptAt: sql`${sends.nextAttemptAt} + interval '1 day'` }).where(and(eq(sends.campaignId, id), eq(sends.status, "queued"), lte(sends.nextAttemptAt, clock())));
+      return finishOrWait(id);
+    }
+    const rows = await claimBatch(id, warmup?.left);
     if (rows.length === 0) return finishOrWait(id);
     // Another run may have picked the A/B winner since this one started.
     if (testing(c) && !c.abWinner) c = (await getCampaign(id)) ?? c;
@@ -418,7 +461,17 @@ async function sendLoop(
         : [];
       const [blocked] = await db.select({ email: suppressions.email }).from(suppressions).where(eq(suppressions.email, row.email));
       if (!contact || contact.status !== "subscribed" || blocked || (await saidNo(c, row.contact_id))) {
-        await db.update(sends).set({ status: "skipped" }).where(mine);
+        await db.update(sends).set({ status: "skipped", error: null }).where(mine);
+        continue;
+      }
+
+      // The list was fixed a while ago, and they have opened the first one since.
+      if (c.resendOf && !(await stillQuiet(c.resendOf, row.contact_id!))) {
+        await db.update(sends).set({ status: "skipped", error: "Opened the earlier email before this one went out." }).where(mine);
+        continue;
+      }
+      if (limitHours && (await hadEmailLately(row.contact_id!, c, limitHours, clock()))) {
+        await db.update(sends).set({ status: "skipped", error: limitReason(limitHours) }).where(mine);
         continue;
       }
 
@@ -426,7 +479,7 @@ async function sendLoop(
       const v = version(row.variant);
       let email: ReturnType<typeof prepareForRecipient>;
       try {
-        let html = await htmlOf(v.previewText, who);
+        let html = await htmlOf(v, who);
         const about = /^(stock|price):/.test(row.entry_key);
         const product = about || usesProduct(v.subject, html) ? await finder.subject(who) : null;
         if (about && !product) {
@@ -592,7 +645,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
         : [];
       // Consent is looked at now: someone may have withdrawn it, or changed their number, since the list was fixed.
       if (!person || !person.consent || !person.phone || person.phone !== row.phone || person.status === "complained" || person.status === "pending" || (await saidNo(c, row.contact_id))) {
-        await db.update(sends).set({ status: "skipped" }).where(mine);
+        await db.update(sends).set({ status: "skipped", error: null }).where(mine);
         continue;
       }
       let body: string;

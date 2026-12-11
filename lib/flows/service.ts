@@ -19,7 +19,7 @@ export type StepInput =
   | { id?: string; type: "sms" | "whatsapp"; text: string }
   | { id?: string; type: "push"; title: string; text: string; url: string }
   | { id?: string; type: "check"; filter: unknown }
-  | { id?: string; type: "split"; filter: unknown; yes: StepInput[]; no: StepInput[] };
+  | { id?: string; type: "split"; filter: unknown; percent?: number; yes: StepInput[]; no: StepInput[] };
 
 export const LIVE_LOCKED = "Pause the flow to change it.";
 const GONE = "This flow no longer exists.";
@@ -43,7 +43,7 @@ const stepSchema: z.ZodType<StepInput> = z.lazy(() => z.union([
   z.object({ id: stepId, type: z.enum(["sms", "whatsapp"]), text: z.string().trim().min(1).max(1000) }).strict(),
   z.object({ id: stepId, type: z.literal("push"), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(200), url: z.url().max(1000).refine((u) => /^https?:\/\//i.test(u)) }).strict(),
   z.object({ id: stepId, type: z.literal("check"), filter: z.unknown() }).strict(),
-  z.object({ id: stepId, type: z.literal("split"), filter: z.unknown(), yes: z.array(stepSchema).max(30), no: z.array(stepSchema).max(30) }).strict(),
+  z.object({ id: stepId, type: z.literal("split"), filter: z.unknown(), percent: z.number().int().min(1).max(99).optional(), yes: z.array(stepSchema).max(30), no: z.array(stepSchema).max(30) }).strict(),
 ]));
 
 const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt, agentNote: r.agentNote ?? null });
@@ -86,7 +86,7 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
         while (seen.has(sid)) sid = randomUUID().slice(0, 8);
         seen.add(sid);
         if (s.type === "check") out.push({ id: sid, type: "check", filter: parseFilter(s.filter) });
-        else if (s.type === "split") out.push({ id: sid, type: "split", filter: parseFilter(s.filter), yes: await build(s.yes), no: await build(s.no) });
+        else if (s.type === "split") out.push({ id: sid, type: "split", filter: parseFilter(s.filter), ...(s.percent ? { percent: s.percent } : {}), yes: await build(s.yes), no: await build(s.no) });
         else if (s.type === "email") {
           emails++;
           let campaignId = s.campaignId && mine.has(s.campaignId) && !used.has(s.campaignId) ? s.campaignId : null;

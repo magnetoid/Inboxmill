@@ -123,7 +123,7 @@ export async function deleteMedia(id: string): Promise<{ ok: true } | { ok: fals
   const m = await getMedia(id);
   if (!m) return { ok: true };
   const part = `%/m/${m.id}/%`;
-  const [used] = await db.select({ name: campaigns.name }).from(campaigns).where(sql`${campaigns.blocks}::text like ${part} or ${campaigns.html} like ${part}`).limit(1);
+  const [used] = await db.select({ name: campaigns.name }).from(campaigns).where(sql`${campaigns.blocks}::text like ${part} or ${campaigns.html} like ${part} or ${campaigns.abTest}::text like ${part}`).limit(1);
   if (used) return { ok: false, error: `The email "${used.name}" shows this file, so it stays.` };
   const [layout] = await db.select({ name: templates.name }).from(templates).where(sql`${templates.blocks}::text like ${part}`).limit(1);
   if (layout) return { ok: false, error: `The template "${layout.name}" shows this file, so it stays.` };
