@@ -173,9 +173,10 @@ describe("forms and audience", () => {
 
   it("the public address answers with the prize and takes the second step", async () => {
     const formId = await live({ wheel: { prizes: PRIZES }, askFirstName: true, steps: true });
-    // An address of its own: the limit on tries is shared with the other test files.
+    // Another test file uses up the signups everyone together may make in a minute.
+    (globalThis as { __inboxmillSiteHits?: Map<string, number[]> }).__inboxmillSiteHits?.clear();
     const post = async (body: object) => {
-      const r = await POST(new Request("https://mail.example.com/api/site/subscribe", { method: "POST", headers: { "x-forwarded-for": "203.0.113.77" }, body: JSON.stringify(body) }));
+      const r = await POST(new Request("https://mail.example.com/api/site/subscribe", { method: "POST", body: JSON.stringify(body) }));
       return { status: r.status, body: await r.json() };
     };
     const one = await post({ form: formId, email: "a@example.com" });
