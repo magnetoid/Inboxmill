@@ -50,7 +50,7 @@ describe("media", () => {
   it("keeps a picture with its size and serves it to anyone", async () => {
     const m = await saved();
     expect(m).toMatchObject({ kind: "image", mime: "image/png", width: 1, height: 1, size: PNG.length, filename: "My-tea-photo.png" });
-    expect(mediaUrl(m)).toBe(`http://localhost:3999/m/${m.id}/My-tea-photo.png`);
+    expect(mediaUrl(m, "http://localhost:3999")).toBe(`http://localhost:3999/m/${m.id}/My-tea-photo.png`);
     const res = await get(m.id);
     expect(res.headers.get("content-type")).toBe("image/png");
     expect(res.headers.get("x-content-type-options")).toBe("nosniff");
@@ -76,7 +76,9 @@ describe("media", () => {
     expect(sniff(Buffer.alloc(0))).toBeNull();
   });
   it("never reaches outside its folder", () => {
-    for (const k of ["../x.png", "a/b.png", "/etc/passwd", ".."]) expect(() => pathOf(k)).toThrow();
+    for (const k of ["../x.png", "a/b.png", "/etc/passwd", "..", "tea-shop/../x.png", "tea-shop/a/b.png"]) expect(() => pathOf(k)).toThrow();
+    // A workspace's files sit in a folder named after it.
+    expect(pathOf("tea-shop/x.png")).toMatch(/\/tea-shop\/x\.png$/);
   });
   it("finds files by name and keeps the order asked for", async () => {
     const [a, b] = [await saved(), await saved(MP4, "video/mp4")];
@@ -86,7 +88,7 @@ describe("media", () => {
   });
   it("does not delete a file an email shows", async () => {
     const m = await saved();
-    const [c] = await db.insert(campaigns).values({ name: "Winter", blocks: [{ type: "image", src: mediaUrl(m) }] }).returning();
+    const [c] = await db.insert(campaigns).values({ name: "Winter", blocks: [{ type: "image", src: mediaUrl(m, "http://localhost:3999") }] }).returning();
     expect(await deleteMedia(m.id)).toMatchObject({ ok: false, error: expect.stringContaining("Winter") });
     await db.delete(campaigns);
     expect(c.id).toBeTruthy();

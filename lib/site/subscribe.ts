@@ -3,7 +3,7 @@ import { and, eq, inArray, isNotNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, contactTags, tags } from "@/db/schema";
 import { signToken, verifyToken } from "@/lib/crypto";
-import { env } from "@/lib/env";
+import { publicUrl } from "@/lib/workspace/context";
 import { escapeHtml } from "@/lib/email/merge";
 import { INVALID_EMAIL, normalizeEmail, upsertContact } from "@/lib/contacts/service";
 import { removeSuppression } from "@/lib/contacts/suppression";
@@ -25,7 +25,7 @@ const LINK_DAYS = 7;
 async function sendConfirm(contact: { id: string; email: string }, nonce: string): Promise<void> {
   const active = await getActiveProvider();
   if (!active) return;
-  const link = `${env.APP_URL}/c/${signToken({ k: "s", s: contact.id, l: nonce })}`;
+  const link = await publicUrl(`/c/${signToken({ k: "s", s: contact.id, l: nonce })}`);
   const shop = active.fromName;
   const html =
     `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#f3f5f8;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#14213d">` +

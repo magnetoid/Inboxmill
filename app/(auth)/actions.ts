@@ -2,7 +2,8 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createOwner, getAuth, isApiError, NO_MAIL, ownerExists, signIn, signUpInvited } from "@/lib/auth";
+import { createOwner, getAuth, isApiError, joinWithInvitation, NO_MAIL, ownerExists, signIn, signUpInvited } from "@/lib/auth";
+import { signedIn } from "@/lib/session";
 import { getActiveProvider } from "@/lib/providers";
 import { allowIp, callerIp } from "@/lib/site/limit";
 import { findInvitation, recordJoined } from "@/lib/team";
@@ -28,7 +29,13 @@ export async function signInAction(_: FormState, form: FormData): Promise<FormSt
   const password = String(form.get("password") ?? "");
   const r = await signIn(email, password, await headers());
   if ("error" in r) return r;
-  redirect("/");
+  redirect(safeNext(form.get("next")));
+}
+
+/** Where to go after signing in: only a path on this same address. */
+function safeNext(raw: FormDataEntryValue | null): string {
+  const next = typeof raw === "string" ? raw : "";
+  return /^\/(?![/\\])[\w\-./?=&%]*$/.test(next) ? next : "/";
 }
 
 export async function signOutAction() {
@@ -82,5 +89,17 @@ export async function acceptInviteAction(_: FormState, form: FormData): Promise<
   } catch (e) {
     return { error: e instanceof Error ? e.message : "That did not work. Try again." };
   }
+  redirect("/");
+}
+
+/** Someone who already has an account, signed in as the invited address, joins the workspace. */
+export async function joinInviteAction(_: FormState, form: FormData): Promise<FormState> {
+  const inv = await findInvitation(String(form.get("token") ?? ""));
+  if (!inv) return { error: "This invitation is no longer valid. Ask for a new one." };
+  const me = await signedIn();
+  if (!me) return { error: "Sign in first." };
+  if (me.email.toLowerCase() !== inv.email) return { error: `This invitation is for ${inv.email}. Sign in with that address.` };
+  if (!(await joinWithInvitation(inv.id, me))) return { error: "This invitation is no longer valid. Ask for a new one." };
+  await recordJoined({ id: me.id, email: inv.email }, inv.role);
   redirect("/");
 }

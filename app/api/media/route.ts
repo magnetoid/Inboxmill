@@ -1,5 +1,5 @@
 import { userForRoute } from "@/lib/session";
-import { env } from "@/lib/env";
+import { baseUrl } from "@/lib/workspace/context";
 import { saveUpload, toView } from "@/lib/media/service";
 
 /**
@@ -10,12 +10,13 @@ export async function POST(req: Request): Promise<Response> {
   const who = await userForRoute(req, "edit");
   if (who instanceof Response) return who;
   const origin = req.headers.get("origin");
-  if (origin && origin !== new URL(env.APP_URL).origin) return Response.json({ error: "Not allowed from another site." }, { status: 403 });
+  // Same-origin only: the page that uploads is on the address this request came to.
+  if (origin && new URL(origin).host !== (req.headers.get("host") ?? new URL(req.url).host)) return Response.json({ error: "Not allowed from another site." }, { status: 403 });
   if (!req.body) return Response.json({ error: "The file is empty." }, { status: 400 });
   const type = (req.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   try {
     const r = await saveUpload({ filename: new URL(req.url).searchParams.get("name") ?? "", type, body: req.body });
-    return r.ok ? Response.json({ media: toView(r.media) }) : Response.json({ error: r.error }, { status: 400 });
+    return r.ok ? Response.json({ media: toView(await baseUrl())(r.media) }) : Response.json({ error: r.error }, { status: 400 });
   } catch (e) {
     console.error("[media] upload failed", e);
     return Response.json({ error: "The file could not be saved." }, { status: 500 });

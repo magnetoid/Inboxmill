@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { openApproval } from "@/lib/approvals";
 import { listMedia, toView } from "@/lib/media/service";
+import { baseUrl } from "@/lib/workspace/context";
 import { listAccounts } from "@/lib/social/accounts";
 import { adAccounts, prepareBoost } from "@/lib/social/boosts";
 import { listInbox, noReply, requestReply } from "@/lib/social/inbox";
@@ -80,7 +81,7 @@ export const socialTools = [
     access: "read",
     input: { search: z.string().max(100).optional(), page: pageArg },
     summary: () => "",
-    run: async (a) => (await listMedia({ query: a.search, limit: PAGE_SIZE, offset: ((a.page ?? 1) - 1) * PAGE_SIZE })).map(toView),
+    run: async (a) => (await listMedia({ query: a.search, limit: PAGE_SIZE, offset: ((a.page ?? 1) - 1) * PAGE_SIZE })).map(toView(await baseUrl())),
   }),
   tool({
     name: "list_social_posts",

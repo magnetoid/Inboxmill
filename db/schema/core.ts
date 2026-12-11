@@ -517,6 +517,8 @@ export const invitations = pgTable(
     expiresAt: ts("expires_at").notNull(),
     acceptedAt: ts("accepted_at"),
     revokedAt: ts("revoked_at"),
+    /** The workspace the person is invited to (a row of `workspaces`); empty for the default workspace. */
+    workspaceId: uuid("workspace_id"),
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("invitations_token").on(t.tokenHash), index("invitations_email").on(t.email)],

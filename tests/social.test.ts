@@ -250,7 +250,7 @@ describe("publishing", () => {
     const [m] = await db.insert(media).values({ kind: "image", filename: "a.png", mime: "image/png", size: 5, storageKey: "none.png" }).returning();
     const p = await draft({ mediaIds: [m.id] });
     expect(await deleteMedia(m.id)).toMatchObject({ ok: false });
-    expect(requestFor(p, p.targets[0]).mediaItems).toEqual([expect.objectContaining({ type: "image", url: expect.stringContaining(`/m/${m.id}/a.png`) })]);
+    expect(requestFor(p, p.targets[0], "http://localhost:3999").mediaItems).toEqual([expect.objectContaining({ type: "image", url: expect.stringContaining(`/m/${m.id}/a.png`) })]);
   });
 });
 

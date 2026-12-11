@@ -4,7 +4,8 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { APIError } from "better-auth/api";
 import { and, count, eq, gt, isNull, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { controlDb } from "@/db/control";
+import { workspaces } from "@/db/schema/workspaces";
 import * as schema from "@/db/schema";
 import { getEnv } from "./env";
 import { allowIp, callerIp } from "./site/limit";
@@ -16,6 +17,8 @@ const SIGN_INS_PER_MINUTE = 10;
 export const PASSWORD_TOO_SHORT = "Use a password of at least 10 characters.";
 export const INVITE_ONLY = "Accounts are made by invitation. Ask the owner of this Inboxmill to invite you.";
 export const INVITATION_GONE = "This invitation is no longer valid. Ask for a new one.";
+/** The role of an account that belongs to other workspaces but not to the default one. */
+export const NO_ROLE = "none";
 export const NO_MAIL = "No mail provider is connected, so Inboxmill cannot email a reset link.";
 
 type SignUpReason = { kind: "owner" } | { kind: "invite"; invitationId: string };
@@ -25,23 +28,58 @@ type SignUpReason = { kind: "owner" } | { kind: "invite"; invitationId: string }
  */
 const signUpReason = ((globalThis as unknown as { __inboxmillSignUp?: AsyncLocalStorage<SignUpReason> }).__inboxmillSignUp ??= new AsyncLocalStorage<SignUpReason>());
 
-/** An invitation that can still be used: not used, not withdrawn, not run out, and its maker may still manage the team. */
+/**
+ * An invitation that can still be used: not used, not withdrawn, not run out, and its maker may still manage
+ * the team of the workspace it is for. Invitations, like accounts, are kept in the control database.
+ */
 export const openInvitation = () =>
   and(
     isNull(schema.invitations.acceptedAt),
     isNull(schema.invitations.revokedAt),
     gt(schema.invitations.expiresAt, sql`now()`),
-    sql`exists (select 1 from "user" m where m.id = ${schema.invitations.invitedBy} and m.role in ('owner', 'admin'))`,
+    sql`(case when ${schema.invitations.workspaceId} is null
+      then exists (select 1 from "user" m where m.id = ${schema.invitations.invitedBy} and m.role in ('owner', 'admin'))
+      else exists (select 1 from workspace_members wm where wm.workspace_id = ${schema.invitations.workspaceId} and wm.user_id = ${schema.invitations.invitedBy} and wm.role in ('owner', 'admin'))
+    end)`,
   );
 
-/** Marks an invitation used. False when it was used, withdrawn or ran out in the same moment. */
-async function acceptInvitation(invitationId: string): Promise<boolean> {
-  const done = await db
-    .update(schema.invitations)
-    .set({ acceptedAt: sql`now()` })
-    .where(and(eq(schema.invitations.id, invitationId), openInvitation()))
-    .returning({ id: schema.invitations.id });
-  return done.length > 0;
+/**
+ * Marks an invitation used and gives `userId` its role: in the default workspace on the account itself,
+ * elsewhere as a membership. False when it was used, withdrawn or ran out in the same moment.
+ */
+async function acceptInvitation(invitationId: string, userId: string): Promise<boolean> {
+  return controlDb.transaction(async (tx) => {
+    const [inv] = await tx
+      .update(schema.invitations)
+      .set({ acceptedAt: sql`now()` })
+      .where(and(eq(schema.invitations.id, invitationId), openInvitation()))
+      .returning({ role: schema.invitations.role, workspaceId: schema.invitations.workspaceId });
+    if (!inv) return false;
+    if (inv.workspaceId) {
+      await tx.insert(schema.workspaceMembers).values({ workspaceId: inv.workspaceId, userId, role: inv.role }).onConflictDoUpdate({
+        target: [schema.workspaceMembers.workspaceId, schema.workspaceMembers.userId],
+        set: { role: inv.role },
+        // The owner stays the owner.
+        setWhere: sql`${schema.workspaceMembers.role} <> 'owner'`,
+      });
+    } else {
+      await tx.update(schema.user).set({ role: inv.role, updatedAt: new Date() }).where(and(eq(schema.user.id, userId), sql`${schema.user.role} <> 'owner'`));
+    }
+    return true;
+  });
+}
+
+/**
+ * Someone who already has an account takes up an invitation while signed in.
+ * Only the person it was sent to: the signed-in address must be the invited one.
+ */
+export async function joinWithInvitation(invitationId: string, me: { id: string; email: string }): Promise<boolean> {
+  const [inv] = await controlDb
+    .select({ email: schema.invitations.email })
+    .from(schema.invitations)
+    .where(and(eq(schema.invitations.id, invitationId), openInvitation()));
+  if (!inv || inv.email !== me.email.toLowerCase()) return false;
+  return acceptInvitation(invitationId, me.id);
 }
 
 async function sendResetEmail(to: string, url: string) {
@@ -60,16 +98,43 @@ async function sendResetEmail(to: string, url: string) {
 
 /** Set up means an owner exists. A stray account without one does not count. */
 export async function ownerExists(): Promise<boolean> {
-  const [r] = await db.select({ n: count() }).from(schema.user).where(eq(schema.user.role, "owner"));
+  const [r] = await controlDb.select({ n: count() }).from(schema.user).where(eq(schema.user.role, "owner"));
   return r.n > 0;
+}
+
+/** The origins sign-in forms may post from: the app, its workspace subdomains, and workspace domains that are active. */
+async function trustedOrigins(request?: Request): Promise<string[]> {
+  const app = new URL(getEnv().APP_URL);
+  const out = [app.origin, `${app.protocol}//*.${app.host}`];
+  const origin = request?.headers.get("origin");
+  if (origin) {
+    const host = (() => {
+      try {
+        return new URL(origin).hostname.toLowerCase();
+      } catch {
+        return null;
+      }
+    })();
+    if (host) {
+      const [ws] = await controlDb
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(and(eq(workspaces.customDomain, host), eq(workspaces.domainStatus, "active"), eq(workspaces.status, "ready")));
+      if (ws) out.push(origin);
+    }
+  }
+  return out;
 }
 
 function makeAuth() {
   const env = getEnv();
+  const app = new URL(env.APP_URL);
   return betterAuth({
     secret: env.APP_SECRET,
-    baseURL: env.APP_URL,
-    database: drizzleAdapter(db, {
+    // Each workspace subdomain is its own address; a workspace's own domain falls back to APP_URL for the links Better Auth makes.
+    baseURL: { allowedHosts: [app.host, `*.${app.host}`], fallback: env.APP_URL, protocol: app.protocol === "https:" ? "https" : "http" },
+    trustedOrigins,
+    database: drizzleAdapter(controlDb, {
       provider: "pg",
       schema: { user: schema.user, session: schema.session, account: schema.account, verification: schema.verification },
     }),
@@ -102,19 +167,20 @@ function makeAuth() {
               if (await ownerExists()) throw new APIError("FORBIDDEN", { message: SETUP_DONE });
               return { data: { ...u, role: "owner" } };
             }
-            const [inv] = await db
-              .select({ role: schema.invitations.role })
+            const [inv] = await controlDb
+              .select({ role: schema.invitations.role, workspaceId: schema.invitations.workspaceId })
               .from(schema.invitations)
               .where(and(eq(schema.invitations.id, why.invitationId), eq(schema.invitations.email, u.email.toLowerCase()), openInvitation()));
             if (!inv) throw new APIError("FORBIDDEN", { message: INVITATION_GONE });
-            return { data: { ...u, role: inv.role } };
+            // Invited to another workspace only: no role in the default one. The membership is made after the insert.
+            return { data: { ...u, role: inv.workspaceId ? NO_ROLE : inv.role } };
           },
           after: async (u) => {
             const why = signUpReason.getStore();
             if (why?.kind !== "invite") return;
-            if (await acceptInvitation(why.invitationId)) return;
+            if (await acceptInvitation(why.invitationId, u.id)) return;
             // The invitation was used, withdrawn or ran out in the same moment.
-            await db.delete(schema.user).where(eq(schema.user.id, u.id));
+            await controlDb.delete(schema.user).where(eq(schema.user.id, u.id));
             throw new APIError("FORBIDDEN", { message: INVITATION_GONE });
           },
         },

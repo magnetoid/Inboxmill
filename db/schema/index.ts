@@ -8,3 +8,4 @@ export * from "./templates";
 export * from "./domains";
 export * from "./api";
 export * from "./ads";
+export * from "./workspaces";

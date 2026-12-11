@@ -15,7 +15,7 @@ export const HOOK_KINDS = ["postmark", "resend", "mailgun", "sendgrid"] as const
 export type HookKind = (typeof HOOK_KINDS)[number];
 
 const token = (connector: string) => createHmac("sha256", env.APP_SECRET).update(`mail-webhook:${connector}`).digest("base64url").slice(0, 32);
-export const mailHookUrl = (connector: HookKind) => webhookUrl(`mail/${connector}/${token(connector)}`);
+export const mailHookUrl = (connector: HookKind): Promise<string> => webhookUrl(`mail/${connector}/${token(connector)}`);
 
 /** One report: who, about which email, and what happened. `id` lets a repeat be told apart. */
 export type Report = { id: string; email: string; messageId: string; kind: "bounce" | "complaint"; permanent: boolean; detail?: string };

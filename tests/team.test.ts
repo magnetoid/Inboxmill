@@ -99,7 +99,7 @@ describe("making accounts", () => {
 
   it("refuses an invitation for someone who already has an account, and a bad role", async () => {
     const o = await owner();
-    expect(await invite(o, { email: "owner@example.com", role: "viewer" })).toEqual({ error: "This person already has an account." });
+    expect(await invite(o, { email: "owner@example.com", role: "viewer" })).toEqual({ error: "This person is already in this workspace." });
     expect(await invite(o, { email: "x@example.com", role: "owner" })).toEqual({ error: "Choose a role." });
     expect(await invite(o, { email: "not an address", role: "viewer" })).toEqual({ error: "Enter a valid email address." });
   });

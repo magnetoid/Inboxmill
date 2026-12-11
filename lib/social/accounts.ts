@@ -90,7 +90,7 @@ export async function startConnect(platform: string, values: Record<string, stri
   const p = PLATFORMS[platform];
   if (!p) return { ok: false, error: "Inboxmill cannot post there." };
   const extra: Record<string, string> =
-    p.connect === "bluesky" ? { identifier: (values.identifier ?? "").trim().replace(/^@/, ""), appPassword: (values.appPassword ?? "").trim() } : p.connect === "telegram" ? { chatId: (values.chatId ?? "").trim() } : { redirectUrl: publicUrl("/social/connected") };
+    p.connect === "bluesky" ? { identifier: (values.identifier ?? "").trim().replace(/^@/, ""), appPassword: (values.appPassword ?? "").trim() } : p.connect === "telegram" ? { chatId: (values.chatId ?? "").trim() } : { redirectUrl: await publicUrl("/social/connected") };
   if (Object.values(extra).some((v) => !v)) return { ok: false, error: "Fill in every field." };
   try {
     const c = await zernioCall<ZConnection>("/connections", { method: "POST", json: { platform, profileId: await currentProfile(), ...extra } });

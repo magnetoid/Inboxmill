@@ -1,10 +1,9 @@
 import "server-only";
-import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { db } from "@/db";
-import { user } from "@/db/schema";
 import { getAuth, ownerExists } from "./auth";
+import { currentWorkspace } from "./workspace/context";
+import { roleIn } from "./workspace/service";
 import { can, isRole, type Permission, type Role } from "./roles";
 
 export type User = { id: string; email: string; name: string; role: Role };
@@ -17,13 +16,20 @@ export class NotAllowed extends Error {
   }
 }
 
-/** The signed-in person, or nobody. Reads the role from the database, so a change applies at once. */
-export async function currentUser(h?: Headers): Promise<User | null> {
+export const NOT_A_MEMBER = "You do not belong to this workspace.";
+
+/** Whoever is signed in, whatever workspace this is. */
+export async function signedIn(h?: Headers): Promise<{ id: string; email: string; name: string } | null> {
   const s = await getAuth().api.getSession({ headers: h ?? (await headers()) });
+  return s ? { id: s.user.id, email: s.user.email, name: s.user.name } : null;
+}
+
+/** The signed-in person with their role in the current workspace, or nobody. Reads the role each time, so a change applies at once. */
+export async function currentUser(h?: Headers): Promise<User | null> {
+  const s = await signedIn(h);
   if (!s) return null;
-  const [row] = await db.select({ role: user.role }).from(user).where(eq(user.id, s.user.id));
-  if (!row || !isRole(row.role)) return null;
-  return { id: s.user.id, email: s.user.email, name: s.user.name, role: row.role };
+  const role = await roleIn(await currentWorkspace(), s.id);
+  return role && isRole(role) ? { ...s, role } : null;
 }
 
 /**
@@ -31,16 +37,21 @@ export async function currentUser(h?: Headers): Promise<User | null> {
  * Nobody signed in: a redirect to sign-in (or setup on a fresh install). Signed in without the permission: throws NotAllowed.
  */
 export async function requireUser(permission: Permission): Promise<User> {
+  const s = await signedIn();
+  if (!s) redirect((await ownerExists()) ? "/sign-in" : "/setup");
   const u = await currentUser();
-  if (!u) redirect((await ownerExists()) ? "/sign-in" : "/setup");
+  // Signed in, but to an account that has no place here: show where they do belong.
+  if (!u) redirect("/no-access");
   if (!can(u.role, permission)) throw new NotAllowed();
   return u;
 }
 
 /** For route handlers: the person, or a Response to send back. */
 export async function userForRoute(req: Request, permission: Permission): Promise<User | Response> {
+  const s = await signedIn(req.headers);
+  if (!s) return Response.json({ error: "Sign in again." }, { status: 401 });
   const u = await currentUser(req.headers);
-  if (!u) return Response.json({ error: "Sign in again." }, { status: 401 });
+  if (!u) return Response.json({ error: NOT_A_MEMBER }, { status: 403 });
   if (!can(u.role, permission)) return Response.json({ error: NOT_ALLOWED }, { status: 403 });
   return u;
 }

@@ -1,0 +1,197 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Plus } from "lucide-react";
+import { Badge } from "@/components/ui";
+import { CopyBox, Dialog } from "../forms/forms-client";
+import { checkDomainAction, createWorkspaceAction, removeFailedWorkspaceAction, setDomainAction } from "./workspace-actions";
+
+export type WorkspaceRowView = { id: string; name: string; url: string; status: string; error: string | null; domain: string | null; domainStatus: string };
+
+const field = "h-9 w-full rounded-lg border border-line bg-surface px-3 text-[13px]";
+const quiet = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3.5 text-[13px] font-semibold hover:bg-mist disabled:opacity-50";
+const primary = "inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50";
+const toSlug = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+
+function NewWorkspaceDialog({ host, onClose }: { host: string; onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [touched, setTouched] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [made, setMade] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  const address = slug || toSlug(name);
+  if (made)
+    return (
+      <Dialog label="Workspace made" title="Workspace made" onClose={onClose}>
+        <p className="text-[13px] text-muted">It is empty and ready. You are its owner. Sign in there with this same account.</p>
+        <CopyBox label="Its address" text={made} />
+        <div className="flex gap-2">
+          <a href={made} className={primary}>Open it</a>
+          <button type="button" onClick={onClose} className={quiet}>Done</button>
+        </div>
+      </Dialog>
+    );
+  return (
+    <Dialog label="New workspace" title="New workspace" onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setError(null);
+          start(async () => {
+            const r = await createWorkspaceAction(name, address);
+            if ("error" in r) setError(r.error);
+            else setMade(r.url);
+          });
+        }}
+      >
+        <p className="text-[13px] text-muted">A workspace has its own contacts, campaigns, connections and team, and its own address. Making one takes a few seconds.</p>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-medium">Name</span>
+          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder="Tea shop" className={field} />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-medium">Address</span>
+          <span className="flex items-center gap-1.5">
+            <input
+              value={touched ? slug : address}
+              onChange={(e) => {
+                setTouched(true);
+                setSlug(e.target.value.toLowerCase());
+              }}
+              placeholder="tea-shop"
+              className={field}
+              aria-describedby="ws-host"
+            />
+            <span id="ws-host" className="shrink-0 text-[13px] text-muted">.{host}</span>
+          </span>
+          <span className="mt-1 block text-xs text-muted">Lowercase letters, digits and dashes. It cannot be changed later; a domain of your own can be added.</span>
+        </label>
+        {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
+        <div className="flex gap-2">
+          <button disabled={pending} className={primary}>{pending ? "Making it" : "Make workspace"}</button>
+          <button type="button" onClick={onClose} className={quiet}>Cancel</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** In the main workspace: every workspace of this install, and a way to make one. */
+export function WorkspacesPanel({ rows, host }: { rows: WorkspaceRowView[]; host: string }) {
+  const [open, setOpen] = useState(false);
+  const [pending, start] = useTransition();
+  return (
+    <div>
+      {rows.length === 0 ? (
+        <p className="px-5 py-4 text-[13px] text-muted">Only the main workspace so far. Make one per shop or brand to keep their audiences, campaigns and team apart, each at its own address.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {rows.map((w) => (
+            <li key={w.id} className="flex items-center gap-3 px-5 py-3 text-[13px]">
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium">{w.name}</span>
+                {w.status === "ready" ? (
+                  <a href={w.url} className="block truncate text-xs text-blue hover:underline">{w.url}</a>
+                ) : (
+                  <span className="block truncate text-xs text-stamp">{w.error ?? "Not finished."}</span>
+                )}
+              </span>
+              {w.status === "ready" ? <Badge tone="leaf">Ready</Badge> : w.status === "failed" ? <Badge tone="stamp">Failed</Badge> : <Badge tone="wheat">Being made</Badge>}
+              {w.status === "failed" && (
+                <button type="button" disabled={pending} onClick={() => start(async () => void (await removeFailedWorkspaceAction(w.id)))} className={quiet}>
+                  Remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="border-t border-line px-5 py-3">
+        <button type="button" onClick={() => setOpen(true)} className={quiet}>
+          <Plus size={15} /> New workspace
+        </button>
+      </div>
+      {open && <NewWorkspaceDialog host={host} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+function DomainDialog({ current, target, onClose }: { current: string | null; target: string; onClose: () => void }) {
+  const [error, setError] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  return (
+    <Dialog label="Your own domain" title="Your own domain" onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const domain = String(new FormData(e.currentTarget).get("domain") ?? "");
+          start(async () => {
+            const r = await setDomainAction(domain);
+            if ("error" in r) setError(r.error);
+            else onClose();
+          });
+        }}
+      >
+        <p className="text-[13px] text-muted">
+          Links in this workspace&apos;s emails, forms and pages can use a domain of yours, such as mail.yourshop.com. Add a CNAME record for it pointing to <strong>{target}</strong>; links switch over once Inboxmill sees it. Leave the field empty to stop using one.
+        </p>
+        <label className="block">
+          <span className="mb-1 block text-[13px] font-medium">Domain</span>
+          <input name="domain" defaultValue={current ?? ""} autoFocus placeholder="mail.yourshop.com" className={field} />
+        </label>
+        {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
+        <div className="flex gap-2">
+          <button disabled={pending} className={primary}>{pending ? "Saving" : "Save"}</button>
+          <button type="button" onClick={onClose} className={quiet}>Cancel</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** In a workspace other than the main one: where its links point, and its own domain. */
+export function AddressPanel({ url, subdomainUrl, domain, domainStatus, target, canManage }: { url: string; subdomainUrl: string; domain: string | null; domainStatus: string; target: string; canManage: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  return (
+    <div className="space-y-3 px-5 py-4 text-[13px]">
+      <CopyBox label="Links use" text={url} />
+      {domain && domainStatus !== "active" && (
+        <p role="status" className="rounded-lg bg-wheat-soft px-3 py-2">
+          {domain} does not point here yet. Add a CNAME record for it with the value <strong>{target}</strong>. Until then, links use {subdomainUrl}.
+        </p>
+      )}
+      {domain && domainStatus === "active" && (
+        <p className="text-muted">
+          {subdomainUrl} keeps working too, so links sent before the switch still open. The connections you set up before the switch (mail reports, shop and Twilio) keep using it.
+        </p>
+      )}
+      {note && <p role="status" className="text-muted">{note}</p>}
+      {canManage && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={() => setOpen(true)} className={quiet}>{domain ? "Change domain" : "Use your own domain"}</button>
+          {domain && domainStatus !== "active" && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() =>
+                start(async () => {
+                  const r = await checkDomainAction();
+                  setNote("error" in r ? r.error : r.active ? `${domain} works. Links now use it.` : r.found.length ? `${domain} points to ${r.found.join(", ")}, not ${target}.` : `No CNAME record found for ${domain} yet. DNS changes can take a while.`);
+                })
+              }
+              className={quiet}
+            >
+              {pending ? "Checking" : "Check now"}
+            </button>
+          )}
+        </div>
+      )}
+      {open && <DomainDialog current={domain} target={target} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}

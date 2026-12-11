@@ -3,11 +3,12 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { deleteMedia, listMedia, setAlt, toView, type MediaView } from "@/lib/media/service";
+import { baseUrl } from "@/lib/workspace/context";
 import { requireUser } from "@/lib/session";
 
 export async function listMediaAction(query: string, kind?: string): Promise<MediaView[]> {
   await requireUser("view");
-  return (await listMedia({ query: String(query ?? "").slice(0, 100), kind: kind ? String(kind) : undefined })).map(toView);
+  return (await listMedia({ query: String(query ?? "").slice(0, 100), kind: kind ? String(kind) : undefined })).map(toView(await baseUrl()));
 }
 
 export async function setAltAction(id: string, alt: string): Promise<void> {

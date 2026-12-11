@@ -1125,3 +1125,50 @@ test("the owner invites an editor, who joins, resets a forgotten password, and i
   if (shots) await page.screenshot({ path: `${shots}/team-owner-settings.png`, fullPage: true });
   await theirs.close();
 });
+
+test("the owner makes a workspace for a second brand, at its own address, with its data apart", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  // Make it from the main workspace's settings
+  await page.goto("/settings");
+  const panel = page.getByRole("region", { name: "Workspaces" });
+  await panel.getByRole("button", { name: "New workspace" }).click();
+  const dialog = page.getByRole("dialog", { name: "New workspace" });
+  await dialog.getByLabel("Name").fill("E2E Tea");
+  await expect(dialog.getByLabel("Address")).toHaveValue("e2e-tea");
+  await dialog.getByRole("button", { name: "Make workspace" }).click();
+  const made = page.getByRole("dialog", { name: "Workspace made" });
+  await expect(made.getByLabel("Its address")).toHaveValue("http://e2e-tea.localhost:3998", { timeout: 60_000 });
+  await made.getByRole("button", { name: "Done" }).click();
+  await expect(panel.getByRole("link", { name: "http://e2e-tea.localhost:3998" })).toBeVisible();
+
+  // Its own address: sign in there, and it is empty
+  await page.goto("http://e2e-tea.localhost:3998/audience");
+  await page.waitForURL((u) => u.pathname === "/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.host === "e2e-tea.localhost:3998" && u.pathname === "/");
+  await page.goto("http://e2e-tea.localhost:3998/audience?q=buyer10%40example.com");
+  await expect(page.getByText("buyer10@example.com")).toHaveCount(0);
+
+  // Its settings: its own address, and its own team
+  await page.goto("http://e2e-tea.localhost:3998/settings");
+  await expect(page.getByRole("region", { name: "Address" }).getByLabel("Links use")).toHaveValue("http://e2e-tea.localhost:3998");
+  await expect(page.getByRole("region", { name: "Team" }).getByText(OWNER.email)).toBeVisible();
+
+  // The switcher leads back to the main workspace
+  await page.getByText("E2E Tea", { exact: true }).first().click();
+  await page.getByRole("link", { name: "Main workspace" }).click();
+  await page.waitForURL((u) => u.host === "localhost:3998");
+  await page.goto("/audience?q=buyer10%40example.com");
+  await expect(page.getByText("buyer10@example.com").first()).toBeVisible();
+
+  // A subdomain nobody has is not the main workspace
+  const res = await page.goto("http://nobody.localhost:3998/sign-in");
+  expect(res?.status()).toBeGreaterThanOrEqual(400);
+});

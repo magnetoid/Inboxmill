@@ -1,4 +1,6 @@
-import { getBoss, JOBS, stopBoss } from "@/lib/queue";
+import { bossFor, JOBS, stopBoss } from "@/lib/queue";
+import { currentWorkspace, defaultWorkspace, runInWorkspace, type Workspace } from "@/lib/workspace/context";
+import { checkPendingDomains, freshWorkspace, readyWorkspaces } from "@/lib/workspace/service";
 import { recheckDue } from "@/lib/domains/service";
 import { runImport } from "@/lib/contacts/import";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
@@ -46,18 +48,20 @@ export const handlers: Handlers = {
   [JOBS.recover]: async () => minuteRound(),
 };
 
-/** Starts processing jobs. Returns a function that stops cleanly. */
-export async function startWorker(opts: { pollSeconds?: number } = {}) {
-  const boss = await getBoss();
+/** Starts processing one workspace's jobs, each inside that workspace. Returns a function that stops it. */
+async function serve(ws: Workspace, pollSeconds: number): Promise<() => Promise<void>> {
+  const boss = await bossFor(ws.database);
   for (const [name, fn] of Object.entries(handlers)) {
     if (!fn) continue;
-    await boss.work<Record<string, string>>(name, { pollingIntervalSeconds: opts.pollSeconds ?? 2 }, async (jobs) => {
+    await boss.work<Record<string, string>>(name, { pollingIntervalSeconds: pollSeconds }, async (jobs) => {
       for (const job of jobs) {
         try {
-          await fn(job.data);
+          // Read again for each job: the workspace may have moved to its own domain since the worker started.
+          const now = await freshWorkspace(ws);
+          await runInWorkspace(now, () => fn(job.data));
         } catch (e) {
           // The queue tries again by itself, but says nothing; without this line the reason is lost.
-          console.error(`[worker] ${name} failed`, e);
+          console.error(`[worker] ${ws.slug ?? "default"} ${name} failed`, e);
           throw e;
         }
       }
@@ -66,6 +70,32 @@ export async function startWorker(opts: { pollSeconds?: number } = {}) {
   await boss.schedule(JOBS.recover, "* * * * *");
   return async () => {
     for (const name of Object.keys(handlers)) await boss.offWork(name).catch(() => {});
+  };
+}
+
+/**
+ * Starts processing jobs for every workspace: the default one, every ready one, and each new one
+ * within a minute of being made. Returns a function that stops cleanly.
+ */
+export async function startWorker(opts: { pollSeconds?: number; findEverySeconds?: number } = {}) {
+  const pollSeconds = opts.pollSeconds ?? 2;
+  const served = new Map<string, () => Promise<void>>();
+  const find = async () => {
+    for (const ws of [defaultWorkspace(), ...(await readyWorkspaces())]) {
+      const key = ws.database ?? "";
+      if (served.has(key)) continue;
+      try {
+        served.set(key, await serve(ws, pollSeconds));
+      } catch (e) {
+        console.error(`[worker] could not start the queue of ${ws.slug ?? "the default workspace"}`, e);
+      }
+    }
+  };
+  await find();
+  const timer = setInterval(() => void find().catch((e) => console.error("[worker] looking for new workspaces failed", e)), (opts.findEverySeconds ?? 60) * 1000);
+  return async () => {
+    clearInterval(timer);
+    for (const stop of served.values()) await stop();
     await stopBoss();
   };
 }
@@ -91,6 +121,8 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   await deliverConfirms();
   // Whatever a webhook missed is picked up every 15 minutes.
   if (now.getUTCMinutes() % 15 === 0 && (await getShop())) await enqueue(JOBS.shopSync, {}).catch(() => {});
+  // Workspace domains waiting for their DNS record, every ten minutes. Kept in the control database, so only the main workspace's round looks.
+  if (now.getUTCMinutes() % 10 === 7 && !(await currentWorkspace()).id) await checkPendingDomains().catch((e) => console.error("[workspaces] domain checks failed", e instanceof Error ? e.message : e));
   // Sending domains are checked again once a day, a few each hour.
   if (now.getUTCMinutes() === 30) await recheckDue().catch((e) => console.error("[domains] check failed", e instanceof Error ? e.message : e));
   // Abandoned carts and browsing, and dates, every 15 minutes: a few minutes after each shop check, so a fresh order counts.

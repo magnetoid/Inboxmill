@@ -1,3 +1,4 @@
+import { currentWorkspace } from "@/lib/workspace/context";
 import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { siteEvents, visitors, type SiteProduct } from "@/db/schema";
@@ -88,16 +89,20 @@ export async function identifyByToken(visitorId: string, token: unknown): Promis
   }
 }
 
-let hostsCache: { at: number; hosts: string[]; last: Date | null } | null = null;
+/** Per workspace database. */
+const hostsCache = new Map<string, { at: number; hosts: string[]; last: Date | null }>();
 /** Which of the owner's sites the script has been seen on in the last 30 days. Cached for a minute. */
 export async function siteSeen(fresh = process.env.NODE_ENV === "test"): Promise<{ hosts: string[]; last: Date | null }> {
-  if (!fresh && hostsCache && Date.now() - hostsCache.at < 60_000) return hostsCache;
+  const key = (await currentWorkspace()).database ?? "";
+  const hit = hostsCache.get(key);
+  if (!fresh && hit && Date.now() - hit.at < 60_000) return hit;
   const r = await db.execute<{ host: string; last: Date }>(
     sql`select substring(url from '^https?://([^/]+)') as host, max(created_at) as last from site_events where created_at > now() - interval '30 days' group by 1 order by 2 desc limit 20`,
   );
   const own = await listSites();
-  hostsCache = { at: Date.now(), hosts: r.rows.map((x) => x.host).filter((h) => own.includes(h)), last: r.rows[0] ? new Date(r.rows[0].last) : null };
-  return hostsCache;
+  const seen = { at: Date.now(), hosts: r.rows.map((x) => x.host).filter((h) => own.includes(h)), last: r.rows[0] ? new Date(r.rows[0].last) : null };
+  hostsCache.set(key, seen);
+  return seen;
 }
 
 /** Adds the visitor token to a link from an email, but only when the link leads to one of the owner's own sites. */

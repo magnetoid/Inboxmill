@@ -6,6 +6,7 @@ import { Thumb } from "@/components/media-picker";
 import { fingerprint, openApproval } from "@/lib/approvals";
 import { quietZone } from "@/lib/channels/settings";
 import { toView } from "@/lib/media/service";
+import { baseUrl } from "@/lib/workspace/context";
 import { adAccounts, boostsOf, GOALS } from "@/lib/social/boosts";
 import { metricsOf } from "@/lib/social/metrics";
 import { fullText, PLATFORMS, platformLabel } from "@/lib/social/platforms";
@@ -19,6 +20,7 @@ import { Decision, RetryButton, Unschedule } from "./buttons";
 export default async function SocialPost({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("view");
   const { id } = await params;
+  const base = await baseUrl();
   if (!z.uuid().safeParse(id).success) notFound();
   const [p, zone] = await Promise.all([getPost(id), quietZone()]);
   if (!p) notFound();
@@ -55,7 +57,7 @@ export default async function SocialPost({ params }: { params: Promise<{ id: str
               {p.media.map((m) => (
                 <li key={m.id} className="w-36">
                   <a href={`/m/${m.id}/${m.filename}`} target="_blank" rel="noreferrer" className="block">
-                    <span className="block h-36 overflow-hidden rounded-lg border border-line bg-mist"><Thumb m={toView(m)} /></span>
+                    <span className="block h-36 overflow-hidden rounded-lg border border-line bg-mist"><Thumb m={toView(base)(m)} /></span>
                     <span className="block truncate text-xs text-muted">{m.filename}</span>
                   </a>
                 </li>

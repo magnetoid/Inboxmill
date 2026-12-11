@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { currentWorkspace } from "@/lib/workspace/context";
 import { open } from "node:fs/promises";
 import { imageSizeFromFile } from "image-size/fromFile";
 import { desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, media, settings, socialPosts, templates } from "@/db/schema";
-import { publicUrl } from "@/lib/public-ref";
 import { pathOf, removeFile, TooLarge, writeFile } from "./storage";
 
 export type Media = typeof media.$inferSelect;
@@ -45,14 +45,16 @@ const cleanName = (raw: string, ext: string) => {
   return `${base}.${ext}`;
 };
 
-export const mediaUrl = (m: Pick<Media, "id" | "filename">) => publicUrl(`/m/${m.id}/${m.filename}`);
-export const toView = (m: Media): MediaView => ({ id: m.id, kind: m.kind, filename: m.filename, mime: m.mime, size: m.size, width: m.width, height: m.height, alt: m.alt, url: mediaUrl(m) });
+/** The public address of a file, under `base` (the workspace's base URL, from baseUrl()). */
+export const mediaUrl = (m: Pick<Media, "id" | "filename">, base: string) => `${base}/m/${m.id}/${m.filename}`;
+export const toView = (base: string) => (m: Media): MediaView => ({ id: m.id, kind: m.kind, filename: m.filename, mime: m.mime, size: m.size, width: m.width, height: m.height, alt: m.alt, url: mediaUrl(m, base) });
 
 export async function saveUpload(input: { filename: string; type: string; body: ReadableStream<Uint8Array> }): Promise<{ ok: true; media: Media } | { ok: false; error: string }> {
   const claimed = TYPES[input.type];
   if (!claimed) return { ok: false, error: NOT_ACCEPTED };
   const id = randomUUID();
-  const key = `${id}.${claimed.ext}`;
+  const ws = await currentWorkspace();
+  const key = `${ws.slug ? `${ws.slug}/` : ""}${id}.${claimed.ext}`;
   let size: number;
   try {
     size = await writeFile(key, input.body, claimed.max);

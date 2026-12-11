@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
-import { env } from "@/lib/env";
+import { baseUrl } from "@/lib/workspace/context";
 import { requireUser } from "@/lib/session";
 import { formStats, siteSeen } from "@/lib/site/events";
 import { listSites } from "@/lib/site/sites";
@@ -21,7 +21,7 @@ export default async function Forms() {
         lead="Popups, slide-ins, bars and signup boxes on your shop's site that turn visitors into contacts."
         actions={
           <>
-            <InstallButton appUrl={env.APP_URL} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
+            <InstallButton appUrl={await baseUrl()} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
             <NewFormButton />
           </>
         }

@@ -197,7 +197,7 @@ describe("bounce and complaint reports", () => {
     await saveProvider({ kind: "postmark", serverToken: "t", messageStream: "broadcast", ...sender });
     const hard = await seed("pm-1");
     const soft = await seed("pm-2", "bo@example.com");
-    const url = mailHookUrl("postmark");
+    const url = (await mailHookUrl("postmark"));
     const bounce = { RecordType: "Bounce", ID: 42, Type: "HardBounce", MessageID: "pm-1", Email: "ana@example.com", Description: "No such user", Inactive: true };
     expect((await post(url, bounce)).status).toBe(200);
     expect((await post(url, bounce)).status).toBe(200);
@@ -213,20 +213,20 @@ describe("bounce and complaint reports", () => {
     const { contact, send } = await seed("pm-9");
     await db.update(sends).set({ status: "handing", handedAt: new Date(), providerMessageId: null }).where(eq(sends.id, send.id));
     const bounce = { RecordType: "Bounce", ID: 90, Type: "HardBounce", MessageID: "pm-9", Email: "ana@example.com", Inactive: true };
-    const early = await post(mailHookUrl("postmark"), bounce);
+    const early = await post((await mailHookUrl("postmark")), bounce);
     expect(early.status).toBe(503);
     expect(await status(contact.id)).toBe("subscribed");
     await db.update(sends).set({ status: "sent", providerMessageId: "pm-9" }).where(eq(sends.id, send.id));
-    expect((await post(mailHookUrl("postmark"), bounce)).status).toBe(200);
+    expect((await post((await mailHookUrl("postmark")), bounce)).status).toBe(200);
     expect(await status(contact.id)).toBe("bounced");
     // A report about an email we never sent is accepted and dropped, not asked for again.
-    expect((await post(mailHookUrl("postmark"), { ...bounce, ID: 91, MessageID: "elsewhere", Email: "zed@example.com" })).status).toBe(200);
+    expect((await post((await mailHookUrl("postmark")), { ...bounce, ID: 91, MessageID: "elsewhere", Email: "zed@example.com" })).status).toBe(200);
   });
 
   it("Resend: a complaint unsubscribes for good", async () => {
     await saveProvider({ kind: "resend", apiKey: "k", ...sender });
     const s = await seed("re-1");
-    expect((await post(mailHookUrl("resend"), { type: "email.complained", data: { email_id: "re-1", to: ["ana@example.com"] } }, { "svix-id": "msg_1" })).status).toBe(200);
+    expect((await post((await mailHookUrl("resend")), { type: "email.complained", data: { email_id: "re-1", to: ["ana@example.com"] } }, { "svix-id": "msg_1" })).status).toBe(200);
     expect(await status(s.contact.id)).toBe("complained");
   });
 
@@ -234,7 +234,7 @@ describe("bounce and complaint reports", () => {
     await saveProvider({ kind: "mailgun", domain: "mg.example.com", region: "us", apiKey: "k", ...sender });
     const s = await seed("mg-1@mg.example.com");
     const body = { signature: {}, "event-data": { id: "ev-1", event: "failed", severity: "permanent", recipient: "ana@example.com", message: { headers: { "message-id": "mg-1@mg.example.com" } }, "delivery-status": { description: "No mailbox" } } };
-    expect((await post(mailHookUrl("mailgun"), body)).status).toBe(200);
+    expect((await post((await mailHookUrl("mailgun")), body)).status).toBe(200);
     expect(await status(s.contact.id)).toBe("bounced");
   });
 
@@ -247,7 +247,7 @@ describe("bounce and complaint reports", () => {
       { email: "bo@example.com", event: "spamreport", sg_event_id: "e2", sg_message_id: "sg-2.filter0001.2.0" },
       { email: "bo@example.com", event: "delivered", sg_event_id: "e3", sg_message_id: "sg-2.filter0001.2.0" },
     ];
-    expect((await post(mailHookUrl("sendgrid"), body)).status).toBe(200);
+    expect((await post((await mailHookUrl("sendgrid")), body)).status).toBe(200);
     expect([await status(a.contact.id), await status(b.contact.id)]).toEqual(["bounced", "complained"]);
   });
 
@@ -255,15 +255,15 @@ describe("bounce and complaint reports", () => {
     await saveProvider({ kind: "postmark", serverToken: "t", messageStream: "broadcast", ...sender });
     const s = await seed("pm-1");
     const bounce = { RecordType: "Bounce", ID: 1, Type: "HardBounce", MessageID: "pm-1", Email: "ana@example.com" };
-    expect((await post(mailHookUrl("postmark").replace(/[^/]+$/, "wrong-token-wrong-token-wrong-tok"), bounce)).status).toBe(404);
-    expect((await post(mailHookUrl("resend"), bounce)).status).toBe(404);
+    expect((await post((await mailHookUrl("postmark")).replace(/[^/]+$/, "wrong-token-wrong-token-wrong-tok"), bounce)).status).toBe(404);
+    expect((await post((await mailHookUrl("resend")), bounce)).status).toBe(404);
     expect(await status(s.contact.id)).toBe("subscribed");
   });
 
   it("a made-up report about an email we never sent changes nothing", async () => {
     await saveProvider({ kind: "postmark", serverToken: "t", messageStream: "broadcast", ...sender });
     const s = await seed("pm-1");
-    expect((await post(mailHookUrl("postmark"), { RecordType: "Bounce", ID: 9, Type: "HardBounce", MessageID: "pm-other", Email: "ana@example.com" })).status).toBe(200);
+    expect((await post((await mailHookUrl("postmark")), { RecordType: "Bounce", ID: 9, Type: "HardBounce", MessageID: "pm-other", Email: "ana@example.com" })).status).toBe(200);
     expect(await status(s.contact.id)).toBe("subscribed");
   });
 });
