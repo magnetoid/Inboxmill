@@ -45,7 +45,12 @@ export interface ShopConnector {
     verify(raw: string, headers: Headers, secret: string): boolean;
     parse(headers: Headers, body: unknown, k: ShopKeys): Change;
   };
+  /** Makes one discount code in the shop. Throws a ShopError in words the owner can act on. */
+  createCoupon?(k: ShopKeys, c: NewCoupon): Promise<void>;
 }
+
+/** A discount code: a percentage or a fixed amount off the whole order, once per customer, until `expiresAt` (null: no end). */
+export type NewCoupon = { code: string; type: "percent" | "fixed"; amount: number; expiresAt: Date | null; title: string };
 
 /** A problem talking to the shop, in words the owner can act on. */
 export class ShopError extends Error {}

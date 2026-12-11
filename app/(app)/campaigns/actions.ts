@@ -1,5 +1,5 @@
 "use server";
-import type { AbTest } from "@/db/schema";
+import type { CouponSettings, AbTest } from "@/db/schema";
 import { countCampaignRecipients } from "@/lib/campaigns/audience";
 
 import { approveRequest, declineRequest } from "@/lib/campaigns/approval";
@@ -27,7 +27,7 @@ export async function newCampaignAction(name: string, channel: "email" | "sms" |
   return { id: c.id };
 }
 
-export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null };
+export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null; coupon?: CouponSettings | null };
 
 export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ ok: true } | { error: string }> {
   await requireOwner();

@@ -6,7 +6,7 @@ import { campaigns, contacts, sends, user } from "@/db/schema";
 import { countRecipients } from "@/lib/contacts/filter";
 import { COMPLAINED_LOCKED, getContact, INVALID_EMAIL, normalizeEmail, setStatus, setTags, updateContactDetails, upsertContact } from "@/lib/contacts/service";
 import { upsertSavedFilter, getSavedFilter } from "@/lib/contacts/saved-filters";
-import { ALREADY_SENT, FLOW_EMAIL_OWNER_ONLY, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
+import { ALREADY_SENT, COUPON_INVALID, COUPON_MADE, FLOW_EMAIL_OWNER_ONLY, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
 import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
 import { parseBlocks } from "@/lib/email/blocks";
@@ -18,7 +18,7 @@ import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/cons
 import { noteAgentChange } from "@/lib/flows/service";
 
 /** Messages the app's own functions raise that are written for people, so an agent may see them as they are. */
-const PLAIN = new Set([FLOW_EMAIL_OWNER_ONLY, INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, "This campaign no longer exists.", "Contact not found."]);
+const PLAIN = new Set([FLOW_EMAIL_OWNER_ONLY, INVALID_EMAIL, COMPLAINED_LOCKED, WAITING, ALREADY_SENT, DRAFT_ONLY, NO_PROVIDER, COUPON_INVALID, COUPON_MADE, "This campaign no longer exists.", "Contact not found."]);
 async function plain<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
@@ -223,7 +223,8 @@ export const prepareTools = [
     description:
       "Changes a draft, or the email of a flow that is not live: name, subject, preview text, content and audience. Content is either blocks (mode \"blocks\") or your own HTML (mode \"html\", which must contain {{unsubscribe_url}}). " +
       "filter: null means everyone subscribed. text is the message of an SMS or WhatsApp campaign (at most 1,600 characters, personal fields allowed). topic_id (from list_topics) leaves out people who said no to that topic; null removes it. " +
-      "ab_test tests a second subject line: test_percent (10-50) of people get A or B, and after wait_hours (1-48) the rest get the one with more opens or clicks; null turns it off. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
+      "ab_test tests a second subject line: test_percent (10-50) of people get A or B, and after wait_hours (1-48) the rest get the one with more opens or clicks; null turns it off. " +
+      "coupon adds a discount code that {{coupon}} shows: type \"percent\" or \"fixed\", amount, days valid; the code is made in the WooCommerce or Shopify shop only when the owner starts or approves the sending; null removes it. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
     access: "prepare",
     input: {
       id: idArg("campaign"),
@@ -246,6 +247,7 @@ export const prepareTools = [
         })
         .nullable()
         .optional(),
+      coupon: z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365) }).nullable().optional(),
     },
     summary: (a) => `campaign ${a.id}: ${Object.keys(a).filter((k) => k !== "id" && (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
     async run(a, key) {
@@ -264,6 +266,7 @@ export const prepareTools = [
             filter,
             text: a.text,
             topicId: a.topic_id,
+            coupon: a.coupon,
             abTest:
               a.ab_test === undefined
                 ? undefined

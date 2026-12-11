@@ -120,6 +120,17 @@ export const woocommerce: ShopConnector = {
       return { item: kind === "products" ? wooProductOf(row) : wooOrderOf(row), modified };
     });
   },
+  async createCoupon(k, c) {
+    await wooClient(k).post("/coupons", {
+      code: c.code,
+      discount_type: c.type === "percent" ? "percent" : "fixed_cart",
+      amount: String(c.amount),
+      usage_limit_per_user: 1,
+      // In UTC: a plain date_expires is read in the shop's own time zone.
+      ...(c.expiresAt ? { date_expires_gmt: c.expiresAt.toISOString().slice(0, 19) } : {}),
+      description: c.title,
+    });
+  },
   webhooks: {
     async register(k, url, secret) {
       const woo = wooClient(k);

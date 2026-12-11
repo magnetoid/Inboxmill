@@ -202,6 +202,28 @@ export const shopify: ShopConnector = {
     for (const n of p.nodes) nodes.push(kind === "orders" ? await withAllLines(k, n) : n);
     return nodes.map((n) => ({ item: kind === "products" ? productFromGraph(n, k) : orderFromGraph(n), modified: typeof n.updatedAt === "string" ? n.updatedAt : "" }));
   },
+  async createCoupon(k, c) {
+    const value = c.type === "percent" ? { percentage: c.amount / 100 } : { discountAmount: { amount: c.amount.toFixed(2), appliesOnEachItem: false } };
+    let r: { discountCodeBasicCreate?: { userErrors?: { message?: string }[] } };
+    try {
+      r = await gql(k, `mutation($basicCodeDiscount: DiscountCodeBasicInput!) { discountCodeBasicCreate(basicCodeDiscount: $basicCodeDiscount) { codeDiscountNode { id } userErrors { field message } } }`, {
+        basicCodeDiscount: {
+          title: c.title,
+          code: c.code,
+          startsAt: new Date().toISOString(),
+          endsAt: c.expiresAt ? c.expiresAt.toISOString() : null,
+          context: { all: "ALL" },
+          customerGets: { value, items: { all: true } },
+          appliesOncePerCustomer: true,
+        },
+      });
+    } catch (e) {
+      if (e instanceof ShopError && e.message === NO_ACCESS) throw new ShopError("Shopify refused to make the discount code. Give the app the write_discounts access scope, release a new version, and try again.");
+      throw e;
+    }
+    const err = r.discountCodeBasicCreate?.userErrors?.[0];
+    if (err) throw new ShopError(`Shopify did not make the discount code: ${String(err.message ?? "unknown").slice(0, 200)}`);
+  },
   webhooks: {
     async register(k, url) {
       try {

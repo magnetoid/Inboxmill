@@ -1,4 +1,4 @@
-export type MergeContact = { email: string; firstName?: string | null; lastName?: string | null; fields: Record<string, string> };
+export type MergeContact = { email: string; firstName?: string | null; lastName?: string | null; fields: Record<string, string>; coupon?: string | null };
 
 const TAG = /\{\{\s*([\w.-]+)\s*(?:\|([^}]*))?\}\}/g;
 
@@ -9,6 +9,7 @@ function lookup(name: string, c: MergeContact): string | null | undefined {
   if (name === "first_name") return c.firstName;
   if (name === "last_name") return c.lastName;
   if (name === "email") return c.email;
+  if (name === "coupon") return c.coupon;
   if (name.startsWith("fields.")) return c.fields[name.slice(7)];
   return undefined;
 }
@@ -22,7 +23,9 @@ export function applyMerge(template: string, contact: MergeContact, escape: "htm
   });
 }
 
-const OWN_TAGS = new Set(["unsubscribe_url"]);
+const OWN_TAGS = new Set(["unsubscribe_url", "coupon"]);
+/** What {{coupon}} shows before the real code is made. */
+export const SAMPLE_COUPON = "SAMPLE-CODE";
 
 /**
  * The personal fields a subject and body use, and which of them sit inside a link address.
@@ -37,4 +40,4 @@ export function personalFields(subject: string, html: string): { used: string[];
 
 /** An email as the sample person, Alex, would get it. */
 export const sampleHtml = (html: string): string =>
-  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} }, "html");
+  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON }, "html");

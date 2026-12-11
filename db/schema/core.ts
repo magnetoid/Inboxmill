@@ -7,7 +7,7 @@ import { connections } from "./connections";
 export const contactStatus = pgEnum("contact_status", ["subscribed", "unsubscribed", "bounced", "complained", "pending"]);
 export const formKind = pgEnum("form_kind", ["popup", "slide_in", "bar", "embedded"]);
 export const formStatus = pgEnum("form_status", ["draft", "live", "paused"]);
-export const siteEventKind = pgEnum("site_event_kind", ["page_view", "product_view", "form_view", "form_submit"]);
+export const siteEventKind = pgEnum("site_event_kind", ["page_view", "product_view", "form_view", "form_submit", "add_to_cart", "checkout"]);
 export const suppressionReason = pgEnum("suppression_reason", ["unsubscribed", "bounced", "complained"]);
 export const providerKind = pgEnum("provider_kind", ["smtp", "ses"]);
 export const campaignMode = pgEnum("campaign_mode", ["blocks", "html"]);
@@ -128,6 +128,7 @@ export const topicOptouts = pgTable(
 );
 
 /** An A/B test of the subject line. A goes with the campaign's own subject. */
+export type CouponSettings = { type: "percent" | "fixed"; amount: number; days: number };
 export type AbTest = { subjectB: string; previewTextB: string; testPercent: number; waitHours: number; metric: "opens" | "clicks" };
 
 /** A flow sends by itself when something happens. Trigger and steps are described in lib/flows/types.ts. */
@@ -180,18 +181,26 @@ export const campaigns = pgTable("campaigns", {
   /** "a" or "b", once the test group has decided. */
   abWinner: text("ab_winner"),
   abDecidedAt: ts("ab_decided_at"),
+  /** A discount code made in the shop when sending starts; shown by {{coupon}}. */
+  coupon: jsonb("coupon").$type<CouponSettings>(),
+  couponCode: text("coupon_code"),
+  couponMadeAt: ts("coupon_made_at"),
   createdAt: createdAt(),
 });
 
-/** One person's way through one flow. A person goes through a flow once. */
+/** One person's way through one flow. A person goes through a flow once for each occasion (entry key). */
 export const flowRuns = pgTable(
   "flow_runs",
   {
     id: id(),
     flowId: uuid("flow_id").notNull().references(() => flows.id, { onDelete: "cascade" }),
     contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
-    /** Which step comes next, counted from 0. */
+    /** How many steps the person has passed. Runs from before branches also used it as the place of the next step. */
     step: integer("step").notNull().default(0),
+    /** The id of the step that comes next; "" at the end; null for a run that has not moved since branches came. */
+    stepId: text("step_id"),
+    /** What brought the person in this time: "" for triggers that happen once, otherwise a cart, a day, a year or an event. */
+    entryKey: text("entry_key").notNull().default(""),
     /** waiting, done or left */
     status: text("status").notNull().default("waiting"),
     reason: text("reason"),
@@ -200,7 +209,9 @@ export const flowRuns = pgTable(
     heldUntil: ts("held_until"),
     enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("flow_runs_once").on(t.flowId, t.contactId), index("flow_runs_due").on(t.status, t.nextAt), index("flow_runs_contact").on(t.contactId)],
+  (t) => [uniqueIndex("flow_runs_entry").on(t.flowId, t.contactId, t.entryKey),
+    // Nobody is in the same flow twice at the same time, even when two events arrive at once.
+    uniqueIndex("flow_runs_one_waiting").on(t.flowId, t.contactId).where(sql`status = 'waiting'`), index("flow_runs_due").on(t.status, t.nextAt), index("flow_runs_contact").on(t.contactId)],
 );
 
 export const suppressions = pgTable("suppressions", {
@@ -257,9 +268,11 @@ export const sends = pgTable(
     /** Where an SMS or WhatsApp campaign goes. */
     phone: text("phone"),
     createdAt: createdAt(),
+    /** A flow email that a person may get again for a new occasion (a cart, a year, an event): the run's entry key. "" otherwise. */
+    entryKey: text("entry_key").notNull().default(""),
   },
   (t) => [
-    uniqueIndex("sends_campaign_email").on(t.campaignId, t.email),
+    uniqueIndex("sends_campaign_email_entry").on(t.campaignId, t.email, t.entryKey),
     index("sends_campaign_status").on(t.campaignId, t.status, t.nextAttemptAt),
     index("sends_provider_message").on(t.providerMessageId),
     index("sends_contact").on(t.contactId),

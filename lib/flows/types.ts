@@ -1,7 +1,15 @@
 // Flow types, safe to import in browser code (no database imports).
 import type { Filter } from "@/lib/contacts/filter-types";
 
-export type Trigger = { type: "subscribed" } | { type: "tag_added"; tag: string } | { type: "order_placed" } | { type: "no_order"; days: number };
+export type Trigger =
+  | { type: "subscribed" }
+  | { type: "tag_added"; tag: string }
+  | { type: "order_placed" }
+  | { type: "no_order"; days: number }
+  | { type: "cart_abandoned"; hours: number }
+  | { type: "browse_abandoned"; hours: number }
+  | { type: "date"; field: string; daysBefore: number }
+  | { type: "event"; name: string };
 export type WaitUnit = "minutes" | "hours" | "days";
 export type Step =
   | { id: string; type: "wait"; amount: number; unit: WaitUnit }
@@ -9,8 +17,12 @@ export type Step =
   | { id: string; type: "sms"; text: string }
   | { id: string; type: "whatsapp"; text: string }
   | { id: string; type: "push"; title: string; text: string; url: string }
-  | { id: string; type: "check"; filter: Filter };
+  | { id: string; type: "check"; filter: Filter }
+  | { id: string; type: "split"; filter: Filter; yes: Step[]; no: Step[] };
 export type FlowStatus = "draft" | "live" | "paused";
+/** Triggers that may bring the same person in again, once for each new occasion. */
+export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event"];
+export const MAX_DEPTH = 3;
 
 export function describeTrigger(t: Trigger): string {
   switch (t.type) {
@@ -22,7 +34,59 @@ export function describeTrigger(t: Trigger): string {
       return "When someone places an order";
     case "no_order":
       return `When someone has not ordered for ${t.days} days`;
+    case "cart_abandoned":
+      return `When someone leaves items in their cart for ${t.hours} ${t.hours === 1 ? "hour" : "hours"}`;
+    case "browse_abandoned":
+      return `When someone looks at a product and does not buy within ${t.hours} ${t.hours === 1 ? "hour" : "hours"}`;
+    case "date": {
+      const what = t.field === "created_at" ? "the anniversary of signing up" : `the date in "${t.field}"`;
+      return t.daysBefore ? `${t.daysBefore} ${t.daysBefore === 1 ? "day" : "days"} before ${what}, every year` : `On ${what}, every year`;
+    }
+    case "event":
+      return `When the event "${t.name}" happens`;
   }
 }
 
 export const waitMinutes = (s: { amount: number; unit: WaitUnit }) => s.amount * (s.unit === "minutes" ? 1 : s.unit === "hours" ? 60 : 1440);
+
+/** Every step, branches included, in reading order. */
+export function allSteps(steps: Step[]): Step[] {
+  return steps.flatMap((s) => (s.type === "split" ? [s, ...allSteps(s.yes), ...allSteps(s.no)] : [s]));
+}
+
+/** Where a step sits: the list it is in, its place there, and the lists around it, innermost first. */
+type Place = { list: Step[]; at: number }[];
+function placeOf(steps: Step[], id: string, outer: Place = []): Place | null {
+  for (const [at, s] of steps.entries()) {
+    const here = [{ list: steps, at }, ...outer];
+    if (s.id === id) return here;
+    if (s.type === "split") {
+      const found = placeOf(s.yes, id, here) ?? placeOf(s.no, id, here);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export const findStep = (steps: Step[], id: string): Step | null => {
+  const p = placeOf(steps, id);
+  return p ? p[0].list[p[0].at] : null;
+};
+
+/** The step that comes after this one: the next in its list, or, at the end of a branch, the step after the split. "" is the end. */
+export function stepAfter(steps: Step[], id: string): string | null {
+  const p = placeOf(steps, id);
+  if (!p) return null;
+  for (const { list, at } of p) {
+    const next = list[at + 1];
+    if (next) return next.id;
+  }
+  return "";
+}
+
+/** The first step of a list, or what follows the split once the branch is empty. */
+export function firstOf(steps: Step[], branch: Step[], splitId: string): string {
+  return branch[0]?.id ?? stepAfter(steps, splitId) ?? "";
+}
+
+export const depthOf = (steps: Step[]): number => Math.max(0, ...steps.map((s) => (s.type === "split" ? 1 + Math.max(depthOf(s.yes), depthOf(s.no)) : 0)));

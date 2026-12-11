@@ -8,6 +8,7 @@ import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings"
 import { sendText, STOPPED } from "@/lib/channels/twilio";
 import { withdrawByPhone } from "@/lib/channels/consent";
 import { applyMerge } from "@/lib/email/merge";
+import { ensureCoupon } from "./coupons";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
@@ -57,9 +58,12 @@ export async function closeFlowEmails(flowId: string): Promise<void> {
   await db.update(campaigns).set({ status: "draft" }).where(and(eq(campaigns.flowId, flowId), inArray(campaigns.status, ["sending", "paused"])));
 }
 
-/** Adds one person to a flow's email. A person gets each flow email once, however often this is called. */
-export async function queueFlowEmail(campaignId: string, contact: { id: string; email: string }): Promise<void> {
-  const r = await db.insert(sends).values({ campaignId, contactId: contact.id, email: contact.email }).onConflictDoNothing().returning({ id: sends.id });
+/**
+ * Adds one person to a flow's email. A person gets each flow email once for each occasion (`entryKey`: "" for
+ * flows a person goes through once), however often this is called.
+ */
+export async function queueFlowEmail(campaignId: string, contact: { id: string; email: string }, entryKey = ""): Promise<void> {
+  const r = await db.insert(sends).values({ campaignId, contactId: contact.id, email: contact.email, entryKey }).onConflictDoNothing().returning({ id: sends.id });
   if (r.length) await enqueueSend(campaignId);
 }
 
@@ -163,6 +167,10 @@ export async function startCampaign(
   const seen = opts.seen;
   // The content read above is the content of this request only if it is still the request the owner saw.
   if (seen && c.requestedAt?.getTime() !== seen.requestedAt.getTime()) return { ok: false, error: REQUEST_CHANGED };
+  // The discount code is made now, the owner's start or approval being the yes to it. Nothing is sent if the shop says no.
+  const coupon = await ensureCoupon(id, opts.at);
+  if (!coupon.ok) return coupon;
+  if (coupon.code) c.couponCode = coupon.code;
   try {
     return await claimAndQueue(id, c, from, ready.recipients, opts);
   } catch (e) {
@@ -382,7 +390,7 @@ async function sendLoop(
 
       const email = prepareForRecipient({
         ...version(row.variant),
-        contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string> },
+        contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode },
         sendId: row.id,
         linkIds,
       });
@@ -527,7 +535,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
         await db.update(sends).set({ status: "skipped" }).where(mine);
         continue;
       }
-      const body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string> }, "none");
+      const body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: c.couponCode }, "none");
       const [handing] = await db.update(sends).set({ status: "handing", handedAt: new Date() }).where(and(mine, going)).returning({ id: sends.id });
       if (!handing) {
         const [s] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, id));

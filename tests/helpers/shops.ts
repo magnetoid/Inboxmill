@@ -55,6 +55,7 @@ export async function startFakeShopify(opts: { products?: ReturnType<typeof shop
     products: opts.products ?? [],
     orders: opts.orders ?? [],
     webhooks: [] as { topic: string; uri: string }[],
+    discounts: [] as Record<string, unknown>[],
     tokens: 0,
     queries: [] as string[],
     denyWebhooks: false,
@@ -80,6 +81,11 @@ export async function startFakeShopify(opts: { products?: ReturnType<typeof shop
       if (state.webhooks.some((w) => w.topic === topic && w.uri === sub.uri)) return json(res, 200, { data: { webhookSubscriptionCreate: { webhookSubscription: null, userErrors: [{ field: ["uri"], message: "Address for this topic has already been taken" }] } } });
       state.webhooks.push({ topic, uri: sub.uri });
       return json(res, 200, { data: { webhookSubscriptionCreate: { webhookSubscription: { id: `gid://shopify/WebhookSubscription/${state.webhooks.length}` }, userErrors: [] } } });
+    }
+    if (/discountCodeBasicCreate/.test(query)) {
+      const d = variables.basicCodeDiscount as Record<string, unknown>;
+      state.discounts.push(d);
+      return json(res, 200, { data: { discountCodeBasicCreate: { codeDiscountNode: { id: `gid://shopify/DiscountCodeNode/${state.discounts.length}` }, userErrors: [] } } });
     }
     // Line items are a connection of their own: an order's items come a page at a time, like Shopify's.
     const linePage = (items: unknown[], first: number, after: unknown) => {

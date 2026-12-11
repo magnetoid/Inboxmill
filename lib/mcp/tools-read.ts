@@ -1,7 +1,17 @@
 import { listTopics } from "@/lib/contacts/topics";
 import { z } from "zod";
 import { getFlow, listFlows } from "@/lib/flows/service";
-import { describeTrigger } from "@/lib/flows/types";
+import { describeTrigger, type Step } from "@/lib/flows/types";
+
+/** Every step carries its id: passing the steps back to update_flow with their ids keeps each waiting person's place. */
+function readStepOut(s: Step): Record<string, unknown> {
+  if (s.type === "wait") return { id: s.id, type: "wait", for: `${s.amount} ${s.unit}` };
+  if (s.type === "email") return { id: s.id, type: "email", campaign_id: s.campaignId };
+  if (s.type === "check") return { id: s.id, type: "continue only if", filter: describeFilter(s.filter) };
+  if (s.type === "split") return { id: s.id, type: "split", if: describeFilter(s.filter), yes: s.yes.map(readStepOut), no: s.no.map(readStepOut) };
+  if (s.type === "push") return { id: s.id, type: "push", title: s.title, text: s.text, url: s.url };
+  return { id: s.id, type: s.type, text: s.text };
+}
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { count, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -65,6 +75,7 @@ export const campaignOut = (c: Campaign) => ({
   channel: c.channel,
   text: c.channel === "email" ? undefined : c.text,
   topic_id: c.topicId ?? null,
+  coupon: c.coupon ? { ...c.coupon, code: c.couponCode ?? null } : null,
   ab_test: c.abTest ? { subject_b: c.abTest.subjectB, preview_text_b: c.abTest.previewTextB, test_percent: c.abTest.testPercent, wait_hours: c.abTest.waitHours, metric: c.abTest.metric, winner: c.abWinner ?? null } : null,
   audience: c.filter == null ? "Everyone subscribed" : "A filter",
   filter: c.filter ?? null,
@@ -353,9 +364,7 @@ export const readTools = [
         name: f.name,
         status: f.status,
         trigger: describeTrigger(f.trigger),
-        steps: f.steps.map((s) =>
-          s.type === "wait" ? { id: s.id, type: "wait", for: `${s.amount} ${s.unit}` } : s.type === "email" ? { type: "email", campaign_id: s.campaignId } : s.type === "check" ? { type: "continue only if", filter: describeFilter(s.filter) } : s.type === "push" ? { type: "push", title: s.title, text: s.text, url: s.url } : { type: s.type, text: s.text },
-        ),
+        steps: f.steps.map(readStepOut),
       };
     },
   }),

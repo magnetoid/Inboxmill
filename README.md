@@ -45,7 +45,7 @@ Email, SMS and WhatsApp, made in three steps: setup, design, review and send. Dr
 <td width="50%" valign="top">
 
 ### Flows
-Messages that send themselves: welcome, order follow-up, win-back. Steps for wait, email, SMS, WhatsApp, browser notification and conditions.
+Messages that send themselves: welcome, order follow-up, win-back, abandoned cart and browse, birthdays, your own events. Steps for wait, email, SMS, WhatsApp, browser notification, conditions and yes/no branches. Discount codes made in your shop.
 
 </td>
 </tr>
@@ -214,7 +214,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 | [Mail providers and sending domains](docs/mail-providers.md) | SMTP, Amazon SES, Postmark, Resend, Mailgun, SendGrid, bounce reports, DNS checks |
 | [Connecting your shop](docs/shop.md) | WooCommerce, Shopify, Vendure and Medusa, what counts as an order, revenue per campaign, segments |
 | [Campaigns](docs/campaigns.md) | The three steps, test sends, topics, A/B tests, SMS and WhatsApp campaigns, CSV export |
-| [Flows](docs/flows.md) | Triggers, steps, turning on and pausing |
+| [Flows](docs/flows.md) | Triggers, steps and branches, turning on and pausing |
 | [SMS, WhatsApp and browser notifications](docs/channels.md) | Twilio, consent per channel, quiet hours, web push |
 | [Forms and tracking on your site](docs/website.md) | The script tag, forms, cookies and consent, reverse proxies |
 | [Social posts](docs/social.md) | Zernio, channels, calendar, inbox, boosts |

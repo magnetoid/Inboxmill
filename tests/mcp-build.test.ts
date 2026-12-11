@@ -36,6 +36,30 @@ describe("an agent builds flows and forms, the owner switches them on", () => {
     expect(await db.select().from(flowRuns)).toHaveLength(0);
   });
 
+  it("builds an abandoned-cart flow with a split and a discount code, and nothing is made in the shop", async () => {
+    const agent = await agentWith();
+    const made = await call(agent, "create_flow", { name: "Cart", trigger: { type: "cart_abandoned", hours: 2 } });
+    expect(made.data.trigger).toBe("When someone leaves items in their cart for 2 hours");
+    const id = made.data.id as string;
+    const vip = { version: 1, match: "all", conditions: [{ type: "tag", op: "has", tag: "vip" }] };
+    const r = await call(agent, "update_flow", { id, steps: [{ type: "split", filter: vip, yes: [{ type: "email" }], no: [{ type: "wait", amount: 1, unit: "days" }, { type: "email" }] }] });
+    expect(r.ok).toBe(true);
+    const split = r.data.steps[0];
+    expect([split.type, split.yes.map((s: { type: string }) => s.type), split.no.map((s: { type: string }) => s.type)]).toEqual(["split", ["email"], ["wait", "email"]]);
+    const mail = await call(agent, "update_campaign", { id: split.yes[0].campaign_id, subject: "Your cart", blocks: [{ type: "text", text: "Use {{coupon}}" }], coupon: { type: "percent", amount: 10, days: 7 } });
+    expect(mail.ok).toBe(true);
+    expect(mail.data.coupon).toEqual({ type: "percent", amount: 10, days: 7, code: null });
+    // Reading the flow back gives every step its id, so passing the steps back keeps each person's place.
+    const read = await call(agent, "get_flow", { id });
+    const ids = (steps: { id?: string; yes?: unknown[]; no?: unknown[] }[]): (string | undefined)[] =>
+      steps.flatMap((s) => [s.id, ...ids((s.yes ?? []) as never), ...ids((s.no ?? []) as never)]);
+    expect(ids(read.data.steps)).toEqual(ids(r.data.steps));
+    expect(ids(read.data.steps).every(Boolean)).toBe(true);
+    const dated = await call(agent, "create_flow", { name: "Birthday", trigger: { type: "date", field: "birthday", days_before: 3 } });
+    expect(dated.data.trigger).toBe('3 days before the date in "birthday", every year');
+    expect((await getFlow(dated.data.id))!.trigger).toEqual({ type: "date", field: "birthday", daysBefore: 3 });
+  });
+
   it("has no way to switch a flow or a form on", async () => {
     const agent = await agentWith();
     const { tools } = await agent.listTools();

@@ -2,15 +2,16 @@ import Link from "next/link";
 import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { requireOwner } from "@/lib/session";
 import { listFlows } from "@/lib/flows/service";
-import { describeTrigger, type FlowStatus } from "@/lib/flows/types";
-import { listTagNames } from "@/lib/contacts/service";
+import { allSteps, describeTrigger, type FlowStatus, type Step } from "@/lib/flows/types";
+import { listFieldNames, listTagNames } from "@/lib/contacts/service";
 import { NewFlowButton } from "./flows-client";
 
 const statusLabel: Record<FlowStatus, [string, Tone]> = { live: ["Live", "leaf"], paused: ["Paused", "wheat"], draft: ["Draft", "grey"] };
 const int = (n: number) => n.toLocaleString("en-IE");
 const KINDS: Record<string, string> = { email: "email", sms: "SMS", whatsapp: "WhatsApp message", push: "notification" };
 
-function stepSummary(steps: { type: string }[]): string {
+function stepSummary(tree: Step[]): string {
+  const steps = allSteps(tree);
   const parts = Object.entries(KINDS).flatMap(([type, word]) => {
     const n = steps.filter((s) => s.type === type).length;
     return n ? [`${n} ${word}${n === 1 || word === "SMS" ? "" : "s"}`] : [];
@@ -20,10 +21,10 @@ function stepSummary(steps: { type: string }[]): string {
 
 export default async function Flows() {
   await requireOwner();
-  const [flows, tags] = await Promise.all([listFlows(), listTagNames()]);
+  const [flows, tags, fields] = await Promise.all([listFlows(), listTagNames(), listFieldNames()]);
   return (
     <>
-      <PageHeader title="Flows" lead="Messages that send themselves when a shopper does something: subscribes, gets a tag, orders, or stops ordering." actions={<NewFlowButton tags={tags} />} />
+      <PageHeader title="Flows" lead="Messages that send themselves when a shopper does something: subscribes, gets a tag, orders, leaves a cart, or stops ordering." actions={<NewFlowButton tags={tags} fields={fields} />} />
       {flows.length ? (
         <Panel flush>
           <div className="overflow-x-auto">
@@ -64,7 +65,7 @@ export default async function Flows() {
             <p className="font-display text-lg font-semibold">No flows yet</p>
             <p className="mt-1 text-[13.5px] text-muted">Start with a welcome: when someone subscribes, wait a day, then send one email. You write it once and it goes to every new subscriber.</p>
             <div className="mt-4 inline-block">
-              <NewFlowButton tags={tags} />
+              <NewFlowButton tags={tags} fields={fields} />
             </div>
           </div>
         </div>

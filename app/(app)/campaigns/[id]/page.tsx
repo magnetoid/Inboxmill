@@ -18,6 +18,7 @@ import { requireOwner } from "@/lib/session";
 import { campaignHtml, getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
 import { campaignRevenue, money } from "@/lib/shop/stats";
 import { getShop } from "@/lib/shop/connection";
+import { describeCoupon } from "@/lib/campaigns/coupons";
 import { campaignStats, linkStats, listRecipients, OUTCOMES, type Outcome } from "@/lib/campaigns/stats";
 import { AutoRefresh, ResendUnconfirmed, StatusControls } from "./report-controls";
 
@@ -100,6 +101,15 @@ export default async function CampaignReport({ params, searchParams }: { params:
                     </dd>
                   </>
                 )}
+              </>
+            )}
+            {c.coupon && (
+              <>
+                <dt className="text-muted">Discount code</dt>
+                <dd className="font-medium">
+                  {describeCoupon(c.coupon)}, once per customer.{" "}
+                  {c.couponCode ? `The code ${c.couponCode} is in your shop.` : "Approving makes this code in your shop."}
+                </dd>
               </>
             )}
             {topic && (

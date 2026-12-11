@@ -7,6 +7,8 @@ import { getBrand } from "@/lib/email/brand";
 import { getFlow } from "@/lib/flows/service";
 import { Editor } from "./editor";
 import { listTopics } from "@/lib/contacts/topics";
+import { getShop } from "@/lib/shop/connection";
+import { shopConnector } from "@/lib/shop/connectors";
 
 export default async function EditCampaign({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ step?: string }> }) {
   const owner = await requireOwner();
@@ -15,7 +17,7 @@ export default async function EditCampaign({ params, searchParams }: { params: P
   const c = await getCampaign(id).catch(() => null);
   if (!c) notFound();
   if (c.status !== "draft" && c.status !== "scheduled") redirect(`/campaigns/${c.id}`);
-  const [saved, fields, brand, topics] = await Promise.all([listSavedFilters(), listFieldNames(), getBrand(), listTopics()]);
+  const [saved, fields, brand, topics, shop] = await Promise.all([listSavedFilters(), listFieldNames(), getBrand(), listTopics(), getShop()]);
   const flow = c.flowId ? await getFlow(c.flowId) : null;
   return (
     <>
@@ -25,7 +27,7 @@ export default async function EditCampaign({ params, searchParams }: { params: P
         </p>
       )}
     <Editor
-      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: (c.filter as never) ?? null, topicId: c.topicId, channel: (c.channel as "email" | "sms" | "whatsapp"), text: c.text, abTest: c.abTest }}
+      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: (c.filter as never) ?? null, topicId: c.topicId, channel: (c.channel as "email" | "sms" | "whatsapp"), text: c.text, abTest: c.abTest, coupon: c.coupon ?? null, couponCode: c.couponCode ?? null }}
       savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
       fields={fields}
       brand={brand}
@@ -33,6 +35,7 @@ export default async function EditCampaign({ params, searchParams }: { params: P
       ownerEmail={owner.email}
       topics={topics.map((t) => ({ id: t.id, name: t.name }))}
       initialStep={typeof step === "string" ? step : undefined}
+      couponShop={!shop ? "none" : shopConnector(shop.kind).createCoupon ? "ok" : "unsupported"}
     />
     </>
   );

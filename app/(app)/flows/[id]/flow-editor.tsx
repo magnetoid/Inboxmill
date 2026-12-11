@@ -3,14 +3,14 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Bell, Clock, Filter as FilterIcon, Flag, Mail, MessageCircle, MessageSquareText, Plus, Trash2, Zap } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Bell, Clock, Filter as FilterIcon, Flag, GitFork, Mail, MessageCircle, MessageSquareText, Plus, Trash2, Zap } from "lucide-react";
 import { Badge, type Tone } from "@/components/ui";
 import { FilterBuilder } from "@/components/filter-builder";
 import { describeFilter, emptyFilter, type Filter } from "@/lib/contacts/filter-types";
-import { describeTrigger, type FlowStatus, type Step, type Trigger } from "@/lib/flows/types";
+import { describeTrigger, MAX_DEPTH, type FlowStatus, type Step, type Trigger } from "@/lib/flows/types";
 import type { StepInput, StepStat } from "@/lib/flows/service";
 import { Dialog, field, primary, quiet } from "../../forms/forms-client";
-import { TriggerFields } from "../flows-client";
+import { onceOrAgain, TriggerFields } from "../flows-client";
 import { deleteFlowAction, flowStatusAction, saveFlowAction } from "../actions";
 
 type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null };
@@ -25,6 +25,7 @@ const kinds: Record<Kind, { icon: typeof Mail; chip: string; label: string; abou
   whatsapp: { icon: MessageCircle, chip: "bg-leaf-soft text-leaf", label: "WhatsApp", about: "Message people who agreed to WhatsApp." },
   push: { icon: Bell, chip: "bg-wheat-soft text-[#8a5d0c]", label: "Notification", about: "Notify the person's browser, if it agreed." },
   check: { icon: FilterIcon, chip: "bg-mist text-ink", label: "Condition", about: "Only matching people go on. The others leave." },
+  split: { icon: GitFork, chip: "bg-ink/10 text-ink", label: "Split", about: "Matching people take one branch, the others another." },
 };
 const blank: Record<Kind, () => StepInput> = {
   wait: () => ({ type: "wait", amount: 1, unit: "days" }),
@@ -33,7 +34,26 @@ const blank: Record<Kind, () => StepInput> = {
   whatsapp: () => ({ type: "whatsapp", text: "" }),
   push: () => ({ type: "push", title: "", text: "", url: "https://" }),
   check: () => ({ type: "check", filter: emptyFilter() }),
+  split: () => ({ type: "split", filter: emptyFilter(), yes: [], no: [] }),
 };
+
+/** Where a list of steps sits: the splits and branches that lead to it from the top list. */
+type Addr = { at: number; branch: "yes" | "no" }[];
+function listAt(steps: StepInput[], addr: Addr): StepInput[] {
+  let list = steps;
+  for (const { at, branch } of addr) {
+    const s = list[at];
+    list = s?.type === "split" ? s[branch] : [];
+  }
+  return list;
+}
+function withList(steps: StepInput[], addr: Addr, next: StepInput[]): StepInput[] {
+  if (!addr.length) return next;
+  const [{ at, branch }, ...rest] = addr;
+  return steps.map((s, i) => (i === at && s.type === "split" ? { ...s, [branch]: withList(s[branch], rest, next) } : s));
+}
+/** "Step 3", or "Step 2, yes branch, step 1" inside a branch. */
+const placeName = (addr: Addr, index: number) => [...addr.map((a, i) => `${i ? "step" : "Step"} ${a.at + 1}, ${a.branch} branch`), `${addr.length ? "step" : "Step"} ${index + 1}`].join(", ");
 const int = (n: number) => n.toLocaleString("en-IE");
 const short = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
@@ -51,6 +71,8 @@ function describe(step: Step, stat: StepStat | undefined): { title: string; sub:
       return { title: short(step.title), sub: short(step.text) };
     case "check":
       return { title: short(describeFilter(step.filter), 110), sub: "People who do not match leave the flow here." };
+    case "split":
+      return { title: short(describeFilter(step.filter), 110), sub: "Matching people take the yes branch, the others the no branch. Both then go on below." };
   }
 }
 
@@ -131,11 +153,15 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
         <p className="text-xs text-muted">Reaches the person&apos;s browsers that agreed to notifications on your site. People without one skip this step.</p>
       </div>
     );
-  if (draft.type !== "check") return null;
+  if (draft.type !== "check" && draft.type !== "split") return null;
   return (
     <div className="space-y-2">
       <FilterBuilder value={draft.filter as Filter} onChange={(f) => onChange({ ...draft, filter: f })} fields={fields} />
-      <p className="text-xs text-muted">Looked at when the person reaches this step. People who match go on; the others leave the flow.</p>
+      <p className="text-xs text-muted">
+        {draft.type === "check"
+          ? "Looked at when the person reaches this step. People who match go on; the others leave the flow."
+          : "Looked at when the person reaches this step. People who match take the yes branch; the others take the no branch. Add the branches' steps on the canvas."}
+      </p>
     </div>
   );
 }
@@ -146,7 +172,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
   const [trigger, setTrigger] = useState(flow.trigger);
   const [steps, setSteps] = useState(flow.steps);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<{ index: number | null; draft: StepInput } | null>(null);
+  const [editing, setEditing] = useState<{ addr: Addr; index: number | null; draft: StepInput } | null>(null);
   const [triggerDraft, setTriggerDraft] = useState<Trigger | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -167,16 +193,21 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
   const close = () => (setEditing(null), setTriggerDraft(null), setDialogError(null));
   const saveStep = () => {
     if (!editing) return;
-    const next: StepInput[] = editing.index === null ? [...steps, editing.draft] : steps.map((s, i) => (i === editing.index ? editing.draft : s));
-    save({ steps: next }, close);
+    const list = listAt(steps, editing.addr);
+    const next: StepInput[] = editing.index === null ? [...list, editing.draft] : list.map((s, i) => (i === editing.index ? editing.draft : s));
+    save({ steps: withList(steps, editing.addr, next) }, close);
   };
-  const removeStep = (i: number) => save({ steps: steps.filter((_, j) => j !== i) }, close);
-  const moveStep = (i: number, by: number) => {
+  const removeStep = (addr: Addr, i: number) => {
+    const s = listAt(steps, addr)[i];
+    if (s?.type === "split" && s.yes.length + s.no.length > 0 && !confirm("Remove the split with every step in its branches?")) return;
+    save({ steps: withList(steps, addr, listAt(steps, addr).filter((_, j) => j !== i)) }, close);
+  };
+  const moveStep = (addr: Addr, i: number, by: number) => {
+    const next = [...listAt(steps, addr)];
     const j = i + by;
-    if (j < 0 || j >= steps.length) return;
-    const next = [...steps];
+    if (j < 0 || j >= next.length) return;
     [next[i], next[j]] = [next[j], next[i]];
-    save({ steps: next });
+    save({ steps: withList(steps, addr, next) });
   };
   const setStatus = (status: "live" | "paused") =>
     start(async () => {
@@ -186,6 +217,82 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
     });
 
   const card = "w-full max-w-[420px] rounded-xl border border-line bg-surface p-3.5 text-left shadow-[0_1px_0_rgba(20,33,61,0.06)]";
+  const iconButton = "grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-mist disabled:opacity-30";
+  /** One list of steps with its "Add a step" button; a split draws its two branches side by side. */
+  const stepList = (list: Step[], addr: Addr) => (
+    <>
+      {list.map((s, i) => {
+        const k = kinds[s.type];
+        const d = describe(s, stats[s.id]);
+        const stat = stats[s.id];
+        const where = placeName(addr, i);
+        return (
+          <li key={s.id} className="flex w-full flex-col items-center">
+            <Wire />
+            <div className={`${card} ${locked ? "" : "hover:border-ink/30"}`}>
+              <div className="flex items-start justify-between gap-2">
+                <span className={`mb-2 inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium ${k.chip}`}>
+                  <k.icon size={13} /> {k.label}
+                </span>
+                {!locked && (
+                  <span className="flex gap-1">
+                    <button type="button" aria-label={`Move ${where.toLowerCase()} up`} disabled={pending || i === 0} onClick={() => moveStep(addr, i, -1)} className={iconButton}>
+                      <ArrowUp size={14} />
+                    </button>
+                    <button type="button" aria-label={`Move ${where.toLowerCase()} down`} disabled={pending || i === list.length - 1} onClick={() => moveStep(addr, i, 1)} className={iconButton}>
+                      <ArrowDown size={14} />
+                    </button>
+                  </span>
+                )}
+              </div>
+              <p className="break-words font-semibold leading-snug">{d.title}</p>
+              <p className="text-xs text-muted">{d.sub}</p>
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="num text-xs text-muted">{stat ? `${int(stat.sent)} sent${stat.failed ? `, ${int(stat.failed)} failed` : ""}` : ""}</span>
+                <span className="flex gap-2">
+                  {s.type === "email" && (
+                    <Link href={`/campaigns/${s.campaignId}`} className="text-[13px] font-semibold text-blue hover:underline">
+                      {locked ? "Open the report" : "Write the email"}
+                    </Link>
+                  )}
+                  {!locked && (
+                    <button type="button" aria-label={`Edit ${where.toLowerCase()}`} className="text-[13px] font-semibold text-blue hover:underline" onClick={() => setEditing({ addr, index: i, draft: s })}>
+                      {s.type === "email" ? "Step" : "Edit"}
+                    </button>
+                  )}
+                </span>
+              </div>
+            </div>
+            {s.type === "split" && (
+              <div className="mt-0 flex w-full items-start justify-center gap-4">
+                {(["yes", "no"] as const).map((branch) => (
+                  <ol key={branch} aria-label={`${where}, ${branch} branch`} className="flex min-w-[240px] flex-1 flex-col items-center">
+                    <li className="flex flex-col items-center">
+                      <Wire />
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${branch === "yes" ? "bg-leaf-soft text-leaf" : "bg-mist text-muted"}`}>{branch === "yes" ? "Yes" : "No"}</span>
+                    </li>
+                    {stepList(s[branch], [...addr, { at: i, branch }])}
+                  </ol>
+                ))}
+              </div>
+            )}
+          </li>
+        );
+      })}
+      <li className="flex w-full flex-col items-center">
+        <Wire />
+        {locked ? (
+          <span className="flex items-center gap-1 text-xs text-muted">
+            <Flag size={12} /> {addr.length ? "Then on below" : "End"}
+          </span>
+        ) : (
+          <button type="button" className={quiet + " bg-surface"} onClick={() => setEditing({ addr, index: null, draft: blank[steps.length || addr.length ? "wait" : "email"]() })}>
+            <Plus size={14} /> Add a step
+          </button>
+        )}
+      </li>
+    </>
+  );
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
@@ -262,73 +369,18 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
         ))}
       </dl>
 
-      <div className="canvas-dots rounded-2xl border border-line px-4 py-8">
-        <ol className="mx-auto flex max-w-[420px] flex-col items-center" aria-label="Steps of the flow">
-          <li className="w-full">
+      <div className="canvas-dots overflow-x-auto rounded-2xl border border-line px-4 py-8">
+        <ol className="mx-auto flex w-max min-w-full flex-col items-center" aria-label="Steps of the flow">
+          <li className="flex w-full justify-center">
             <button type="button" disabled={locked} onClick={() => setTriggerDraft(trigger)} className={`${card} ${locked ? "" : "hover:border-ink/30"}`}>
               <span className="mb-2 inline-flex items-center gap-1.5 rounded-md bg-ink px-1.5 py-0.5 text-xs font-medium text-white">
                 <Zap size={13} /> Start
               </span>
               <p className="font-semibold leading-snug">{describeTrigger(trigger)}</p>
-              <p className="text-xs text-muted">A person goes through this flow once.</p>
+              <p className="text-xs text-muted">{onceOrAgain(trigger.type)}</p>
             </button>
           </li>
-          {steps.map((s, i) => {
-            const k = kinds[s.type];
-            const d = describe(s, stats[s.id]);
-            const stat = stats[s.id];
-            return (
-              <li key={s.id} className="w-full">
-                <Wire />
-                <div className={`${card} ${locked ? "" : "hover:border-ink/30"}`}>
-                  <div className="flex items-start justify-between gap-2">
-                    <span className={`mb-2 inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium ${k.chip}`}>
-                      <k.icon size={13} /> {k.label}
-                    </span>
-                    {!locked && (
-                      <span className="flex gap-1">
-                        <button type="button" aria-label={`Move step ${i + 1} up`} disabled={pending || i === 0} onClick={() => moveStep(i, -1)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-mist disabled:opacity-30">
-                          <ArrowUp size={14} />
-                        </button>
-                        <button type="button" aria-label={`Move step ${i + 1} down`} disabled={pending || i === steps.length - 1} onClick={() => moveStep(i, 1)} className="grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-mist disabled:opacity-30">
-                          <ArrowDown size={14} />
-                        </button>
-                      </span>
-                    )}
-                  </div>
-                  <p className="break-words font-semibold leading-snug">{d.title}</p>
-                  <p className="text-xs text-muted">{d.sub}</p>
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <span className="num text-xs text-muted">{stat ? `${int(stat.sent)} sent${stat.failed ? `, ${int(stat.failed)} failed` : ""}` : ""}</span>
-                    <span className="flex gap-2">
-                      {s.type === "email" && (
-                        <Link href={`/campaigns/${s.campaignId}`} className="text-[13px] font-semibold text-blue hover:underline">
-                          {locked ? "Open the report" : "Write the email"}
-                        </Link>
-                      )}
-                      {!locked && (
-                        <button type="button" className="text-[13px] font-semibold text-blue hover:underline" onClick={() => setEditing({ index: i, draft: s })}>
-                          {s.type === "email" ? "Step" : "Edit"}
-                        </button>
-                      )}
-                    </span>
-                  </div>
-                </div>
-              </li>
-            );
-          })}
-          <li className="flex w-full flex-col items-center">
-            <Wire />
-            {locked ? (
-              <span className="flex items-center gap-1 text-xs text-muted">
-                <Flag size={12} /> End
-              </span>
-            ) : (
-              <button type="button" className={quiet + " bg-surface"} onClick={() => setEditing({ index: null, draft: blank[steps.length ? "wait" : "email"]() })}>
-                <Plus size={14} /> Add a step
-              </button>
-            )}
-          </li>
+          {stepList(steps, [])}
         </ol>
       </div>
 
@@ -341,7 +393,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
               save({ trigger: triggerDraft }, close);
             }}
           >
-            <TriggerFields value={triggerDraft} onChange={setTriggerDraft} tags={tags} />
+            <TriggerFields value={triggerDraft} onChange={setTriggerDraft} tags={tags} fields={fields} />
             {counts.entered > 0 && <p className="text-xs text-muted">People already in the flow stay in it.</p>}
             <Problem text={dialogError} />
             <div className="flex justify-end gap-2">
@@ -357,7 +409,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
       )}
 
       {editing && (
-        <Dialog label={editing.index === null ? "Add a step" : "Change the step"} title={editing.index === null ? "Add a step" : `Step ${editing.index + 1}: ${kinds[editing.draft.type].label}`} onClose={close} wide={editing.draft.type === "check"}>
+        <Dialog label={editing.index === null ? "Add a step" : "Change the step"} title={editing.index === null ? (editing.addr.length ? `Add a step to ${placeName(editing.addr, 0).replace(/, step 1$/, "").toLowerCase()}` : "Add a step") : `${placeName(editing.addr, editing.index)}: ${kinds[editing.draft.type].label}`} onClose={close} wide={editing.draft.type === "check" || editing.draft.type === "split"}>
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -369,12 +421,12 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
               <fieldset>
                 <legend className="mb-1.5 text-[13px] font-medium">What happens</legend>
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {(Object.keys(kinds) as Kind[]).map((type) => {
+                  {(Object.keys(kinds) as Kind[]).filter((type) => type !== "split" || editing.addr.length < MAX_DEPTH).map((type) => {
                     const k = kinds[type];
                     const on = editing.draft.type === type;
                     return (
                       <label key={type} className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 ${on ? "border-blue ring-2 ring-blue/25" : "border-line hover:border-ink/30"}`}>
-                        <input type="radio" name="kind" className="sr-only" checked={on} onChange={() => setEditing({ index: null, draft: blank[type]() })} />
+                        <input type="radio" name="kind" className="sr-only" checked={on} onChange={() => setEditing({ ...editing, draft: blank[type]() })} />
                         <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md ${k.chip}`}>
                           <k.icon size={13} />
                         </span>
@@ -392,7 +444,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
             <Problem text={dialogError} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               {editing.index !== null ? (
-                <button type="button" className={`${quiet} text-stamp`} disabled={pending} onClick={() => removeStep(editing.index!)}>
+                <button type="button" className={`${quiet} text-stamp`} disabled={pending} onClick={() => removeStep(editing.addr, editing.index!)}>
                   <Trash2 size={14} /> Remove step
                 </button>
               ) : (

@@ -32,7 +32,7 @@ export const wooOrder = (id: number, email: string, over: Record<string, unknown
 
 /** A small stand-in for a WooCommerce shop's REST API. */
 export async function startFakeWoo(opts: { products?: Row[]; orders?: Row[] } = {}) {
-  const state = { products: opts.products ?? [], orders: opts.orders ?? [], webhooks: [] as Record<string, unknown>[], requests: [] as string[], mode: "ok" as "ok" | "html" | "error" | "no-webhooks", delayMs: 0, ignoreModifiedAfter: false };
+  const state = { products: opts.products ?? [], orders: opts.orders ?? [], webhooks: [] as Record<string, unknown>[], coupons: [] as Record<string, unknown>[], requests: [] as string[], mode: "ok" as "ok" | "html" | "error" | "no-webhooks", delayMs: 0, ignoreModifiedAfter: false };
   const server: Server = createServer((req, res) => {
     if (state.delayMs) return void setTimeout(() => handle(req, res), state.delayMs);
     handle(req, res);
@@ -62,6 +62,17 @@ export async function startFakeWoo(opts: { products?: Row[]; orders?: Row[] } = 
     if (u.pathname === "/wp-json/wc/v3/orders") return list(state.orders);
     if (u.pathname === "/wp-json/wc/v3/settings/general/woocommerce_currency") return json(200, { id: "woocommerce_currency", value: "EUR" });
     if (u.pathname === "/wp-json/wc/v3/webhooks" && req.method === "GET") return json(200, state.webhooks);
+    if (u.pathname === "/wp-json/wc/v3/coupons" && req.method === "POST") {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      return req.on("end", () => {
+        const c = JSON.parse(raw) as Record<string, unknown>;
+        if (state.coupons.some((x) => String(x.code).toLowerCase() === String(c.code).toLowerCase())) return json(400, { code: "woocommerce_rest_coupon_code_already_exists", message: "The coupon code already exists" });
+        const coupon = { id: state.coupons.length + 1, ...c };
+        state.coupons.push(coupon);
+        json(201, coupon);
+      });
+    }
     if (u.pathname === "/wp-json/wc/v3/webhooks" && req.method === "POST") {
       if (state.mode === "no-webhooks") return json(401, { code: "woocommerce_rest_cannot_create", message: "Sorry, you are not allowed to create resources." });
       let raw = "";
