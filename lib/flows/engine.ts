@@ -5,15 +5,37 @@ import { filterToSql } from "@/lib/contacts/filter";
 import { queueFlowEmail } from "@/lib/campaigns/send";
 import { deliverStep } from "@/lib/channels/deliver";
 import { COUNTED } from "@/lib/shop/link";
-import { findStep, firstOf, stepAfter, waitMinutes, type Step } from "./types";
+import { findStep, firstOf, stepAfter, waitMinutes, type Step, type Trigger } from "./types";
+import { bare, cartEmptied, productOf } from "@/lib/shop/personal";
 import type { Filter } from "@/lib/contacts/filter-types";
 
 type Due = { id: string; flow_id: string; contact_id: string; step: number; step_id: string | null; entry_key: string };
 const HOLD_MINUTES = 10;
 const REMOVED = "The step they were waiting at was removed.";
 
+/**
+ * Why a run has nothing left to say, or null: the person ordered what the flow reminds them of, or the product is gone again.
+ * Looked at before every message, because days can pass between two of them.
+ */
+async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
+  const ordered = (since: SQL, about = sql`true`) => sql`select 1 from orders o where o.contact_id = ${run.contact_id} and o.status in (${counted}) and o.placed_at >= ${since} and ${about} limit 1`;
+  const entered = sql`(select entered_at from flow_runs where id = ${run.id})`;
+  const [, id] = run.entry_key.split(":");
+  if (trigger.type === "cart_abandoned" || trigger.type === "browse_abandoned") {
+    if ((await db.execute(ordered(sql`${entered} - make_interval(hours => ${trigger.hours})`))).rows.length) return "Ordered.";
+    if (trigger.type === "browse_abandoned") return null;
+    const since = sql`(${entered} - make_interval(days => ${LOOK_BACK_DAYS}))`;
+    return (await db.execute<{ gone: boolean }>(sql`select ${cartEmptied(sql`${run.contact_id}::uuid`, since)} as gone`)).rows[0]?.gone ? "Took everything out of the cart." : null;
+  }
+  if (trigger.type === "price_drop" && id)
+    return (await db.execute(ordered(entered, sql`exists (select 1 from jsonb_array_elements(o.items) i join products p on p.external_id = i ->> 'productId' where p.id = ${id})`))).rows.length ? "Ordered." : null;
+  if (trigger.type === "back_in_stock" && id)
+    return (await db.execute(sql`select 1 from stock_alerts a join products p on p.id = a.product_id where a.id = ${id} and p.in_stock is distinct from false and p.status = 'publish'`)).rows.length ? null : "The product sold out again.";
+  return null;
+}
+
 /** Moves one person as far as they can go right now: up to the next wait, or to the end. */
-async function advanceRun(run: Due, steps: Step[], now: Date): Promise<void> {
+async function advanceRun(run: Due, { steps, trigger }: { steps: Step[]; trigger: Trigger }, now: Date): Promise<void> {
   let passed = run.step;
   // A run from before branches knows its place only as a number: the step at that place in the top list.
   let id: string = run.step_id ?? steps[run.step]?.id ?? "";
@@ -25,6 +47,10 @@ async function advanceRun(run: Due, steps: Step[], now: Date): Promise<void> {
     if (!step) return void (await save({ status: "left", reason: REMOVED }));
     let next = stepAfter(steps, id) ?? "";
     if (step.type === "wait") return void (await save({ step: passed + 1, stepId: next, nextAt: new Date(now.getTime() + waitMinutes(step) * 60_000) }));
+    if (step.type === "email" || step.type === "sms" || step.type === "whatsapp" || step.type === "push") {
+      const reason = await overtaken(run, trigger);
+      if (reason) return void (await save({ step: passed, stepId: id, status: "left", reason }));
+    }
     if (step.type === "check") {
       if (!(await matches(step.filter))) return void (await save({ step: passed, stepId: id, status: "left", reason: "Did not match the condition." }));
     } else if (step.type === "split") {
@@ -35,7 +61,7 @@ async function advanceRun(run: Due, steps: Step[], now: Date): Promise<void> {
       const [blocked] = c ? await db.select({ email: suppressions.email }).from(suppressions).where(eq(suppressions.email, c.email)) : [];
       if (c && c.status === "subscribed" && !blocked) await queueFlowEmail(step.campaignId, c, run.entry_key);
     } else {
-      const r = await deliverStep({ runId: run.id, contactId: run.contact_id, step, now });
+      const r = await deliverStep({ runId: run.id, contactId: run.contact_id, step, now, entryKey: run.entry_key });
       if (typeof r === "object") return void (await save({ step: passed, stepId: id, nextAt: r.waitUntil })); // quiet hours: the same step again later
     }
     passed++;
@@ -54,14 +80,14 @@ export async function advanceFlows(now: Date = new Date(), limit = 200): Promise
       where f.status = 'live' and r.status = 'waiting' and r.next_at <= ${now.toISOString()}::timestamptz and (r.held_until is null or r.held_until <= ${now.toISOString()}::timestamptz)
       order by r.next_at for update of r skip locked limit ${limit})
     returning id, flow_id, contact_id, step, step_id, entry_key`);
-  const stepsOf = new Map<string, Step[]>();
+  const flowOf = new Map<string, { steps: Step[]; trigger: Trigger }>();
   for (const run of due.rows) {
-    if (!stepsOf.has(run.flow_id)) {
-      const [f] = await db.select({ steps: flows.steps }).from(flows).where(eq(flows.id, run.flow_id));
-      stepsOf.set(run.flow_id, (f?.steps ?? []) as Step[]);
+    if (!flowOf.has(run.flow_id)) {
+      const [f] = await db.select({ steps: flows.steps, trigger: flows.trigger }).from(flows).where(eq(flows.id, run.flow_id));
+      flowOf.set(run.flow_id, { steps: (f?.steps ?? []) as Step[], trigger: (f?.trigger ?? { type: "subscribed" }) as Trigger });
     }
     try {
-      await advanceRun(run, stepsOf.get(run.flow_id)!, now);
+      await advanceRun(run, flowOf.get(run.flow_id)!, now);
     } catch (e) {
       // The hold runs out by itself and the run is tried again.
       console.error("[flows] a run failed", run.id, e instanceof Error ? e.message : e);
@@ -85,9 +111,12 @@ const counted = sql.join(COUNTED.map((s) => sql`${s}`), sql`, `);
 /** Nobody is in the same flow twice at the same time. */
 const notWaiting = (flow: SQL, contact: SQL) => sql`not exists (select 1 from flow_runs w where w.flow_id = ${flow} and w.contact_id = ${contact} and w.status = 'waiting')`;
 const LOOK_BACK_DAYS = 7;
+/** A price drop is news for this long, and a person hears about one at most this often. */
+const PRICE_NEWS_DAYS = 2;
+const PRICE_REST_DAYS = 3;
 
 /**
- * Every 15 minutes: abandoned carts, abandoned browsing and dates. Each occasion has its own entry key, so a person
+ * Every 15 minutes: abandoned carts, abandoned browsing, dates, products back in stock and price drops. Each occasion has its own entry key, so a person
  * comes in once for each cart, each day of browsing, each year. Only the last 7 days count, so a flow turned on today
  * does not write about old carts. Returns how many people entered.
  */
@@ -106,6 +135,7 @@ export async function enterTimedFlows(now: Date = new Date()): Promise<number> {
     join contacts c on c.id = e.contact_id and c.status = 'subscribed'
     where f.status = 'live' and f.trigger ->> 'type' = 'cart_abandoned'
       and ${noOrderSince(sql`e.contact_id`, sql`e.created_at`)} and ${notWaiting(sql`f.id`, sql`e.contact_id`)}
+      and not ${cartEmptied(sql`e.contact_id`, since)}
     on conflict do nothing`);
   entered += carts.rowCount ?? 0;
   const browsing = await db.execute(sql`
@@ -132,5 +162,56 @@ export async function enterTimedFlows(now: Date = new Date()): Promise<number> {
       and ${notWaiting(sql`f.id`, sql`c.id`)}
     on conflict do nothing`);
   entered += dates.rowCount ?? 0;
+  // One request at a time for each person: the next one follows in a later round.
+  // Entering the flow and marking the request go together: a request left unmarked would be picked again and again, and hold up the next ones.
+  const stock = await db.transaction(async (tx) => {
+    const r = await tx.execute(sql`
+    insert into flow_runs (flow_id, contact_id, entry_key)
+    select distinct on (f.id, a.contact_id) f.id, a.contact_id, 'stock:' || a.id from flows f
+    join stock_alerts a on a.notified_at is null
+    join products p on p.id = a.product_id and p.in_stock and p.status = 'publish' and p.restocked_at >= a.created_at and p.restocked_at > ${since}
+    join contacts c on c.id = a.contact_id and c.status = 'subscribed'
+    where f.status = 'live' and f.trigger ->> 'type' = 'back_in_stock' and ${notWaiting(sql`f.id`, sql`a.contact_id`)}
+    order by f.id, a.contact_id, a.created_at
+    on conflict do nothing`);
+    if (r.rowCount) await tx.execute(sql`update stock_alerts a set notified_at = now() where a.notified_at is null and exists (select 1 from flow_runs r where r.contact_id = a.contact_id and r.entry_key = 'stock:' || a.id)`);
+    return r;
+  });
+  entered += stock.rowCount ?? 0;
+  entered += await enterPriceDrops(at);
   return entered;
+}
+
+/**
+ * People who looked at what is now cheaper. A sale can cut hundreds of prices at once, against a month of visits, so each thing the
+ * site reported is matched to its product once, by three plain lookups, and only then joined to the people who saw it.
+ */
+async function enterPriceDrops(at: SQL): Promise<number> {
+  const live = await db.execute(sql`select 1 from flows where status = 'live' and trigger ->> 'type' = 'price_drop' limit 1`);
+  if (!live.rows.length) return 0;
+  const drops = await db.execute(sql`
+    with cheaper as materialized (
+      select * from products p where p.price_dropped_at > ${at} - make_interval(days => ${PRICE_NEWS_DAYS}) and p.status = 'publish' and p.in_stock is distinct from false),
+    seen as materialized (
+      select e.contact_id, e.product, e.created_at from site_events e
+      where exists (select 1 from cheaper) and e.contact_id is not null and e.product is not null and e.kind in ('product_view', 'add_to_cart')
+        and e.created_at > ${at} - make_interval(days => ${30 + PRICE_NEWS_DAYS}) and e.created_at <= ${at}),
+    pages as materialized (select distinct product from seen),
+    near as (
+      select g.product, p.id from pages g join cheaper p on p.external_id = g.product ->> 'id'
+      union select g.product, p.id from pages g join cheaper p on p.sku = g.product ->> 'id'
+      union select g.product, p.id from pages g join cheaper p on ${bare(sql`p.url`)} = ${bare(sql`g.product ->> 'url'`)}),
+    matched as materialized (select n.product, n.id from near n where n.id = (select m.id from ${productOf(sql`n.product`)} m))
+    insert into flow_runs (flow_id, contact_id, entry_key)
+    select distinct on (f.id, e.contact_id) f.id, e.contact_id, 'price:' || p.id || ':' || extract(epoch from p.price_dropped_at)::bigint from flows f
+    join cheaper p on (p.price_before_cents - p.price_cents) * 100 >= (f.trigger ->> 'percent')::int * p.price_before_cents
+    join matched m on m.id = p.id
+    join seen e on e.product = m.product and e.created_at <= p.price_dropped_at and e.created_at > p.price_dropped_at - interval '30 days'
+    join contacts c on c.id = e.contact_id and c.status = 'subscribed'
+    where f.status = 'live' and f.trigger ->> 'type' = 'price_drop' and ${notWaiting(sql`f.id`, sql`e.contact_id`)}
+      and not exists (select 1 from flow_runs r where r.flow_id = f.id and r.contact_id = e.contact_id and r.entered_at > ${at} - make_interval(days => ${PRICE_REST_DAYS}))
+      and not exists (select 1 from orders o, jsonb_array_elements(o.items) i where o.contact_id = e.contact_id and o.status in (${counted}) and i ->> 'productId' = p.external_id and o.placed_at >= e.created_at)
+    order by f.id, e.contact_id, e.created_at desc
+    on conflict do nothing`);
+  return drops.rowCount ?? 0;
 }

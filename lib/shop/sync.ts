@@ -15,7 +15,22 @@ const FRESH_DAYS = 7;
 /** Stores one product, whichever shop it came from. */
 export async function saveProduct(p: ShopProduct): Promise<void> {
   const row = { name: p.name, sku: p.sku, priceCents: p.priceCents, url: p.url, image: p.image, status: p.status, updatedAt: new Date() };
-  await db.insert(products).values({ externalId: p.externalId, ...row }).onConflictDoUpdate({ target: products.externalId, set: row });
+  const inStock = p.inStock ?? null;
+  await db
+    .insert(products)
+    .values({ externalId: p.externalId, inStock, ...row })
+    .onConflictDoUpdate({
+      target: products.externalId,
+      // Two cuts within two days count as one, from the first price.
+      // What changed is worked out in the update itself, from the row as it stands: the flows for restocks and price drops live on it.
+      set: {
+        ...row,
+        inStock: sql`coalesce(excluded.in_stock, ${products.inStock})`,
+        restockedAt: sql`case when ${products.inStock} = false and excluded.in_stock then now() else ${products.restockedAt} end`,
+        priceBeforeCents: sql`case when excluded.price_cents < ${products.priceCents} and ${products.priceDroppedAt} > now() - interval '2 days' then greatest(${products.priceBeforeCents}, ${products.priceCents}) when excluded.price_cents < ${products.priceCents} then ${products.priceCents} when excluded.price_cents = ${products.priceCents} then ${products.priceBeforeCents} end`,
+        priceDroppedAt: sql`case when excluded.price_cents < ${products.priceCents} then now() when excluded.price_cents = ${products.priceCents} then ${products.priceDroppedAt} end`,
+      },
+    });
 }
 
 /** The shop deleted it or put it in the trash: it no longer counts anywhere. */

@@ -9,6 +9,7 @@ import { pruneSiteEvents } from "@/lib/site/events";
 import { deliverConfirms, prunePending } from "@/lib/site/subscribe";
 import { getShop } from "@/lib/shop/connection";
 import { syncShop } from "@/lib/shop/sync";
+import { computeProductPairs } from "@/lib/shop/personal";
 import { enqueue } from "@/lib/queue";
 import { advanceFlows, enterTimedFlows, enterWinback } from "@/lib/flows/engine";
 import { readSetting, writeSetting } from "@/lib/channels/settings";
@@ -142,6 +143,7 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
     await pruneDeliveries();
     await pruneCustomEvents();
     await enterWinback();
+    await computeProductPairs().catch((e) => console.error("[products] counting what is bought together failed", e instanceof Error ? e.message : e));
   }
   // Everyone in a live flow whose wait is over takes their next step.
   await (deps.advance ?? advanceFlows)();

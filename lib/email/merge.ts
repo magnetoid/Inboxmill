@@ -1,4 +1,4 @@
-export type MergeContact = { email: string; firstName?: string | null; lastName?: string | null; fields: Record<string, string>; coupon?: string | null };
+export type MergeContact = { email: string; firstName?: string | null; lastName?: string | null; fields: Record<string, string>; coupon?: string | null; /** What {{product}} and {{product_url}} say: the product a flow is about, or the first one in the cart. */ product?: { name: string; url: string } | null };
 
 const TAG = /\{\{\s*([\w.-]+)\s*(?:\|([^}]*))?\}\}/g;
 
@@ -10,6 +10,8 @@ function lookup(name: string, c: MergeContact): string | null | undefined {
   if (name === "last_name") return c.lastName;
   if (name === "email") return c.email;
   if (name === "coupon") return c.coupon;
+  if (name === "product") return c.product?.name;
+  if (name === "product_url") return c.product?.url;
   if (name.startsWith("fields.")) return c.fields[name.slice(7)];
   return undefined;
 }
@@ -23,7 +25,14 @@ export function applyMerge(template: string, contact: MergeContact, escape: "htm
   });
 }
 
-const OWN_TAGS = new Set(["unsubscribe_url", "coupon"]);
+const OWN_TAGS = new Set(["unsubscribe_url", "coupon", "product", "product_url"]);
+/** Whether a text shows the product it is about. */
+export const usesProduct = (...texts: string[]) => texts.some((t) => /\{\{\s*product(_url)?\s*(\|[^}]*)?\}\}/.test(t));
+/** {{product_url}} as a whole link address, with or without a web address to use when there is no product. */
+export const isProductLink = (href: string) => /^\{\{\s*product_url\s*(\|\s*https?:\/\/[^\s{}"'<>]+\s*)?\}\}$/i.test(href.trim());
+/** Puts the product's address in place of {{product_url}}, or the one after the bar, before links are tracked. */
+export const fillProductLink = (html: string, url: string | null | undefined) => html.replace(/\{\{\s*product_url\s*(?:\|([^}]*))?\}\}/g, (_, other?: string) => (url ? escapeHtml(url) : (other ?? "").trim()));
+export const SAMPLE_PRODUCT = { name: "Sample product", url: "https://example.com/sample-product" };
 /** What {{coupon}} shows before the real code is made. */
 export const SAMPLE_COUPON = "SAMPLE-CODE";
 
@@ -40,4 +49,4 @@ export function personalFields(subject: string, html: string): { used: string[];
 
 /** An email as the sample person, Alex, would get it. */
 export const sampleHtml = (html: string): string =>
-  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON }, "html");
+  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON, product: SAMPLE_PRODUCT }, "html");

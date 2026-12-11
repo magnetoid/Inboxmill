@@ -7,7 +7,7 @@ import type { Block } from "@/lib/email/blocks";
 import { SOCIAL_NAMES } from "@/lib/email/social-names";
 import { FONTS, type Brand, type Theme } from "@/lib/email/theme";
 import { copyBlock, findBlock, insertBlock, moveBlock, removeBlock, replaceBlock } from "@/lib/email/tree";
-import { blank, blockMeta, putIn, missing, newId } from "./blank";
+import { blank, blockMeta, putIn, missing, newId, SOURCES } from "./blank";
 import { RichText, textToHtml } from "./rich-text";
 
 type Drop = { place: string; index: number; line: { id: string; after: boolean } | null };
@@ -184,6 +184,7 @@ function CanvasBlock({ b, selected, line, onSelect, onUp, onDown, onCopy, onDele
         </div>
       )}
       {children}
+      {b.showTo && <p className="mt-1 px-1 font-sans text-xs text-blue">Only for: {b.showTo.name}</p>}
       {missing(b) && b.type !== "columns" && <p className="mt-1 px-1 font-sans text-xs text-stamp">{missing(b)}</p>}
     </div>
   );
@@ -249,6 +250,20 @@ function Look({ b, t, small, editing, onChange, track, trackBlock }: { b: Exclud
             <p className="mt-2 font-semibold">{b.name || "Product"}</p>
             {b.price && <p className="mb-3">{b.price}</p>}
             {b.label && pill(b.label, t.accent, "#ffffff")}
+          </div>
+        );
+      case "products":
+        return (
+          <div className="rounded-md border border-dashed border-line p-3 font-sans">
+            <p className="text-center text-[13px] font-semibold text-ink">{SOURCES[b.source][0]}</p>
+            <p className="mb-3 text-center text-xs text-muted">Chosen for each person when the email goes out. See the preview for an example.</p>
+            <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${small || b.source === "subject" ? 1 : b.perRow}, minmax(0, 1fr))` }}>
+              {Array.from({ length: b.source === "subject" ? 1 : b.max }, (_, i) => (
+                <div key={i} className="grid h-16 place-items-center rounded-md bg-mist text-muted">
+                  <ImageIcon size={16} />
+                </div>
+              ))}
+            </div>
           </div>
         );
       case "social":

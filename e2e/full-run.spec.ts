@@ -971,6 +971,107 @@ test("the owner builds an abandoned-cart flow with a yes and a no branch, and a 
   await expect(page.getByText("Draft", { exact: true })).toBeVisible();
 });
 
+test("the owner makes a back-in-stock form and flow, with products and a block chosen per person", async ({ page, browser }) => {
+  const shots = process.env.E2E_SHOTS;
+  test.setTimeout(4 * 60_000);
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  // The form, with a phone number and what people agree to by giving it
+  await page.goto("/forms");
+  await page.getByRole("button", { name: "New form" }).click();
+  const create = page.getByRole("dialog", { name: "New form" });
+  await create.getByPlaceholder("Welcome popup").fill("Back soon");
+  await create.getByRole("radio", { name: /^Back in stock/ }).check();
+  await create.getByRole("button", { name: "Create and edit" }).click();
+  await page.waitForURL(/\/forms\/[0-9a-f-]{36}$/);
+  const formId = page.url().split("/").pop()!;
+  await page.getByLabel("Also ask for a phone number").check();
+  await page.getByLabel("What they agree to").fill("Tea Shop may text you offers. Reply STOP to stop.");
+  const preview = page.frameLocator('iframe[title="Form preview"]');
+  await expect(preview.getByRole("heading", { name: "Sold out for now" })).toBeVisible();
+  await expect(preview.getByText("Tea Shop may text you offers.")).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/form-back-in-stock.png`, fullPage: true });
+  await page.getByRole("button", { name: "Go live" }).click();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+
+  // It stands on every product page, and shows itself only on the sold-out one
+  const shop: Server = createServer((req, res) => {
+    const sold = req.url?.startsWith("/sold");
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(
+      `<!doctype html><html><head><title>Tea</title><script type="application/ld+json">{"@type":"Product","sku":"${sold ? "tea-1" : "tea-2"}","name":"${sold ? "Sencha" : "Teapot"}","offers":[{"@type":"Offer","availability":"https://schema.org/${sold ? "OutOfStock" : "InStock"}"}]}</script></head>` +
+        `<body><h1>Tea</h1><div data-inboxmill-form="${formId}"></div><script async src="${E2E.env.APP_URL}/s.js" data-consent="granted"></script></body></html>`,
+    );
+  });
+  await new Promise<void>((r) => shop.listen(0, "127.0.0.1", r));
+  const ctx = await browser.newContext();
+  try {
+    const site = `http://127.0.0.1:${(shop.address() as AddressInfo).port}`;
+    const visitor = await ctx.newPage();
+    const popup = visitor.getByRole("dialog", { name: "Tea news, twice a month" });
+    await visitor.goto(`${site}/here`);
+    await popup.getByRole("button", { name: "Close" }).click();
+    await expect(visitor.getByText("Sold out for now")).toHaveCount(0);
+    await visitor.goto(`${site}/sold`);
+    await expect(visitor.getByRole("heading", { name: "Sold out for now" })).toBeVisible();
+    await visitor.getByLabel("Email address").fill("waiting@example.com");
+    await visitor.getByLabel("Phone number (optional)").fill("0861234567");
+    await visitor.getByRole("button", { name: "Tell me when it is back" }).click();
+    await expect(visitor.getByRole("alert")).toHaveText(/with its country code/);
+    await visitor.getByLabel("Phone number (optional)").fill("+353 86 765 4321");
+    await visitor.getByRole("button", { name: "Tell me when it is back" }).click();
+    await expect(visitor.getByRole("status")).toHaveText(/^Thank you\./);
+  } finally {
+    await ctx.close();
+    await new Promise((r) => shop.close(r));
+  }
+  await page.goto("/audience?q=waiting%40example.com");
+  await page.getByRole("link", { name: "waiting@example.com" }).first().click();
+  await expect(page.getByText("+353867654321").or(page.locator('input[value="+353867654321"]')).first()).toBeVisible();
+
+  // The flow, and its email
+  await page.goto("/flows");
+  await page.getByRole("button", { name: "New flow" }).first().click();
+  const flow = page.getByRole("dialog", { name: "New flow" });
+  await flow.getByLabel("Name").fill("It is back");
+  await flow.getByLabel("Starts when").selectOption("back_in_stock");
+  await flow.getByRole("button", { name: "Create flow" }).click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  await expect(page.getByText("When a product someone waits for is back in stock")).toBeVisible();
+  await page.getByRole("button", { name: "Add a step" }).click();
+  const step = page.getByRole("dialog", { name: "Add a step" });
+  await step.getByText("Email", { exact: true }).click();
+  await step.getByRole("button", { name: "Add step" }).click();
+  await page.getByRole("link", { name: "Write the email" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  await page.getByRole("textbox", { name: "Subject", exact: true }).fill("{{product}} is back");
+  await page.getByRole("button", { name: "2 Design", exact: true }).click();
+  const add = page.getByText("Add a block").locator("..");
+  await add.getByRole("button", { name: "Products for each person", exact: true }).click();
+  const settings = page.getByRole("region", { name: "Products for each person settings" });
+  await settings.getByLabel("Show").selectOption("subject");
+  await expect(settings.getByLabel("At most")).toHaveCount(0);
+  await add.getByRole("button", { name: "Products for each person", exact: true }).click();
+  await settings.getByLabel("At most").selectOption("2");
+  await settings.getByLabel("Who gets this block").selectOption({ label: "Buyers" });
+  await expect(page.getByText("Only for: Buyers")).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/email-products.png`, fullPage: true });
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+  await page.getByRole("button", { name: "3 Review", exact: true }).click();
+  const email = page.frameLocator('iframe[title="Email preview"]');
+  await expect(email.getByText("Sencha").first()).toBeVisible();
+  await expect(email.getByText("Teapot").first()).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/email-products-preview.png`, fullPage: true });
+  await page.getByRole("link", { name: "Back to the flow", exact: true }).last().click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  await page.getByRole("button", { name: "Turn on" }).click();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+});
+
 test("the owner connects Meta ads and sends a saved filter as an ad audience", async ({ page }) => {
   const { startFakeMeta, META_TOKEN } = await import("../tests/helpers/ads");
   const meta = await startFakeMeta(Number(new URL(E2E.env.META_API_BASE).port));

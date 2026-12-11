@@ -1,12 +1,18 @@
 import { z } from "zod";
 import { sanitizeBlockHtml, sanitizeRich } from "./sanitize";
+import { isProductLink } from "./merge";
 import { SOCIAL_NAMES } from "./social-names";
+import { parseFilter } from "@/lib/contacts/filter-schema";
+import type { Filter } from "@/lib/contacts/filter-types";
 
 const url = z
   .string()
   .trim()
   .max(2000)
   .refine((u) => /^https?:\/\/[^\s]+$/i.test(u), "Use a link that starts with http:// or https://.");
+/** Where a click goes: a web address, or the product the email is about. */
+const linkUrl = z.string().trim().max(2000).refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || isProductLink(u), "Use a link that starts with http:// or https://, or {{product_url}}.");
+const maybeLink = linkUrl.optional().or(z.literal("").transform(() => undefined));
 const maybeUrl = url.optional().or(z.literal("").transform(() => undefined));
 /** Cleaned HTML. Cleaning can make it longer, so the length is checked again after it: what is stored can always be read back. */
 const clean = (max: number, fn: (html: string) => string) => z.string().max(max).transform(fn).refine((h) => h.length <= max, "That is too long.");
@@ -16,20 +22,39 @@ const align = z.enum(["left", "center", "right"]);
 /** How one block differs from the email's own look. */
 const style = z.object({ align: align.optional(), color: color.optional(), background: color.optional(), pad: z.enum(["s", "m", "l"]).optional() }).optional();
 
+/** Who gets this block: a copy of a saved filter, so an approved email stays as it was when the filter changes later. Empty: everyone. */
+const showTo = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    filter: z.unknown().transform((f, ctx): Filter => {
+      try {
+        return parseFilter(f);
+      } catch {
+        ctx.addIssue({ code: "custom", message: "That filter is not valid." });
+        return z.NEVER;
+      }
+    }),
+  })
+  .optional();
+export const PRODUCT_SOURCES = ["cart", "subject", "for_you", "viewed", "best_sellers", "newest"] as const;
+export type ProductSource = (typeof PRODUCT_SOURCES)[number];
+
 const leaves = [
-  z.object({ id, type: z.literal("heading"), text: z.string().max(300), align: align.default("left"), style }),
+  z.object({ id, type: z.literal("heading"), text: z.string().max(300), align: align.default("left"), style, showTo }),
   /** `html` is what the visual editor writes. Without it, `text` is used. */
-  z.object({ id, type: z.literal("text"), text: z.string().max(20_000), html: clean(60_000, sanitizeRich).optional(), style }),
-  z.object({ id, type: z.literal("image"), src: url, alt: z.string().max(300).default(""), href: maybeUrl, width: z.number().int().min(10).max(100).optional(), style }),
-  z.object({ id, type: z.literal("button"), label: z.string().min(1).max(100), href: url, style }),
-  z.object({ id, type: z.literal("divider"), style }),
-  z.object({ id, type: z.literal("spacer"), size: z.enum(["s", "m", "l"]).default("m"), style }),
-  z.object({ id, type: z.literal("product"), name: z.string().min(1).max(300), price: z.string().max(60).default(""), image: maybeUrl, href: url, label: z.string().max(100).default("Shop now"), style }),
-  z.object({ id, type: z.literal("social"), links: z.array(z.object({ network: z.enum(Object.keys(SOCIAL_NAMES) as [keyof typeof SOCIAL_NAMES]), url })).max(8), style }),
-  z.object({ id, type: z.literal("html"), html: clean(100_000, sanitizeBlockHtml), style }),
+  z.object({ id, type: z.literal("text"), text: z.string().max(20_000), html: clean(60_000, sanitizeRich).optional(), style, showTo }),
+  z.object({ id, type: z.literal("image"), src: url, alt: z.string().max(300).default(""), href: maybeLink, width: z.number().int().min(10).max(100).optional(), style, showTo }),
+  z.object({ id, type: z.literal("button"), label: z.string().min(1).max(100), href: linkUrl, style, showTo }),
+  z.object({ id, type: z.literal("divider"), style, showTo }),
+  z.object({ id, type: z.literal("spacer"), size: z.enum(["s", "m", "l"]).default("m"), style, showTo }),
+  z.object({ id, type: z.literal("product"), name: z.string().min(1).max(300), price: z.string().max(60).default(""), image: maybeUrl, href: linkUrl, label: z.string().max(100).default("Shop now"), style, showTo }),
+  z.object({ id, type: z.literal("social"), links: z.array(z.object({ network: z.enum(Object.keys(SOCIAL_NAMES) as [keyof typeof SOCIAL_NAMES]), url })).max(8), style, showTo }),
+  z.object({ id, type: z.literal("html"), html: clean(100_000, sanitizeBlockHtml), style, showTo }),
+  /** Products from the shop, chosen for each person when the email is sent. See lib/email/personal.ts. */
+  z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), style, showTo }),
 ] as const;
 const leaf = z.discriminatedUnion("type", leaves);
-const block = z.discriminatedUnion("type", [...leaves, z.object({ id, type: z.literal("columns"), columns: z.array(z.array(leaf).max(20)).min(2).max(3), style })]);
+const block = z.discriminatedUnion("type", [...leaves, z.object({ id, type: z.literal("columns"), columns: z.array(z.array(leaf).max(20)).min(2).max(3), style, showTo })]);
 
 export type Leaf = z.infer<typeof leaf>;
 export type Block = z.infer<typeof block>;

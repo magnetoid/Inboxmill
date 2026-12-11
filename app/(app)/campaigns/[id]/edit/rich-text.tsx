@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
+import { isProductLink } from "@/lib/email/merge";
 import { Bold, Italic, Link as LinkIcon, List, ListOrdered, Underline } from "lucide-react";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -44,8 +45,8 @@ export function RichText({ html, onChange, onActive }: { html: string; onChange:
       () => {
         const url = prompt("Link address. Leave it empty to remove the link.", editor.getAttributes("link").href ?? "https://");
         if (url === null) return;
-        if (!/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url)) editor.chain().focus().extendMarkRange("link").unsetLink().run();
-        else editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+        if (!/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url) && !isProductLink(url)) editor.chain().focus().extendMarkRange("link").unsetLink().run();
+        else editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
       },
     ],
   ] as const;

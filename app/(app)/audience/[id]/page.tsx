@@ -26,7 +26,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   const dayOf = (d: Date) => d.toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric" });
   const flowState = (f: { status: string; reason: string | null }) => (f.status === "done" ? "Finished" : f.status === "left" ? `Left early${f.reason ? `: ${f.reason}` : ""}` : "In it now");
   const orderState: Record<string, string> = { processing: "Processing", completed: "Completed", refunded: "Refunded", cancelled: "Cancelled", failed: "Failed", pending: "Not paid yet", "on-hold": "On hold" };
-  const what: Record<string, string> = { page_view: "Viewed a page", product_view: "Viewed a product", form_view: "Saw a form", form_submit: "Signed up through a form", add_to_cart: "Put something in the cart", checkout: "Opened the checkout" };
+  const what: Record<string, string> = { page_view: "Viewed a page", product_view: "Viewed a product", form_view: "Saw a form", form_submit: "Signed up through a form", add_to_cart: "Put something in the cart", checkout: "Opened the checkout", remove_from_cart: "Took something out of the cart" };
   const when = (d: Date) => d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
   const path = (u: string) => {
     try {

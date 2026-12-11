@@ -16,7 +16,9 @@ import { isChannel, type Channel } from "./audience";
 import { normalizePhone } from "@/lib/channels/consent";
 import { textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
-import { applyMerge, SAMPLE_COUPON } from "@/lib/email/merge";
+import { applyMerge, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
+import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
+import { productFinder } from "@/lib/shop/personal";
 
 export type CampaignStatus = (typeof campaigns.$inferSelect)["status"];
 export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks" | "styles"> & { blocks: Block[]; styles: ThemePatch | null };
@@ -156,9 +158,14 @@ export async function listCampaigns(status?: CampaignStatus | CampaignStatus[]):
   return rows.map(toCampaign);
 }
 
-/** The campaign's HTML before personal fields and tracking are added. */
-export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & { styles?: ThemePatch | null }): Promise<string> {
-  return c.mode === "html" ? c.html : renderBlocks(c.blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand() });
+/**
+ * The campaign's HTML before personal fields and tracking are added. Blocks that differ per person show samples;
+ * `blocks: "shared"` leaves them out, and `blocks` as a list is what one person gets.
+ */
+export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & { styles?: ThemePatch | null }, opts: { blocks?: Block[] | "shared" } = {}): Promise<string> {
+  if (c.mode === "html") return c.html;
+  const blocks = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder());
+  return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand() });
 }
 
 /** Sends one copy to `to` with sample personal fields. Writes nothing to the database. */
@@ -170,7 +177,7 @@ export async function sendTest(campaignId: string, to: string): Promise<SendResu
     base: await baseUrl(),
     html: await campaignHtml(c),
     subject: c.subject || c.name,
-    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON },
+    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT },
     sendId: "test",
     linkIds: new Map(),
   });
@@ -206,7 +213,7 @@ export async function sendTextTest(campaignId: string, raw: string): Promise<{ o
   const creds = await textCredentials();
   if (!creds) return { ok: false, error: "Connect Twilio in Settings first." };
   if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
-  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON }, "none");
+  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT }, "none");
   const r = await sendText(creds, c.channel, to, `[Test] ${body}`);
   return r.ok ? { ok: true, to } : { ok: false, error: r.error };
 }

@@ -7,7 +7,8 @@ import { getActiveProviderRow } from "@/lib/providers";
 export type Form = typeof forms.$inferSelect;
 export type FormKind = Form["kind"];
 export type FormStatus = Form["status"];
-export const FORM_KINDS = ["popup", "slide_in", "bar", "embedded"] as const;
+export const FORM_KINDS = ["popup", "slide_in", "bar", "embedded", "stock"] as const;
+const NOTE_MISSING = "Write what people agree to when they give their phone number, and choose SMS, WhatsApp or both.";
 export const NEEDS_PROVIDER = "Connect a mail provider in Settings first, or switch off “Confirm by email”.";
 
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a colour like #1f44d6.");
@@ -20,7 +21,10 @@ const content = z.object({
   background: colour,
   ink: colour,
   accent: colour,
-});
+  askPhone: z.boolean().optional(),
+  phoneNote: z.string().trim().max(300).optional(),
+  phoneChannels: z.array(z.enum(["sms", "whatsapp"])).max(2).optional(),
+}).refine((c) => !c.askPhone || (!!c.phoneNote && !!c.phoneChannels?.length), NOTE_MISSING);
 const trigger = z.object({
   when: z.enum(["delay", "scroll", "exit"]),
   seconds: z.number().int().min(0).max(600),
@@ -41,13 +45,20 @@ export const defaultContent = (): FormContent => ({
   ink: "#14213d",
   accent: "#1f44d6",
 });
+const stockContent = (): FormContent => ({
+  ...defaultContent(),
+  heading: "Sold out for now",
+  text: "Leave your email and we write when it is back. You also get our news; unsubscribe any time.",
+  button: "Tell me when it is back",
+  success: "Thank you. If you are new here, check your inbox to confirm.",
+});
 export const defaultTrigger = (): FormTrigger => ({ when: "delay", seconds: 5, percent: 50, pages: "", againAfterDays: 14 });
 
 export async function createForm(input: { name: string; kind: FormKind }): Promise<Form> {
   const kind = z.enum(FORM_KINDS).parse(input.kind);
   const [row] = await db
     .insert(forms)
-    .values({ name: input.name.trim().slice(0, 120) || "Untitled form", kind, content: defaultContent(), trigger: defaultTrigger() })
+    .values({ name: input.name.trim().slice(0, 120) || "Untitled form", kind, content: kind === "stock" ? stockContent() : defaultContent(), trigger: defaultTrigger() })
     .returning();
   return row;
 }

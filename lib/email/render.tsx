@@ -79,6 +79,8 @@ function BlockView({ b, t, width }: { b: Block; t: Theme; width: number }) {
           {b.links.map((l, i) => <Link key={i} href={l.url} style={{ color: t.accent, fontSize: 14, margin: "0 8px" }}>{SOCIAL_NAMES[l.network]}</Link>)}
         </Section>
       );
+    case "products":
+      return null; // replaced by real products before this (lib/email/personal.ts)
     case "html":
       return <div dangerouslySetInnerHTML={{ __html: sanitizeBlockHtml(b.html) }} />;
     case "columns": {

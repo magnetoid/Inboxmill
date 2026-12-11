@@ -17,6 +17,8 @@ export async function POST(req: Request): Promise<Response> {
       email: String(body.email ?? ""),
       firstName: typeof body.first_name === "string" ? body.first_name : undefined,
       visitorId: typeof body.v === "string" ? body.v : undefined,
+      phone: typeof body.phone === "string" ? body.phone.slice(0, 40) : undefined,
+      product: body.product,
       url: typeof body.url === "string" ? body.url : undefined,
     });
     return r.ok ? json(200, { ok: true }) : json(400, { error: r.error });

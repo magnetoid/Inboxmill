@@ -89,6 +89,8 @@ const productStatus = (s: unknown) => ({ active: "publish", draft: "draft", arch
 const page = (k: ShopKeys, handle: unknown) => (typeof handle === "string" && handle ? `${(k.storefront || k.url).replace(/\/+$/, "")}/products/${encodeURIComponent(handle)}` : null);
 
 type GNode = Record<string, unknown>;
+/** A webhook's variant can be bought when its stock is not counted, when it may be sold on backorder, or when some are left. */
+const variantLeft = (v: GNode) => !v.inventory_management || v.inventory_policy === "continue" || Number(v.inventory_quantity) > 0;
 const money = (v: unknown) => (v as { shopMoney?: { amount?: unknown; currencyCode?: unknown } } | null)?.shopMoney;
 
 function productFromGraph(n: GNode, k: ShopKeys): ShopProduct | null {
@@ -96,7 +98,7 @@ function productFromGraph(n: GNode, k: ShopKeys): ShopProduct | null {
   if (!id) return null;
   const v = ((n.variants as { nodes?: GNode[] } | null)?.nodes ?? [])[0];
   const image = (n.featuredMedia as { preview?: { image?: { url?: unknown } } } | null)?.preview?.image?.url;
-  return { externalId: id, name: text(n.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: webUrl(n.onlineStoreUrl) ?? page(k, n.handle), image: webUrl(image), status: productStatus(n.status) };
+  return { externalId: id, name: text(n.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: webUrl(n.onlineStoreUrl) ?? page(k, n.handle), image: webUrl(image), status: productStatus(n.status), ...(typeof n.hasOutOfStockVariants === "boolean" ? { inStock: n.tracksInventory === false || !n.hasOutOfStockVariants || Number(n.totalInventory) > 0 || v?.inventoryPolicy === "CONTINUE" } : {}) };
 }
 function orderFromGraph(n: GNode): ShopOrder | null {
   const id = idOf(n.id);
@@ -119,9 +121,10 @@ const restId = (r: Record<string, unknown>) => idOf(r.admin_graphql_api_id) ?? i
 function productFromRest(r: Record<string, unknown>, k: ShopKeys): ShopProduct | null {
   const id = restId(r);
   if (!id) return null;
-  const v = (Array.isArray(r.variants) ? (r.variants as GNode[]) : [])[0];
+  const variants = Array.isArray(r.variants) ? (r.variants as GNode[]) : [];
+  const v = variants[0];
   const image = (r.image as { src?: unknown } | null)?.src ?? (Array.isArray(r.images) ? (r.images as { src?: unknown }[])[0]?.src : undefined);
-  return { externalId: id, name: text(r.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: page(k, r.handle), image: webUrl(image), status: productStatus(r.status) };
+  return { externalId: id, name: text(r.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: page(k, r.handle), image: webUrl(image), status: productStatus(r.status), ...(variants.length && variants.every((x) => "inventory_quantity" in x) ? { inStock: variants.some(variantLeft) } : {}) };
 }
 function orderFromRest(r: Record<string, unknown>): ShopOrder | null {
   const id = restId(r);
@@ -164,7 +167,7 @@ async function withAllLines(k: ShopKeys, n: GNode): Promise<GNode> {
 
 const QUERIES = {
   products: `query($first: Int!, $after: String, $query: String) { products(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
-    nodes { id title handle status onlineStoreUrl updatedAt featuredMedia { preview { image { url } } } variants(first: 1) { nodes { price sku } } }
+    nodes { id title handle status onlineStoreUrl updatedAt tracksInventory totalInventory hasOutOfStockVariants featuredMedia { preview { image { url } } } variants(first: 1) { nodes { price sku inventoryPolicy } } }
     pageInfo { hasNextPage endCursor } } }`,
   orders: `query($first: Int!, $after: String, $query: String) { orders(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
     nodes { id name email createdAt updatedAt displayFinancialStatus cancelledAt totalPriceSet { shopMoney { amount currencyCode } }

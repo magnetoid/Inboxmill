@@ -8,12 +8,13 @@ import { addSiteAction, createFormAction, removeSiteAction } from "./actions";
 
 export { field, primary, quiet };
 
-export const KIND_LABEL: Record<string, string> = { popup: "Popup", slide_in: "Slide-in", bar: "Bar", embedded: "Embedded" };
+export const KIND_LABEL: Record<string, string> = { popup: "Popup", slide_in: "Slide-in", bar: "Bar", embedded: "Embedded", stock: "Back in stock" };
 const KIND_HELP: Record<string, string> = {
   popup: "Opens in the middle of the page, over everything else.",
   slide_in: "A small box that slides into the bottom corner.",
   bar: "A strip along the bottom of the page.",
   embedded: "Sits inside the page where you place it, for example in the footer.",
+  stock: "On your product page, shown only while the product is sold out. Pair it with a “back in stock” flow.",
 };
 
 export function Dialog({ label, title, onClose, wide, children }: { label: string; title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {

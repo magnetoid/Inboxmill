@@ -52,7 +52,7 @@ export function wooProductOf(raw: unknown): ShopProduct | null {
   if (!p.success) return null;
   const r = p.data as Record<string, unknown>;
   const images = Array.isArray(r.images) ? (r.images as { src?: unknown }[]) : [];
-  return { externalId: p.data.id, name: p.data.name.trim().slice(0, 300) || `Product ${p.data.id}`, sku: text(r.sku, 200), priceCents: cents(r.price), url: webUrl(r.permalink), image: webUrl(images[0]?.src), status: text(r.status, 40) ?? "publish" };
+  return { externalId: p.data.id, name: p.data.name.trim().slice(0, 300) || `Product ${p.data.id}`, sku: text(r.sku, 200), priceCents: cents(r.price), url: webUrl(r.permalink), image: webUrl(images[0]?.src), status: text(r.status, 40) ?? "publish", ...(typeof r.stock_status === "string" ? { inStock: r.stock_status !== "outofstock" } : {}) };
 }
 
 /** A WooCommerce order as Inboxmill keeps it. Null for anything that is not an order. */
@@ -80,7 +80,7 @@ export const wooIdOf = (raw: unknown): string | null => {
 };
 
 const FIELDS = {
-  products: "id,name,sku,price,permalink,images,status,date_modified_gmt",
+  products: "id,name,sku,price,permalink,images,status,stock_status,date_modified_gmt",
   orders: "id,number,status,currency,total,date_created_gmt,date_created,date_modified_gmt,billing,line_items",
 };
 const TOPICS = ["order.created", "order.updated", "order.deleted", "product.created", "product.updated", "product.deleted"] as const;

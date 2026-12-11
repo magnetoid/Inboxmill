@@ -5,9 +5,9 @@ import { createdAt, id, ts } from "./columns";
 import { connections } from "./connections";
 
 export const contactStatus = pgEnum("contact_status", ["subscribed", "unsubscribed", "bounced", "complained", "pending"]);
-export const formKind = pgEnum("form_kind", ["popup", "slide_in", "bar", "embedded"]);
+export const formKind = pgEnum("form_kind", ["popup", "slide_in", "bar", "embedded", "stock"]);
 export const formStatus = pgEnum("form_status", ["draft", "live", "paused"]);
-export const siteEventKind = pgEnum("site_event_kind", ["page_view", "product_view", "form_view", "form_submit", "add_to_cart", "checkout"]);
+export const siteEventKind = pgEnum("site_event_kind", ["page_view", "product_view", "form_view", "form_submit", "add_to_cart", "checkout", "remove_from_cart"]);
 export const suppressionReason = pgEnum("suppression_reason", ["unsubscribed", "bounced", "complained"]);
 export const providerKind = pgEnum("provider_kind", ["smtp", "ses"]);
 export const campaignMode = pgEnum("campaign_mode", ["blocks", "html"]);
@@ -307,7 +307,21 @@ export const events = pgTable(
   (t) => [index("events_campaign_kind").on(t.campaignId, t.kind), index("events_send").on(t.sendId), index("events_kind_created").on(t.kind, t.createdAt)],
 );
 
-export type FormContent = { heading: string; text: string; button: string; success: string; askFirstName: boolean; background: string; ink: string; accent: string };
+export type FormContent = {
+  heading: string;
+  text: string;
+  button: string;
+  success: string;
+  askFirstName: boolean;
+  background: string;
+  ink: string;
+  accent: string;
+  /** Forms made before phones could be asked for have none of these. */
+  askPhone?: boolean;
+  /** What the visitor agrees to by giving a number. Shown under the field. */
+  phoneNote?: string;
+  phoneChannels?: ("sms" | "whatsapp")[];
+};
 export type FormTrigger = { when: "delay" | "scroll" | "exit"; seconds: number; percent: number; pages: string; againAfterDays: number };
 
 /** A signup form shown on the shop's website by the script. */
@@ -386,8 +400,39 @@ export const products = pgTable("products", {
   url: text("url"),
   image: text("image"),
   status: text("status").notNull().default("publish"),
+  /** Null when the shop does not say. */
+  inStock: boolean("in_stock"),
+  /** When it last came back after being sold out. */
+  restockedAt: ts("restocked_at"),
+  /** The price before the last drop, and when it dropped. Emptied when the price goes up again. */
+  priceBeforeCents: bigint("price_before_cents", { mode: "number" }),
+  priceDroppedAt: ts("price_dropped_at"),
+  /** When Inboxmill first saw it. */
+  createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
+  // What visitors do on the shop's pages is matched by SKU or by address (see productOf in lib/shop/personal.ts, which uses this same expression).
+}, (t) => [index("products_sku").on(t.sku), index("products_page").on(sql`rtrim(split_part(split_part(${t.url}, '#', 1), '?', 1), '/')`)]);
+
+/** Products bought by the same people, the strongest pairs of each product. Counted once a night. `product` and `other` are the shop's ids. */
+export const productPairs = pgTable(
+  "product_pairs",
+  { product: text("product").notNull(), other: text("other").notNull(), people: integer("people").notNull() },
+  (t) => [primaryKey({ columns: [t.product, t.other] })],
+);
+
+/** Someone asked to hear when a sold-out product is back. One open request per person and product. */
+export const stockAlerts = pgTable(
+  "stock_alerts",
+  {
+    id: id(),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    productId: uuid("product_id").notNull().references(() => products.id, { onDelete: "cascade" }),
+    /** When a flow took it up. */
+    notifiedAt: ts("notified_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("stock_alerts_open").on(t.contactId, t.productId).where(sql`${t.notifiedAt} is null`), index("stock_alerts_product").on(t.productId)],
+);
 
 export type OrderItem = { productId: string; name: string; sku?: string; quantity: number; totalCents: number };
 export const orders = pgTable(
