@@ -5,6 +5,8 @@ import { PageHeader, Panel } from "@/components/ui";
 import { Thumb } from "@/components/media-picker";
 import { fingerprint, openApproval } from "@/lib/approvals";
 import { quietZone } from "@/lib/channels/settings";
+import { getFormat, getT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 import { toView } from "@/lib/media/service";
 import { baseUrl } from "@/lib/workspace/context";
 import { adAccounts, boostsOf, GOALS } from "@/lib/social/boosts";
@@ -17,8 +19,12 @@ import { BoostCard } from "../boosts/card";
 import { formatWhen, StatusBadge } from "../shared";
 import { Decision, RetryButton, Unschedule } from "./buttons";
 
+/** What the networks count, by the names Zernio gives them. Others are shown by their own name. */
+const METRIC: Record<string, string> = { likes: m("likes"), comments: m("comments"), shares: m("shares"), saves: m("saves"), clicks: m("clicks"), impressions: m("impressions"), reach: m("reach"), views: m("views"), engagement: m("engagement") };
+
 export default async function SocialPost({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("view");
+  const [t, f] = await Promise.all([getT(), getFormat()]);
   const { id } = await params;
   const base = await baseUrl();
   if (!z.uuid().safeParse(id).success) notFound();
@@ -26,19 +32,19 @@ export default async function SocialPost({ params }: { params: Promise<{ id: str
   if (!p) notFound();
   if (p.status === "draft") redirect(`/social/compose?id=${p.id}`);
   const asked = p.status === "awaiting_approval" ? await openApproval(APPROVAL, id) : null;
-  const stops = asked ? postProblems(p) : [];
-  const when = p.scheduledAt ? `${formatWhen(p.scheduledAt, zone)}, ${zone.replace(/_/g, " ")} time` : null;
+  const stops = asked ? postProblems(p, t) : [];
+  const when = p.scheduledAt ? t("{when}, {zone} time", { when: formatWhen(f, p.scheduledAt, zone), zone: zone.replace(/_/g, " ") }) : null;
   const ids = p.targets.map((t) => t.id);
-  const canBoost = (t: (typeof p.targets)[number]) => t.status === "published" && !!t.remoteId && ["facebook", "instagram"].includes(t.account.platform);
+  const canBoost = (x: (typeof p.targets)[number]) => x.status === "published" && !!x.remoteId && ["facebook", "instagram"].includes(x.account.platform);
   const [metrics, boosts, ads] = await Promise.all([metricsOf(ids), boostsOf(ids), p.targets.some(canBoost) ? adAccounts() : null]);
   const late = !!p.scheduledAt && p.scheduledAt.getTime() <= Date.now();
 
   return (
     <>
-      <PageHeader title="Social post" lead={asked ? "An agent asked to post this. Nothing goes out until you approve." : (when ?? undefined)} actions={<StatusBadge status={p.status} />} />
+      <PageHeader title={t("Social post")} lead={asked ? t("An agent asked to post this. Nothing goes out until you approve.") : (when ?? undefined)} actions={<StatusBadge status={p.status} />} />
       {asked && (
-        <Panel title="Your decision" className="mb-5">
-          {asked.note && <p className="mb-3 text-[13.5px]">The agent says: {asked.note}</p>}
+        <Panel title={t("Your decision")} className="mb-5">
+          {asked.note && <p className="mb-3 text-[13.5px]">{t("The agent says: {note}", { note: asked.note })}</p>}
           {stops.length > 0 ? (
             <ul className="mb-3 text-[13px] text-stamp">
               {stops.map((s) => (
@@ -46,13 +52,13 @@ export default async function SocialPost({ params }: { params: Promise<{ id: str
               ))}
             </ul>
           ) : null}
-          <Decision id={p.id} seenHash={fingerprint(snapshot(p))} blocked={stops.length > 0} label={when && !late ? `Approve for ${formatWhen(p.scheduledAt!, zone)}` : "Approve and post now"} />
-          {late && <p className="mt-2 text-[13px] text-muted">The time asked for has passed. Approving posts it now.</p>}
+          <Decision id={p.id} seenHash={fingerprint(snapshot(p))} blocked={stops.length > 0} label={when && !late ? t("Approve for {when}", { when: formatWhen(f, p.scheduledAt!, zone) }) : t("Approve and post now")} />
+          {late && <p className="mt-2 text-[13px] text-muted">{t("The time asked for has passed. Approving posts it now.")}</p>}
         </Panel>
       )}
       <div className="space-y-5">
         {p.media.length > 0 && (
-          <Panel title="Pictures and videos">
+          <Panel title={t("Pictures and videos")}>
             <ul className="flex flex-wrap gap-3">
               {p.media.map((m) => (
                 <li key={m.id} className="w-36">
@@ -65,38 +71,38 @@ export default async function SocialPost({ params }: { params: Promise<{ id: str
             </ul>
           </Panel>
         )}
-        {p.targets.map((t) => {
-          const def = PLATFORMS[t.account.platform];
+        {p.targets.map((x) => {
+          const def = PLATFORMS[x.account.platform];
           const story = def?.story && p.options.story;
           return (
-            <Panel key={t.id} title={`${platformLabel(t.account.platform)}: ${t.account.name}`} aside={asked ? undefined : <StatusBadge status={t.status} />}>
+            <Panel key={x.id} title={`${platformLabel(x.account.platform)}: ${x.account.name}`} aside={asked ? undefined : <StatusBadge status={x.status} />}>
               {def?.title && p.options.title && <p className="font-semibold">{p.options.title}</p>}
-              <p className="whitespace-pre-wrap break-words text-[13.5px]">{fullText(t.account.platform, t.textOverride ?? p.text, p.link) || <span className="text-muted">No text</span>}</p>
-              {t.account.platform === "pinterest" && p.link && <p className="mt-2 break-all text-[13px] text-muted">Link: {p.link}</p>}
-              {story ? <p className="mt-2 text-[13px] text-muted">Posted as a story.</p> : def?.firstComment && p.options.firstComment && <p className="mt-2 text-[13px] text-muted">First comment: {p.options.firstComment}</p>}
-              {t.error && <p className="mt-2 text-[13px] text-stamp">{t.error}</p>}
-              {metrics.has(t.id) && (
+              <p className="whitespace-pre-wrap break-words text-[13.5px]">{fullText(x.account.platform, x.textOverride ?? p.text, p.link) || <span className="text-muted">{t("No text")}</span>}</p>
+              {x.account.platform === "pinterest" && p.link && <p className="mt-2 break-all text-[13px] text-muted">{t("Link: {link}", { link: p.link })}</p>}
+              {story ? <p className="mt-2 text-[13px] text-muted">{t("Posted as a story.")}</p> : def?.firstComment && p.options.firstComment && <p className="mt-2 text-[13px] text-muted">{t("First comment: {text}", { text: p.options.firstComment })}</p>}
+              {x.error && <p className="mt-2 text-[13px] text-stamp">{t(x.error)}</p>}
+              {metrics.has(x.id) && (
                 <dl className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px]">
-                  {Object.entries(metrics.get(t.id)!).map(([k, v]) => (
+                  {Object.entries(metrics.get(x.id)!).map(([k, v]) => (
                     <div key={k} className="flex gap-1.5">
-                      <dt className="capitalize text-muted">{k.replace(/([A-Z])/g, " $1").replace(/_/g, " ").toLowerCase()}</dt>
-                      <dd className="num font-semibold">{v.toLocaleString("en-IE")}</dd>
+                      <dt className="capitalize text-muted">{k in METRIC ? t(METRIC[k]) : k.replace(/([A-Z])/g, " $1").replace(/_/g, " ").toLowerCase()}</dt>
+                      <dd className="num font-semibold">{f.number(v)}</dd>
                     </div>
                   ))}
                 </dl>
               )}
               <div className="mt-3 flex items-center gap-3 empty:hidden">
-                {t.url && <a href={t.url} target="_blank" rel="noreferrer" className="text-[13px] font-medium text-blue hover:underline">See it on {platformLabel(t.account.platform)}</a>}
-                {(t.status === "failed" || t.status === "unconfirmed") && <RetryButton id={t.id} unsure={t.status === "unconfirmed"} />}
-                {canBoost(t) && ads?.ok && ads.accounts.length > 0 && <BoostButton targetId={t.id} accounts={ads.accounts} goals={GOALS} link={p.link ?? ""} />}
+                {x.url && <a href={x.url} target="_blank" rel="noreferrer" className="text-[13px] font-medium text-blue hover:underline">{t("See it on {platform}", { platform: platformLabel(x.account.platform) })}</a>}
+                {(x.status === "failed" || x.status === "unconfirmed") && <RetryButton id={x.id} unsure={x.status === "unconfirmed"} />}
+                {canBoost(x) && ads?.ok && ads.accounts.length > 0 && <BoostButton targetId={x.id} accounts={ads.accounts} goals={GOALS} link={p.link ?? ""} />}
               </div>
-              {boosts.some((b) => b.targetId === t.id && b.status !== "declined") && <div className="mt-4 space-y-3">{boosts.filter((b) => b.targetId === t.id && b.status !== "declined").map((b) => <BoostCard key={b.id} boost={b} />)}</div>}
+              {boosts.some((b) => b.targetId === x.id && b.status !== "declined") && <div className="mt-4 space-y-3">{boosts.filter((b) => b.targetId === x.id && b.status !== "declined").map((b) => <BoostCard key={b.id} boost={b} />)}</div>}
             </Panel>
           );
         })}
         <div className="flex gap-3">
           {p.status === "scheduled" && <Unschedule id={p.id} />}
-          <Link href="/social" className="inline-flex h-9 items-center text-[13px] font-medium text-blue hover:underline">All posts</Link>
+          <Link href="/social" className="inline-flex h-9 items-center text-[13px] font-medium text-blue hover:underline">{t("All posts")}</Link>
         </div>
       </div>
     </>

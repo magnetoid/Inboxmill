@@ -1,5 +1,6 @@
 // What the mail services reached over HTTPS (Postmark, Resend, Mailgun, SendGrid) have in common.
 import type { SendResult } from "./types";
+import { m } from "@/lib/i18n/translate";
 
 export type Reply = { status: number; headers: Headers; data: unknown; readable: boolean };
 type Failure = Extract<SendResult, { ok: false }>;
@@ -14,8 +15,8 @@ export async function call(url: string, init: { method?: string; headers: Record
   } catch (e) {
     const code = (e as { cause?: { code?: string } }).cause?.code ?? "";
     // Refused or unknown host: the email never left. Anything else may have died after it was handed over.
-    if (NEVER_LEFT.has(code)) return { lost: false, error: "Could not reach the mail service." };
-    return { lost: true, error: e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError") ? "The mail service took too long to answer." : "The line to the mail service broke." };
+    if (NEVER_LEFT.has(code)) return { lost: false, error: m("Could not reach the mail service.") };
+    return { lost: true, error: e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError") ? m("The mail service took too long to answer.") : m("The line to the mail service broke.") };
   }
   const text = await res.text().catch(() => null);
   let data: unknown = null;

@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { socialAccounts } from "@/db/schema";
 import { ServiceError } from "@/lib/connectors/http";
 import { noteState } from "@/lib/connectors/store";
+import { m } from "@/lib/i18n/translate";
 import { publicUrl } from "@/lib/public-ref";
 import { PLATFORMS } from "./platforms";
 import { NOT_CONNECTED, zernioAll, zernioCall, zernioConnection, type ZAccount, type ZConnection, type ZProfile } from "./zernio";
@@ -40,7 +41,7 @@ export async function chooseProfile(id: string): Promise<{ ok: true } | Fail> {
   try {
     const c = await zernioConnection();
     if (!c) return { ok: false, error: NOT_CONNECTED };
-    if (!(await listProfiles()).some((p) => p.id === id)) return { ok: false, error: "That profile is not in your Zernio account." };
+    if (!(await listProfiles()).some((p) => p.id === id)) return { ok: false, error: m("That profile is not in your Zernio account.") };
     await noteState(c.id, { profileId: id });
     const r = await syncAccounts();
     return r.ok ? { ok: true } : r;
@@ -88,19 +89,19 @@ export async function setHidden(id: string, hidden: boolean): Promise<void> {
 
 export async function startConnect(platform: string, values: Record<string, string> = {}): Promise<{ ok: true; url?: string; choose?: string } | Fail> {
   const p = PLATFORMS[platform];
-  if (!p) return { ok: false, error: "Inboxmill cannot post there." };
+  if (!p) return { ok: false, error: m("Inboxmill cannot post there.") };
   const extra: Record<string, string> =
     p.connect === "bluesky" ? { identifier: (values.identifier ?? "").trim().replace(/^@/, ""), appPassword: (values.appPassword ?? "").trim() } : p.connect === "telegram" ? { chatId: (values.chatId ?? "").trim() } : { redirectUrl: await publicUrl("/social/connected") };
-  if (Object.values(extra).some((v) => !v)) return { ok: false, error: "Fill in every field." };
+  if (Object.values(extra).some((v) => !v)) return { ok: false, error: m("Fill in every field.") };
   try {
     const c = await zernioCall<ZConnection>("/connections", { method: "POST", json: { platform, profileId: await currentProfile(), ...extra } });
-    if (c.status === "failed" || c.status === "expired") return { ok: false, error: c.error?.message?.slice(0, 300) || "The channel could not be connected." };
+    if (c.status === "failed" || c.status === "expired") return { ok: false, error: c.error?.message?.slice(0, 300) || m("The channel could not be connected.") };
     const conn = await zernioConnection();
     if (conn) await noteState(conn.id, { connecting: c.id });
     if (c.status === "awaiting_selection") return { ok: true, choose: c.id };
     if (c.status === "awaiting_authorization") {
       // The owner's browser is sent here, so it must be a web address and nothing else.
-      return c.authUrl?.startsWith("https://") ? { ok: true, url: c.authUrl } : { ok: false, error: "Zernio gave no page to log in on." };
+      return c.authUrl?.startsWith("https://") ? { ok: true, url: c.authUrl } : { ok: false, error: m("Zernio gave no page to log in on.") };
     }
     const r = await syncAccounts();
     return r.ok ? { ok: true } : r;
@@ -124,8 +125,8 @@ export async function pendingConnect(): Promise<ZConnection | null> {
 /** The owner picked which pages to connect. */
 export async function finishConnect(optionIds: string[]): Promise<{ ok: true } | Fail> {
   const id = (await zernioConnection())?.state.connecting;
-  if (typeof id !== "string" || !id) return { ok: false, error: "That login is over. Connect the channel again." };
-  if (!optionIds.length) return { ok: false, error: "Choose at least one." };
+  if (typeof id !== "string" || !id) return { ok: false, error: m("That login is over. Connect the channel again.") };
+  if (!optionIds.length) return { ok: false, error: m("Choose at least one.") };
   try {
     await zernioCall(`/connections/${encodeURIComponent(id)}/complete`, { method: "POST", json: { optionIds: optionIds.slice(0, 25) } });
     const r = await syncAccounts();

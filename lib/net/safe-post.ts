@@ -5,6 +5,7 @@ import { BlockList, isIP } from "node:net";
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import http from "node:http";
 import https from "node:https";
+import { m } from "@/lib/i18n/translate";
 
 const blocked = new BlockList();
 for (const [net, bits] of [
@@ -30,16 +31,16 @@ export async function checkUrl(raw: string): Promise<string | null> {
   try {
     u = new URL(raw);
   } catch {
-    return "Enter a full address, starting with https://";
+    return m("Enter a full address, starting with https://");
   }
-  if (u.protocol !== "https:" && !(allowPrivate() && u.protocol === "http:")) return "The address must start with https://";
-  if (u.username || u.password) return "Leave the user name and password out of the address.";
-  if (raw.length > 2000) return "The address is too long.";
+  if (u.protocol !== "https:" && !(allowPrivate() && u.protocol === "http:")) return m("The address must start with https://");
+  if (u.username || u.password) return m("Leave the user name and password out of the address.");
+  if (raw.length > 2000) return m("The address is too long.");
   if (allowPrivate()) return null;
   const host = u.hostname.replace(/^\[|\]$/g, "");
   const found = await new Promise<LookupAddress[] | null>((r) => dnsLookup(host, { all: true }, (e, a) => r(e ? null : a)));
-  if (!found?.length) return "That address cannot be found.";
-  if (found.some((a) => isPrivateAddress(a.address))) return "That address leads to a private network. Use an address on the public internet.";
+  if (!found?.length) return m("That address cannot be found.");
+  if (found.some((a) => isPrivateAddress(a.address))) return m("That address leads to a private network. Use an address on the public internet.");
   return null;
 }
 
@@ -48,7 +49,7 @@ const guardedLookup: typeof dnsLookup = ((host: string, opts: object, cb: (e: Er
   dnsLookup(host, { ...opts, all: true }, (e, list) => {
     if (e) return cb(e, []);
     const ok = (list as LookupAddress[]).filter((a) => allowPrivate() || !isPrivateAddress(a.address));
-    if (!ok.length) return cb(Object.assign(new Error("That address leads to a private network."), { code: "EPRIVATE" }), []);
+    if (!ok.length) return cb(Object.assign(new Error(m("That address leads to a private network.")), { code: "EPRIVATE" }), []);
     if ((opts as { all?: boolean }).all) cb(null, ok);
     else cb(null, ok[0].address, ok[0].family);
   });
@@ -63,10 +64,10 @@ export function postJson(url: string, body: string, headers: Record<string, stri
     try {
       u = new URL(url);
     } catch {
-      return resolve({ status: null, body: "", error: "Not a valid address." });
+      return resolve({ status: null, body: "", error: m("Not a valid address.") });
     }
     const literal = u.hostname.replace(/^\[|\]$/g, "");
-    if (isIP(literal) && !allowPrivate() && isPrivateAddress(literal)) return resolve({ status: null, body: "", error: "That address leads to a private network." });
+    if (isIP(literal) && !allowPrivate() && isPrivateAddress(literal)) return resolve({ status: null, body: "", error: m("That address leads to a private network.") });
     const mod = u.protocol === "https:" ? https : http;
     let settled = false;
     const finish = (r: PostResult) => {

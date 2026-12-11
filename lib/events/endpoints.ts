@@ -8,6 +8,7 @@ import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { checkUrl } from "@/lib/net/safe-post";
 import { enqueue, JOBS } from "@/lib/queue";
 import { emit, isEventType } from "./emit";
+import { m } from "@/lib/i18n/translate";
 
 export const MAX_ENDPOINTS = 20;
 export type Endpoint = Omit<typeof webhookEndpoints.$inferSelect, "secret">;
@@ -28,7 +29,7 @@ export async function listEndpoints(): Promise<Endpoint[]> {
 /** Adds an address. The secret is returned here, and can be shown again from Settings. */
 export async function addEndpoint(url: string, events: string[]): Promise<R<{ endpoint: Endpoint; secret: string }>> {
   const list = cleanEvents(events);
-  if (!list) return { ok: false, error: "Choose at least one event." };
+  if (!list) return { ok: false, error: m("Choose at least one event.") };
   const bad = await checkUrl(url.trim());
   if (bad) return { ok: false, error: bad };
   if ((await db.$count(webhookEndpoints)) >= MAX_ENDPOINTS) return { ok: false, error: `You can have at most ${MAX_ENDPOINTS} webhook addresses.` };
@@ -41,7 +42,7 @@ export async function updateEndpoint(id: string, patch: { url?: string; events?:
   const set: Partial<typeof webhookEndpoints.$inferInsert> = {};
   if (patch.events) {
     const list = cleanEvents(patch.events);
-    if (!list) return { ok: false, error: "Choose at least one event." };
+    if (!list) return { ok: false, error: m("Choose at least one event.") };
     set.events = list;
   }
   if (patch.url !== undefined) {
@@ -51,7 +52,7 @@ export async function updateEndpoint(id: string, patch: { url?: string; events?:
   }
   if (patch.status) set.status = patch.status;
   const done = await db.update(webhookEndpoints).set(set).where(eq(webhookEndpoints.id, id)).returning({ id: webhookEndpoints.id });
-  return done.length ? { ok: true } : { ok: false, error: "That address is gone." };
+  return done.length ? { ok: true } : { ok: false, error: m("That address is gone.") };
 }
 
 export async function revealSecret(id: string): Promise<string | null> {
@@ -73,7 +74,7 @@ export async function deleteEndpoint(id: string): Promise<void> {
 /** Sends a "ping" event to this address only, even while it is paused. */
 export async function sendPing(id: string): Promise<R> {
   const n = await emit("ping", { message: "A test from Inboxmill." }, { endpointId: id });
-  return n ? { ok: true } : { ok: false, error: "That address is gone." };
+  return n ? { ok: true } : { ok: false, error: m("That address is gone.") };
 }
 
 export async function listDeliveries(endpointId: string, limit = 25) {
@@ -87,7 +88,7 @@ export async function redeliver(deliveryId: string): Promise<R> {
     .set({ status: "waiting", attempts: 0, nextAttemptAt: new Date(), error: null })
     .where(and(eq(webhookDeliveries.id, deliveryId), eq(webhookDeliveries.status, "failed")))
     .returning({ id: webhookDeliveries.id });
-  if (!done.length) return { ok: false, error: "Only a delivery that was given up can be sent again." };
+  if (!done.length) return { ok: false, error: m("Only a delivery that was given up can be sent again.") };
   await enqueue(JOBS.webhookDeliver, {}, { singletonKey: "round" }).catch(() => {});
   return { ok: true };
 }

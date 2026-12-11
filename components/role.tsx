@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext } from "react";
+import { m } from "@/lib/i18n/translate";
 import { can, type Permission, type Role } from "@/lib/roles";
 
 const RoleContext = createContext<Role>("viewer");
@@ -18,5 +19,5 @@ export function useCan(p: Permission): boolean {
   return can(useContext(RoleContext), p);
 }
 
-export const SEND_ONLY = "Only the owner and admins can send, publish or approve.";
-export const EDIT_ONLY = "Viewers cannot change anything. Ask the owner or an admin for a different role.";
+export const SEND_ONLY = m("Only the owner and admins can send, publish or approve.");
+export const EDIT_ONLY = m("Viewers cannot change anything. Ask the owner or an admin for a different role.");

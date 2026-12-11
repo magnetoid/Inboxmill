@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { controlDb } from "@/db/control";
 import { workspaces } from "@/db/schema/workspaces";
 import { getEnv } from "@/lib/env";
+import { m } from "@/lib/i18n/translate";
 
 /** The workspace a piece of work belongs to. The default workspace has no id: its data is in the control database. */
 export type Workspace = {
@@ -33,7 +34,7 @@ const byHeaders = (g.__inboxmillWsByHeaders ??= new WeakMap());
 const appUrl = () => new URL(getEnv().APP_URL);
 
 export function defaultWorkspace(): Workspace {
-  return { id: null, slug: null, name: "Main workspace", database: null, baseUrl: getEnv().APP_URL };
+  return { id: null, slug: null, name: m("Main workspace"), database: null, baseUrl: getEnv().APP_URL };
 }
 
 /** The base URL of a workspace: its own domain once that works, else its subdomain of APP_URL. */

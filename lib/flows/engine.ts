@@ -8,12 +8,13 @@ import { COUNTED } from "@/lib/shop/link";
 import { byChance, findStep, firstOf, stepAfter, waitMinutes, type Step, type Trigger } from "./types";
 import { bare, cartEmptied, productOf } from "@/lib/shop/personal";
 import type { Filter } from "@/lib/contacts/filter-types";
+import { m } from "@/lib/i18n/translate";
 
 type Due = { id: string; flow_id: string; contact_id: string; step: number; step_id: string | null; entry_key: string; entered_at: string };
 type FlowNow = { steps: Step[]; trigger: Trigger; holdoutPercent: number; holdoutSince: Date | null };
-export const HELD_BACK = "Held back, to measure what this flow adds.";
+export const HELD_BACK = m("Held back, to measure what this flow adds.");
 const HOLD_MINUTES = 10;
-const REMOVED = "The step they were waiting at was removed.";
+const REMOVED = m("The step they were waiting at was removed.");
 
 /**
  * Why a run has nothing left to say, or null: the person ordered what the flow reminds them of, or the product is gone again.
@@ -24,15 +25,15 @@ async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
   const entered = sql`(select entered_at from flow_runs where id = ${run.id})`;
   const [, id] = run.entry_key.split(":");
   if (trigger.type === "cart_abandoned" || trigger.type === "browse_abandoned") {
-    if ((await db.execute(ordered(sql`${entered} - make_interval(hours => ${trigger.hours})`))).rows.length) return "Ordered.";
+    if ((await db.execute(ordered(sql`${entered} - make_interval(hours => ${trigger.hours})`))).rows.length) return m("Ordered.");
     if (trigger.type === "browse_abandoned") return null;
     const since = sql`(${entered} - make_interval(days => ${LOOK_BACK_DAYS}))`;
-    return (await db.execute<{ gone: boolean }>(sql`select ${cartEmptied(sql`${run.contact_id}::uuid`, since)} as gone`)).rows[0]?.gone ? "Took everything out of the cart." : null;
+    return (await db.execute<{ gone: boolean }>(sql`select ${cartEmptied(sql`${run.contact_id}::uuid`, since)} as gone`)).rows[0]?.gone ? m("Took everything out of the cart.") : null;
   }
   if (trigger.type === "price_drop" && id)
-    return (await db.execute(ordered(entered, sql`exists (select 1 from jsonb_array_elements(o.items) i join products p on p.external_id = i ->> 'productId' where p.id = ${id})`))).rows.length ? "Ordered." : null;
+    return (await db.execute(ordered(entered, sql`exists (select 1 from jsonb_array_elements(o.items) i join products p on p.external_id = i ->> 'productId' where p.id = ${id})`))).rows.length ? m("Ordered.") : null;
   if (trigger.type === "back_in_stock" && id)
-    return (await db.execute(sql`select 1 from stock_alerts a join products p on p.id = a.product_id where a.id = ${id} and p.in_stock is distinct from false and p.status = 'publish'`)).rows.length ? null : "The product sold out again.";
+    return (await db.execute(sql`select 1 from stock_alerts a join products p on p.id = a.product_id where a.id = ${id} and p.in_stock is distinct from false and p.status = 'publish'`)).rows.length ? null : m("The product sold out again.");
   return null;
 }
 
@@ -58,7 +59,7 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
       if (reason) return void (await save({ step: passed, stepId: id, status: "left", reason }));
     }
     if (step.type === "check") {
-      if (!(await matches(step.filter))) return void (await save({ step: passed, stepId: id, status: "left", reason: "Did not match the condition." }));
+      if (!(await matches(step.filter))) return void (await save({ step: passed, stepId: id, status: "left", reason: m("Did not match the condition.") }));
     } else if (step.type === "split") {
       next = firstOf(steps, (step.percent ? byChance(run.contact_id, step.id, step.percent) : await matches(step.filter)) ? step.yes : step.no, step.id);
     } else if (step.type === "email") {

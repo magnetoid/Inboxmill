@@ -4,14 +4,15 @@ import { db } from "@/db";
 import { imports } from "@/db/schema";
 import { normalizeEmail, upsertContact } from "./service";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+import { m } from "@/lib/i18n/translate";
 
 export type Target = "email" | "firstName" | "lastName" | "tags" | "phone" | "smsConsent" | "whatsappConsent" | { field: string } | "ignore";
 export type Mapping = Record<string, Target>;
 
 export const MAX_BYTES = 20 * 1024 * 1024;
 export const MAX_ROWS = 200_000;
-export const TOO_LARGE = "This file is too large. Split it and import in parts.";
-export const NO_EMAIL = "Choose which column holds the email address.";
+export const TOO_LARGE = m("This file is too large. Split it and import in parts.");
+export const NO_EMAIL = m("Choose which column holds the email address.");
 const CHUNK = 500;
 /** What counts as "agreed" in a consent column. Anything else, also an empty cell, changes nothing. */
 const YES = /^(yes|y|true|1|x)$/i;
@@ -85,7 +86,7 @@ export async function runImport(importId: string): Promise<void> {
     for (let start = 0; start < rows.length; start += CHUNK) {
       for (const cells of rows.slice(start, start + CHUNK)) {
         if (cells.every((v) => !v?.trim())) {
-          skip("Empty row");
+          skip(m("Empty row"));
           continue;
         }
         let email = "";
@@ -106,7 +107,7 @@ export async function runImport(importId: string): Promise<void> {
           else if (typeof t === "object" && v) fields[t.field] = v;
         });
         if (!normalizeEmail(email)) {
-          skip("Not a valid email");
+          skip(m("Not a valid email"));
           continue;
         }
         const r = await upsertContact({ email, firstName, lastName, fields, tags, fromImport: true });

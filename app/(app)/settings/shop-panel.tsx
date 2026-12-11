@@ -5,54 +5,56 @@ import { useRouter } from "next/navigation";
 import { RefreshCw, Store } from "lucide-react";
 import { Dialog, field, primary, quiet } from "../forms/forms-client";
 import { connectShopAction, disconnectShopAction, syncShopAction } from "./shop-actions";
+import { useFormat, useT } from "@/components/i18n";
+import { m, type T } from "@/lib/i18n/translate";
 
 export type ShopView = { platform: string; url: string; currency: string; webhooks: boolean; lastSyncAt: string | null; lastError: string | null; products: number; orders: number } | null;
-const when = (iso: string) => new Date(iso).toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 type Platform = "woocommerce" | "shopify" | "vendure" | "medusa";
 const LABEL: Record<Platform, string> = { woocommerce: "WooCommerce", shopify: "Shopify", vendure: "Vendure", medusa: "Medusa" };
 const labelOf = (p: string) => LABEL[p as Platform] ?? "WooCommerce";
 /** What each shop asks for, and where the owner finds it. */
-const FORM: Record<Platform, { help: React.ReactNode; address: [string, string]; key?: [string, string]; secret: [string, string]; storefront?: boolean }> = {
+const strong = (c: React.ReactNode[]) => <span className="font-medium text-ink">{c}</span>;
+const code = (c: React.ReactNode[]) => <span className="num">{c}</span>;
+/** Field labels are marked for translation; the second of each pair is an example value. */
+const FORM: Record<Platform, { help: (t: T) => React.ReactNode; address: [string, string]; key?: [string, string]; secret: [string, string]; storefront?: boolean }> = {
   woocommerce: {
-    help: (
-      <>
-        In your shop, open WooCommerce → Settings → Advanced → REST API and add a key with <span className="font-medium text-ink">Read/Write</span> access. Inboxmill only reads products and orders; it needs write access once, to ask the shop to report new orders.
-      </>
-    ),
-    address: ["Shop address", "https://shop.example.com"],
-    key: ["Consumer key", "ck_…"],
-    secret: ["Consumer secret", "cs_…"],
+    help: (t) =>
+      t.rich("In your shop, open WooCommerce → Settings → Advanced → REST API and add a key with <b>Read/Write</b> access. Inboxmill only reads products and orders; it needs write access once, to ask the shop to report new orders.", { b: strong }),
+    address: [m("Shop address"), "https://shop.example.com"],
+    key: [m("Consumer key"), "ck_…"],
+    secret: [m("Consumer secret"), "cs_…"],
   },
   shopify: {
-    help: (
-      <>
-        In Shopify&apos;s Dev Dashboard (dev.shopify.com), in your store&apos;s organisation, create an app. Give it the access scopes <span className="font-medium text-ink">read_products</span>, <span className="font-medium text-ink">read_orders</span> and, for orders older than 60 days, <span className="font-medium text-ink">read_all_orders</span>. Release it, install it on your store, then copy its client ID and secret from the app&apos;s settings.
-      </>
-    ),
-    address: ["Shop address", "your-shop.myshopify.com"],
-    key: ["Client ID", ""],
-    secret: ["Client secret", "shpss_…"],
+    help: (t) =>
+      t.rich(
+        "In Shopify's Dev Dashboard (dev.shopify.com), in your store's organisation, create an app. Give it the access scopes <b>read_products</b>, <b>read_orders</b> and, for orders older than 60 days, <b>read_all_orders</b>. Release it, install it on your store, then copy its client ID and secret from the app's settings.",
+        { b: strong },
+      ),
+    address: [m("Shop address"), "your-shop.myshopify.com"],
+    key: [m("Client ID"), ""],
+    secret: [m("Client secret"), "shpss_…"],
   },
   vendure: {
-    help: (
-      <>
-        Needs Vendure 3.6 or newer, with <span className="num">&apos;api-key&apos;</span> in <span className="num">authOptions.tokenMethod</span>. In the dashboard, open Settings → API Keys and add a key whose role may read the catalog and orders. Vendure does not report changes itself: Inboxmill checks every 15 minutes.
-      </>
-    ),
-    address: ["Admin API address", "https://shop.example.com/admin-api"],
-    secret: ["API key", "lookup-id:secret"],
+    help: (t) =>
+      t.rich(
+        "Needs Vendure 3.6 or newer, with <code>{value}</code> in <code>authOptions.tokenMethod</code>. In the dashboard, open Settings → API Keys and add a key whose role may read the catalog and orders. Vendure does not report changes itself: Inboxmill checks every 15 minutes.",
+        { value: "'api-key'", code },
+      ),
+    address: [m("Admin API address"), "https://shop.example.com/admin-api"],
+    secret: [m("API key"), "lookup-id:secret"],
     storefront: true,
   },
   medusa: {
-    help: <>In the Medusa admin, open Settings → Secret API Keys and add one. Medusa does not report changes itself: Inboxmill checks every 15 minutes.</>,
-    address: ["Medusa server address", "https://api.shop.example.com"],
-    secret: ["Secret API key", "sk_…"],
+    help: (t) => t("In the Medusa admin, open Settings → Secret API Keys and add one. Medusa does not report changes itself: Inboxmill checks every 15 minutes."),
+    address: [m("Medusa server address"), "https://api.shop.example.com"],
+    secret: [m("Secret API key"), "sk_…"],
     storefront: true,
   },
 };
 
 function ConnectDialog({ onClose, current }: { onClose: () => void; current: { platform: string; url: string } | null }) {
+  const t = useT();
   const router = useRouter();
   const [platform, setPlatform] = useState<Platform>((current?.platform as Platform) in LABEL ? (current!.platform as Platform) : "woocommerce");
   const [url, setUrl] = useState(current?.url ?? "");
@@ -63,21 +65,21 @@ function ConnectDialog({ onClose, current }: { onClose: () => void; current: { p
   const [pending, start] = useTransition();
   const f = FORM[platform];
   return (
-    <Dialog label="Connect a shop" title="Connect your shop" onClose={onClose}>
+    <Dialog label={t("Connect a shop")} title={t("Connect your shop")} onClose={onClose}>
       <form
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
           start(async () => {
             const r = await connectShopAction({ platform, url, key, secret, storefront });
-            if ("error" in r) return setError(r.error);
+            if ("error" in r) return setError(t(r.error));
             router.refresh();
             onClose();
           });
         }}
       >
         <fieldset>
-          <legend className="mb-1 block text-[13px] font-medium">Your shop runs on</legend>
+          <legend className="mb-1 block text-[13px] font-medium">{t("Your shop runs on")}</legend>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             {(Object.keys(LABEL) as Platform[]).map((p) => (
               <label key={p} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2 text-[13px] font-medium has-[:checked]:border-blue has-[:checked]:bg-blue-soft">
@@ -97,29 +99,29 @@ function ConnectDialog({ onClose, current }: { onClose: () => void; current: { p
             ))}
           </div>
         </fieldset>
-        <p className="text-[13px] text-muted">{f.help}</p>
+        <p className="text-[13px] text-muted">{f.help(t)}</p>
         <label className="block text-[13px] font-medium">
-          {f.address[0]}
+          {t(f.address[0])}
           <input className={`${field} mt-1`} value={url} onChange={(e) => setUrl(e.target.value)} placeholder={f.address[1]} required />
         </label>
         {f.key && (
           <label className="block text-[13px] font-medium">
-            {f.key[0]}
+            {t(f.key[0])}
             <input className={`${field} num mt-1`} value={key} onChange={(e) => setKey(e.target.value)} placeholder={f.key[1]} autoComplete="off" required />
           </label>
         )}
         <label className="block text-[13px] font-medium">
-          {f.secret[0]}
+          {t(f.secret[0])}
           <input type="password" className={`${field} num mt-1`} value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={f.secret[1]} autoComplete="off" required />
         </label>
         {f.storefront && (
           <label className="block text-[13px] font-medium">
-            Shop website, for product links (optional)
-            <input className={`${field} mt-1`} value={storefront} onChange={(e) => setStorefront(e.target.value)} placeholder="https://shop.example.com" />
-            <span className="mt-1 block text-xs font-normal text-muted">Product blocks in emails link to this address followed by /products/ and the product&apos;s handle.</span>
+            {t("Shop website, for product links (optional)")}
+            <input className={`${field} mt-1`} value={storefront} onChange={(e) => setStorefront(e.target.value)} placeholder={FORM.woocommerce.address[1]} />
+            <span className="mt-1 block text-xs font-normal text-muted">{t("Product blocks in emails link to this address followed by /products/ and the product's handle.")}</span>
           </label>
         )}
-        <p className="text-xs text-muted">The secret is stored encrypted and never shown again. People who buy in your shop are not added as contacts: orders are joined to contacts who subscribed with the same address.</p>
+        <p className="text-xs text-muted">{t("The secret is stored encrypted and never shown again. People who buy in your shop are not added as contacts: orders are joined to contacts who subscribed with the same address.")}</p>
         {error && (
           <p role="alert" className="text-[13px] text-stamp">
             {error}
@@ -127,10 +129,10 @@ function ConnectDialog({ onClose, current }: { onClose: () => void; current: { p
         )}
         <div className="flex justify-end gap-2">
           <button type="button" className={quiet} onClick={onClose}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button type="submit" className={primary} disabled={pending}>
-            {pending ? "Checking the keys" : "Connect"}
+            {pending ? t("Checking the keys") : t("Connect")}
           </button>
         </div>
       </form>
@@ -139,6 +141,8 @@ function ConnectDialog({ onClose, current }: { onClose: () => void; current: { p
 }
 
 export function ShopPanel({ shop }: { shop: ShopView }) {
+  const t = useT();
+  const f = useFormat();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -151,7 +155,8 @@ export function ShopPanel({ shop }: { shop: ShopView }) {
             <div className="min-w-0">
               <p className="truncate font-medium">{shop.url}</p>
               <p className="text-xs text-muted">
-                {labelOf(shop.platform)}. {shop.products.toLocaleString("en-IE")} products, {shop.orders.toLocaleString("en-IE")} orders, amounts in {shop.currency}. {shop.lastSyncAt ? `Last updated ${when(shop.lastSyncAt)}.` : "The first copy is running."}
+                {t("{platform}. {products, plural, one {# product} other {# products}}, {orders, plural, one {# order} other {# orders}}, amounts in {currency}.", { platform: labelOf(shop.platform), products: shop.products, orders: shop.orders, currency: shop.currency })}{" "}
+                {shop.lastSyncAt ? t("Last updated {when}.", { when: f.dateTime(shop.lastSyncAt) }) : t("The first copy is running.")}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -162,22 +167,22 @@ export function ShopPanel({ shop }: { shop: ShopView }) {
                 onClick={() =>
                   start(async () => {
                     const r = await syncShopAction();
-                    setNote("error" in r ? r.error : (r.note ?? null));
+                    setNote("error" in r ? t(r.error) : (r.note ?? null));
                     router.refresh();
                   })
                 }
               >
-                <RefreshCw size={14} /> {pending ? "Updating" : "Update now"}
+                <RefreshCw size={14} /> {pending ? t("Updating") : t("Update now")}
               </button>
               <button type="button" className={quiet} onClick={() => setOpen(true)}>
-                Change keys
+                {t("Change keys")}
               </button>
               <button
                 type="button"
                 className={quiet}
                 disabled={pending}
                 onClick={() => {
-                  if (!confirm("Disconnect the shop? Orders and products already copied stay, but nothing new arrives.")) return;
+                  if (!confirm(t("Disconnect the shop? Orders and products already copied stay, but nothing new arrives."))) return;
                   start(async () => {
                     await disconnectShopAction();
                     setNote(null);
@@ -185,28 +190,28 @@ export function ShopPanel({ shop }: { shop: ShopView }) {
                   });
                 }}
               >
-                Disconnect
+                {t("Disconnect")}
               </button>
             </div>
           </div>
           {shop.lastError && (
             <p role="alert" className="mt-3 text-[13px] text-stamp">
-              The last update failed: {shop.lastError} Inboxmill tries again every 15 minutes.
+              {t("The last update failed: {error} Inboxmill tries again every 15 minutes.", { error: t(shop.lastError) })}
             </p>
           )}
           {!shop.webhooks &&
             (shop.platform === "vendure" || shop.platform === "medusa" ? (
-              <p className="mt-3 text-[13px] text-muted">{labelOf(shop.platform)} does not report changes itself, so new orders arrive with the 15-minute update.</p>
+              <p className="mt-3 text-[13px] text-muted">{t("{platform} does not report changes itself, so new orders arrive with the 15-minute update.", { platform: labelOf(shop.platform) })}</p>
             ) : (
-              <p className="mt-3 text-[13px] text-muted">The shop does not report changes itself (the key may not create webhooks, or the shop cannot reach this address). New orders arrive with the 15-minute update instead.</p>
+              <p className="mt-3 text-[13px] text-muted">{t("The shop does not report changes itself (the key may not create webhooks, or the shop cannot reach this address). New orders arrive with the 15-minute update instead.")}</p>
             ))}
           {note && <p className="mt-3 text-[13px]" aria-live="polite">{note}</p>}
         </>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="max-w-xl text-[13px] text-muted">Connect your WooCommerce, Shopify, Vendure or Medusa shop to see what contacts bought, build filters on orders and spending, and see what each campaign earned.</p>
+          <p className="max-w-xl text-[13px] text-muted">{t("Connect your WooCommerce, Shopify, Vendure or Medusa shop to see what contacts bought, build filters on orders and spending, and see what each campaign earned.")}</p>
           <button type="button" className={primary} onClick={() => setOpen(true)}>
-            <Store size={15} /> Connect a shop
+            <Store size={15} /> {t("Connect a shop")}
           </button>
         </div>
       )}

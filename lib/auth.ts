@@ -11,15 +11,17 @@ import { getEnv } from "./env";
 import { allowIp, callerIp } from "./site/limit";
 import { recordAudit } from "./audit";
 import { getActiveProvider } from "./providers";
+import { isLocale } from "./i18n/locales";
+import { m, makeT } from "./i18n/translate";
 
-export const SETUP_DONE = "Inboxmill is already set up. Sign in instead.";
+export const SETUP_DONE = m("Inboxmill is already set up. Sign in instead.");
 const SIGN_INS_PER_MINUTE = 10;
-export const PASSWORD_TOO_SHORT = "Use a password of at least 10 characters.";
-export const INVITE_ONLY = "Accounts are made by invitation. Ask the owner of this Inboxmill to invite you.";
-export const INVITATION_GONE = "This invitation is no longer valid. Ask for a new one.";
+export const PASSWORD_TOO_SHORT = m("Use a password of at least 10 characters.");
+export const INVITE_ONLY = m("Accounts are made by invitation. Ask the owner of this Inboxmill to invite you.");
+export const INVITATION_GONE = m("This invitation is no longer valid. Ask for a new one.");
 /** The role of an account that belongs to other workspaces but not to the default one. */
 export const NO_ROLE = "none";
-export const NO_MAIL = "No mail provider is connected, so Inboxmill cannot email a reset link.";
+export const NO_MAIL = m("No mail provider is connected, so Inboxmill cannot email a reset link.");
 
 type SignUpReason = { kind: "owner" } | { kind: "invite"; invitationId: string };
 /**
@@ -82,14 +84,27 @@ export async function joinWithInvitation(invitationId: string, me: { id: string;
   return acceptInvitation(invitationId, me.id);
 }
 
-async function sendResetEmail(to: string, url: string) {
+/** In the language the account chose; else in the language of whoever asked (it is usually the same person). */
+async function resetLocale(userId: string) {
+  const [row] = await controlDb.select({ locale: schema.user.locale }).from(schema.user).where(eq(schema.user.id, userId));
+  if (isLocale(row?.locale)) return row.locale;
+  const { getLocale } = await import("./i18n/server");
+  return getLocale();
+}
+
+async function sendResetEmail(userId: string, to: string, url: string) {
   const active = await getActiveProvider();
   if (!active) throw new Error(NO_MAIL);
-  const text = `Someone asked to set a new password for your Inboxmill account.\n\nOpen this link within an hour to choose one:\n${url}\n\nIf it was not you, ignore this email. Your password stays as it is.`;
+  const locale = await resetLocale(userId);
+  const { catalogFor } = await import("./i18n/server");
+  const t = makeT(locale, catalogFor(locale));
+  const asked = t("Someone asked to set a new password for your Inboxmill account.");
+  const ignore = t("If it was not you, ignore this email. Your password stays as it is.");
+  const text = `${asked}\n\n${t("Open this link within an hour to choose one:")}\n${url}\n\n${ignore}`;
   const r = await active.provider.send({
     to,
-    subject: "Set a new Inboxmill password",
-    html: `<p>Someone asked to set a new password for your Inboxmill account.</p><p><a href="${url}">Choose a new password</a>. The link works for an hour.</p><p>If it was not you, ignore this email. Your password stays as it is.</p>`,
+    subject: t("Set a new Inboxmill password"),
+    html: `<p>${asked}</p><p><a href="${url}">${t("Choose a new password")}</a>. ${t("The link works for an hour.")}</p><p>${ignore}</p>`,
     text,
     headers: {},
   });
@@ -146,7 +161,7 @@ function makeAuth() {
       resetPasswordTokenExpiresIn: 60 * 60,
       // Not awaited: waiting for the mail provider only for real accounts would tell, by timing, which addresses have one.
       sendResetPassword: async ({ user, url }) => {
-        void sendResetEmail(user.email, url).catch((e) => console.error("[auth] reset email failed", e));
+        void sendResetEmail(user.id, user.email, url).catch((e) => console.error("[auth] reset email failed", e));
       },
       onPasswordReset: async ({ user }) => {
         await recordAudit({ kind: "user", id: user.id }, "password.reset", user.id, `${user.email} set a new password`);
@@ -216,12 +231,12 @@ export function isApiError(e: unknown): e is Error & { status: unknown } {
 }
 
 export async function signIn(email: string, password: string, headers: Headers): Promise<{ ok: true } | { error: string }> {
-  if (!allowIp("sign-in", callerIp({ headers }), SIGN_INS_PER_MINUTE)) return { error: "Too many tries. Wait a minute and try again." };
+  if (!allowIp("sign-in", callerIp({ headers }), SIGN_INS_PER_MINUTE)) return { error: m("Too many tries. Wait a minute and try again.") };
   try {
     await getAuth().api.signInEmail({ body: { email, password }, headers });
     return { ok: true };
   } catch (e) {
-    if (isApiError(e)) return { error: "Email or password is wrong." };
+    if (isApiError(e)) return { error: m("Email or password is wrong.") };
     throw e;
   }
 }
@@ -232,7 +247,7 @@ export async function signUpInvited(invitationId: string, input: { name: string;
   try {
     return await signUpReason.run({ kind: "invite", invitationId }, () => getAuth().api.signUpEmail({ body: input, headers }));
   } catch (e) {
-    if (isApiError(e)) throw new Error(/already exists/i.test(e.message) ? "An account with this email already exists. Sign in instead." : e.message || INVITATION_GONE);
+    if (isApiError(e)) throw new Error(/already exists/i.test(e.message) ? m("An account with this email already exists. Sign in instead.") : e.message || INVITATION_GONE);
     throw e;
   }
 }

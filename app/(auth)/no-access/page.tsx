@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getT } from "@/lib/i18n/server";
 import { signedIn } from "@/lib/session";
 import { currentWorkspace } from "@/lib/workspace/context";
 import { workspacesFor } from "@/lib/workspace/service";
@@ -11,21 +12,22 @@ export default async function NoAccess() {
   const me = await signedIn();
   if (!me) redirect("/sign-in");
   const here = await currentWorkspace();
+  const t = await getT();
   const mine = (await workspacesFor(me.id)).filter((m) => m.workspace.baseUrl !== here.baseUrl);
   return (
     <>
-      <h1 className="font-display text-xl font-semibold">You are not in {here.id ? here.name : "this workspace"}</h1>
+      <h1 className="font-display text-xl font-semibold">{here.id ? t("You are not in {name}", { name: here.name }) : t("You are not in this workspace")}</h1>
       <p className="mb-5 mt-1 text-[13px] text-muted">
-        You are signed in as {me.email}, which does not belong here. Ask its owner or an admin to invite you.
+        {t("You are signed in as {email}, which does not belong here. Ask its owner or an admin to invite you.", { email: me.email })}
       </p>
       {mine.length > 0 && (
         <>
-          <p className="mb-2 text-[13px] font-medium">Your workspaces</p>
+          <p className="mb-2 text-[13px] font-medium">{t("Your workspaces")}</p>
           <ul className="mb-5 space-y-1.5">
             {mine.map((m) => (
               <li key={m.workspace.baseUrl}>
                 <a href={m.workspace.baseUrl} className="text-[13px] text-blue hover:underline">
-                  {m.workspace.name}
+                  {m.workspace.id ? m.workspace.name : t(m.workspace.name)}
                 </a>
               </li>
             ))}
@@ -33,7 +35,7 @@ export default async function NoAccess() {
         </>
       )}
       <form action={signOutAction}>
-        <button className="text-[13px] text-muted hover:text-ink hover:underline">Sign out</button>
+        <button className="text-[13px] text-muted hover:text-ink hover:underline">{t("Sign out")}</button>
       </form>
     </>
   );

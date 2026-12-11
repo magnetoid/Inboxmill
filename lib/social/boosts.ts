@@ -6,14 +6,18 @@ import { agentKeys, approvals, socialAccounts, socialBoosts, socialPosts, social
 import { approve, decline, fingerprint, openApproval, requestApproval } from "@/lib/approvals";
 import { recordAudit, type Actor } from "@/lib/audit";
 import { ServiceError } from "@/lib/connectors/http";
+import { m } from "@/lib/i18n/translate";
 import { currentProfile } from "./accounts";
 import { errorCode, zernioAll, zernioCall } from "./zernio";
+
+/** The reader's language. Loaded only when needed: the worker, which never needs it, cannot load server-only code. */
+const readerT = async () => (await import("@/lib/i18n/server")).getT();
 
 export const BOOST_APPROVAL = "social_boost";
 export type Boost = typeof socialBoosts.$inferSelect;
 type R = { ok: true } | { ok: false; error: string };
 type Made = { ok: true; id: string } | { ok: false; error: string };
-export const GOALS: Record<string, string> = { engagement: "More reactions and comments", traffic: "More visits to the link", awareness: "More people see it", video_views: "More video views" };
+export const GOALS: Record<string, string> = { engagement: m("More reactions and comments"), traffic: m("More visits to the link"), awareness: m("More people see it"), video_views: m("More video views") };
 
 // Only Meta can check a boost before money is spent, so only Meta boosts are offered.
 const BOOSTABLE = ["facebook", "instagram"];
@@ -81,7 +85,7 @@ function bodyFor(b: Omit<Boost, "id"> & { id?: string }, remoteId: string, start
 async function check(b: Omit<Boost, "id">, remoteId: string): Promise<R> {
   try {
     const r = await zernioCall<{ nodes?: { status: string }[] }>(`/ad-accounts/${encodeURIComponent(b.adAccountId)}/boosts/validations`, { method: "POST", json: bodyFor(b, remoteId, new Date(Date.now() + 10 * 60_000)), timeoutMs: 60_000 });
-    return Array.isArray(r?.nodes) ? { ok: true } : { ok: false, error: "Meta's check gave an answer Inboxmill could not read." };
+    return Array.isArray(r?.nodes) ? { ok: true } : { ok: false, error: m("Meta's check gave an answer Inboxmill could not read.") };
   } catch (e) {
     if (e instanceof ServiceError) return { ok: false, error: e.message };
     throw e;
@@ -92,20 +96,23 @@ async function published(targetId: string) {
   const [t] = await db.select({ remoteId: socialPostTargets.remoteId, status: socialPostTargets.status, platform: socialAccounts.platform }).from(socialPostTargets).innerJoin(socialAccounts, eq(socialAccounts.id, socialPostTargets.accountId)).where(eq(socialPostTargets.id, targetId));
   return t?.status === "published" && t.remoteId && BOOSTABLE.includes(t.platform) ? t.remoteId : null;
 }
-const NOT_BOOSTABLE = "Only a published Facebook or Instagram post can be boosted.";
+const NOT_BOOSTABLE = m("Only a published Facebook or Instagram post can be boosted.");
 
 /** Prepares a boost and has Meta check it. Nothing is spent. With a key, it is put before the owner. */
 export async function prepareBoost(raw: z.input<typeof boostInput>, keyId?: string): Promise<Made> {
   const parsed = boostInput.safeParse(raw);
-  if (!parsed.success) return { ok: false, error: `Check the ${String(parsed.error.issues[0]?.path[0] ?? "values")}.` };
+  if (!parsed.success) {
+    const t = await readerT();
+    return { ok: false, error: t("Check the {field}.", { field: String(parsed.error.issues[0]?.path[0] ?? "values") }) };
+  }
   const { budget, ...i } = parsed.data;
-  if (i.ageMin > i.ageMax) return { ok: false, error: "The youngest age is above the oldest." };
+  if (i.ageMin > i.ageMax) return { ok: false, error: m("The youngest age is above the oldest.") };
   const remoteId = await published(i.targetId);
   if (!remoteId) return { ok: false, error: NOT_BOOSTABLE };
   const accounts = await adAccounts();
   if (!accounts.ok) return accounts;
   const pays = accounts.accounts.find((a) => a.id === i.adAccountId);
-  if (!pays) return { ok: false, error: "That ad account is not connected in Zernio." };
+  if (!pays) return { ok: false, error: m("That ad account is not connected in Zernio.") };
   const values = { ...i, countries: [...new Set(i.countries)].sort(), adAccountName: pays.name, currency: pays.currency, budgetCents: Math.round(budget * 100), createdByKeyId: keyId ?? null };
   const ok = await check(values as Omit<Boost, "id">, remoteId);
   if (!ok.ok) return ok;
@@ -129,7 +136,7 @@ async function start(b: Boost, from: "checked" | "awaiting_approval"): Promise<R
   const now = new Date();
   // From here on it counts as started, so it can never be started twice.
   const [taken] = await db.update(socialBoosts).set({ status: "starting", startedAt: now, endsAt: new Date(now.getTime() + b.days * DAY), error: null }).where(and(eq(socialBoosts.id, b.id), eq(socialBoosts.status, from))).returning();
-  if (!taken) return { ok: false, error: "This boost is no longer waiting." };
+  if (!taken) return { ok: false, error: m("This boost is no longer waiting.") };
   try {
     const job = await zernioCall<{ id?: string }>(`/ad-accounts/${encodeURIComponent(b.adAccountId)}/boosts`, { method: "POST", json: bodyFor(b, remoteId, now), idempotencyKey: b.idempotencyKey, timeoutMs: 60_000 });
     if (typeof job?.id !== "string") throw new ServiceError("", 200);
@@ -141,42 +148,45 @@ async function start(b: Boost, from: "checked" | "awaiting_approval"): Promise<R
   }
   return { ok: true };
 }
-const UNSURE = "Zernio did not say whether this boost started. Look in Meta Ads Manager before you try again: it may be spending.";
+const UNSURE = m("Zernio did not say whether this boost started. Look in Meta Ads Manager before you try again: it may be spending.");
 
 /** The owner says yes to the figures on their screen. */
 export async function confirmBoost(id: string, seenHash: string, actor: Actor): Promise<R> {
   const b = await getBoost(id);
-  if (!b) return { ok: false, error: "This boost is gone." };
+  if (!b) return { ok: false, error: m("This boost is gone.") };
   let r: R;
   if (b.status === "awaiting_approval") {
     const a = await openApproval(BOOST_APPROVAL, id);
-    if (!a) return { ok: false, error: "This is no longer waiting." };
+    if (!a) return { ok: false, error: m("This is no longer waiting.") };
     r = await approve(a.id, { seenHash, current: boostSnapshot(b), actor, apply: () => start(b, "awaiting_approval") });
-  } else if (b.status !== "checked") r = { ok: false, error: "This is no longer waiting." };
-  else if (seenHash !== boostHash(b)) r = { ok: false, error: "This changed after you opened it. Look at it again." };
+  } else if (b.status !== "checked") r = { ok: false, error: m("This is no longer waiting.") };
+  else if (seenHash !== boostHash(b)) r = { ok: false, error: m("This changed after you opened it. Look at it again.") };
   else r = await start(b, "checked");
   if (!r.ok) return r;
   await recordAudit(actor, "boost.confirmed", id, `Up to ${b.budgetCents / 100} ${b.currency} from ${b.adAccountName}`);
   const after = await getBoost(id);
-  return after?.status === "failed" || after?.status === "unconfirmed" ? { ok: false, error: after.error ?? "The boost did not start." } : { ok: true };
+  return after?.status === "failed" || after?.status === "unconfirmed" ? { ok: false, error: after.error ?? m("The boost did not start.") } : { ok: true };
 }
 
 /** The owner says no, to an agent's boost or to their own that was not started. */
 export async function dropBoost(id: string, reason: string, actor: Actor): Promise<R> {
   const a = await openApproval(BOOST_APPROVAL, id);
-  if (a && !(await decline(a.id, reason, actor))) return { ok: false, error: "This is no longer waiting." };
-  const rows = await db.update(socialBoosts).set({ status: "declined", error: a ? reason.trim().slice(0, 500) || "Declined." : null }).where(and(eq(socialBoosts.id, id), inArray(socialBoosts.status, ["checked", "awaiting_approval"]))).returning({ id: socialBoosts.id });
-  return rows.length ? { ok: true } : { ok: false, error: "This is no longer waiting." };
+  if (a && !(await decline(a.id, reason, actor))) return { ok: false, error: m("This is no longer waiting.") };
+  const rows = await db.update(socialBoosts).set({ status: "declined", error: a ? reason.trim().slice(0, 500) || m("Declined.") : null }).where(and(eq(socialBoosts.id, id), inArray(socialBoosts.status, ["checked", "awaiting_approval"]))).returning({ id: socialBoosts.id });
+  return rows.length ? { ok: true } : { ok: false, error: m("This is no longer waiting.") };
 }
 
 /** Stops spending. */
 export async function stopBoost(id: string, actor: Actor): Promise<R> {
   const b = await getBoost(id);
-  if (b?.status !== "running" || !b.adId) return { ok: false, error: "This boost is not running." };
+  if (b?.status !== "running" || !b.adId) return { ok: false, error: m("This boost is not running.") };
   try {
     await zernioCall(`/ads/${encodeURIComponent(b.adId)}`, { method: "PATCH", json: { status: "paused" } });
   } catch (e) {
-    if (e instanceof ServiceError) return { ok: false, error: `${e.message} The boost may still be spending.` };
+    if (e instanceof ServiceError) {
+      const t = await readerT();
+      return { ok: false, error: t("{error} The boost may still be spending.", { error: e.message }) };
+    }
     throw e;
   }
   await db.update(socialBoosts).set({ status: "stopped" }).where(eq(socialBoosts.id, id));
@@ -190,7 +200,7 @@ export async function followBoosts(now: Date = new Date()): Promise<void> {
     try {
       if (b.status === "starting" && b.jobId) {
         const job = await zernioCall<{ status: string; result: { ads?: { adId: string }[] } | null; errors?: { message: string }[] }>(`/jobs/${encodeURIComponent(b.jobId)}`);
-        if (job.status === "failed") await db.update(socialBoosts).set({ status: "failed", error: job.errors?.[0]?.message?.slice(0, 500) ?? "Meta refused the boost." }).where(eq(socialBoosts.id, b.id));
+        if (job.status === "failed") await db.update(socialBoosts).set({ status: "failed", error: job.errors?.[0]?.message?.slice(0, 500) ?? m("Meta refused the boost.") }).where(eq(socialBoosts.id, b.id));
         if (job.status === "succeeded") {
           const adId = job.result?.ads?.[0]?.adId;
           await db.update(socialBoosts).set(adId ? { status: "running", adId } : { status: "unconfirmed", error: UNSURE }).where(eq(socialBoosts.id, b.id));
@@ -218,5 +228,5 @@ export async function recoverBoosts(): Promise<void> {
 }
 
 export async function boostsOfRevokedKey(keyId: string, tx: Tx): Promise<void> {
-  await tx.update(socialBoosts).set({ status: "declined", error: "The key that asked for this was revoked." }).where(and(eq(socialBoosts.status, "awaiting_approval"), inArray(socialBoosts.id, tx.select({ id: approvals.subjectId }).from(approvals).where(and(eq(approvals.kind, BOOST_APPROVAL), eq(approvals.requestedByKeyId, keyId), eq(approvals.status, "pending"))))));
+  await tx.update(socialBoosts).set({ status: "declined", error: m("The key that asked for this was revoked.") }).where(and(eq(socialBoosts.status, "awaiting_approval"), inArray(socialBoosts.id, tx.select({ id: approvals.subjectId }).from(approvals).where(and(eq(approvals.kind, BOOST_APPROVAL), eq(approvals.requestedByKeyId, keyId), eq(approvals.status, "pending"))))));
 }

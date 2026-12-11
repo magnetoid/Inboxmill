@@ -4,6 +4,8 @@ import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getShop } from "@/lib/shop/connection";
 import { COUNTED } from "@/lib/shop/link";
+import { getFormat, getT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 
 const DELIVERED_OR_BOUNCED = sql`('sent', 'bounced', 'complained')`;
 /** SMS and WhatsApp campaigns write to `sends` too; only emails count here. */
@@ -178,10 +180,11 @@ export async function sendingHealth(days: number): Promise<Health> {
 
 export type Upcoming = { kind: "campaign" | "social"; id: string; name: string; at: Date; detail: string };
 
-const CHANNEL: Record<string, string> = { email: "Email campaign", sms: "SMS campaign", whatsapp: "WhatsApp campaign" };
+const CHANNEL: Record<string, string> = { email: m("Email campaign"), sms: m("SMS campaign"), whatsapp: m("WhatsApp campaign") };
+const SOCIAL_POST = m("Social post");
 const short = (t: string) => {
   const one = t.replace(/\s+/g, " ").trim();
-  return one.length > 60 ? `${one.slice(0, 57)}…` : one || "Social post";
+  return one.length > 60 ? `${one.slice(0, 57)}…` : one || SOCIAL_POST;
 };
 
 /** Campaigns and social posts scheduled for the next 14 days, soonest first. */
@@ -199,14 +202,11 @@ export async function comingUp(limit = 6): Promise<Upcoming[]> {
     id: x.id,
     name: x.kind === "social" ? short(x.name) : x.name,
     at: new Date(x.at),
-    detail: x.kind === "social" ? "Social post" : (CHANNEL[x.channel ?? "email"] ?? "Campaign"),
+    detail: x.kind === "social" ? SOCIAL_POST : (CHANNEL[x.channel ?? "email"] ?? m("Campaign")),
   }));
 }
 
 export type Suggestion = { key: "welcome" | "cart" | "winback" | "sleepers"; title: string; body: string; href: string; action: string };
-const people = (n: number) => (n === 1 ? "1 person" : `${n.toLocaleString("en-IE")} people`);
-const customers = (n: number) => (n === 1 ? "1 customer" : `${n.toLocaleString("en-IE")} customers`);
-
 /** Up to 3 things worth doing, worked out by fixed rules from the owner's own data. */
 export async function suggestions(): Promise<Suggestion[]> {
   const [live, shop, lost, sleeping] = await Promise.all([
@@ -215,14 +215,16 @@ export async function suggestions(): Promise<Suggestion[]> {
     db.execute<{ n: number }>(sql`select count(*)::int as n from predictions p join contacts c on c.id = p.contact_id where p.risk = 'high' and c.status = 'subscribed'`).then((r) => Number(r.rows[0]?.n ?? 0)),
     sleepers(),
   ]);
+  const t = await getT();
+  const f = await getFormat();
   const out: Suggestion[] = [];
   if (!live.has("subscribed"))
-    out.push({ key: "welcome", title: "Turn on a welcome email", body: "No live flow starts when someone subscribes. A welcome email reaches people while they are still interested.", href: "/flows", action: "Open Flows" });
+    out.push({ key: "welcome", title: t("Turn on a welcome email"), body: t("No live flow starts when someone subscribes. A welcome email reaches people while they are still interested."), href: "/flows", action: t("Open Flows") });
   if (shop && !live.has("cart_abandoned"))
-    out.push({ key: "cart", title: "Remind people about their cart", body: "Your shop is connected, but no live flow writes to people who leave items in their cart.", href: "/flows", action: "Open Flows" });
+    out.push({ key: "cart", title: t("Remind people about their cart"), body: t("Your shop is connected, but no live flow writes to people who leave items in their cart."), href: "/flows", action: t("Open Flows") });
   if (lost > 0 && !live.has("no_order"))
-    out.push({ key: "winback", title: `Win back ${customers(lost)} who are probably lost`, body: "Since their last order, three times their usual gap between orders has passed. A flow that starts when someone has not ordered can write to them.", href: "/flows", action: "Open Flows" });
+    out.push({ key: "winback", title: t("Win back {n, plural, one {1 customer} other {{count} customers}} who are probably lost", { n: lost, count: f.number(lost) }), body: t("Since their last order, three times their usual gap between orders has passed. A flow that starts when someone has not ordered can write to them."), href: "/flows", action: t("Open Flows") });
   if (sleeping > 0)
-    out.push({ key: "sleepers", title: `Stop writing to ${people(sleeping)} who never open`, body: "They got 3 or more emails in the last 120 days and opened none. Mailing them makes mail providers trust your other emails less.", href: "/audience?tab=filters", action: "Make a saved filter" });
+    out.push({ key: "sleepers", title: t("Stop writing to {n, plural, one {1 person} other {{count} people}} who never open", { n: sleeping, count: f.number(sleeping) }), body: t("They got 3 or more emails in the last 120 days and opened none. Mailing them makes mail providers trust your other emails less."), href: "/audience?tab=filters", action: t("Make a saved filter") });
   return out.slice(0, 3);
 }

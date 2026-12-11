@@ -1,3 +1,4 @@
+import { m } from "@/lib/i18n/translate";
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, contacts } from "@/db/schema";
@@ -9,7 +10,7 @@ import { blocksOfB, campaignHtml, getCampaign, WAITING, type Campaign } from "./
 export { WAITING };
 
 type R<T = object> = ({ ok: true } & T) | { ok: false; error: string };
-const NOT_WAITING = "This campaign is not waiting for approval.";
+const NOT_WAITING = m("This campaign is not waiting for approval.");
 const waiting = (id: string) => and(eq(campaigns.id, id), eq(campaigns.status, "awaiting_approval"));
 const cleared = { requestedSendAt: null, requestNote: null, requestedByKeyId: null, requestedAt: null, requestedRecipients: null };
 
@@ -47,7 +48,7 @@ export async function withdrawRequest(campaignId: string): Promise<R> {
 export async function declineRequest(campaignId: string, reason?: string): Promise<R> {
   const [row] = await db
     .update(campaigns)
-    .set({ status: "draft", ...cleared, declineReason: reason?.trim().slice(0, 500) || "Declined." })
+    .set({ status: "draft", ...cleared, declineReason: reason?.trim().slice(0, 500) || m("Declined.") })
     .where(waiting(campaignId))
     .returning({ id: campaigns.id });
   return row ? { ok: true } : { ok: false, error: NOT_WAITING };
@@ -64,7 +65,7 @@ export async function approveRequest(
   const c = await getCampaign(campaignId);
   if (c?.status !== "awaiting_approval") return { ok: false, error: NOT_WAITING };
   const at = opts.sendNow ? null : c.requestedSendAt;
-  if (at && at.getTime() <= Date.now()) return { ok: false, error: "The requested time has passed. Send now or decline." };
+  if (at && at.getTime() <= Date.now()) return { ok: false, error: m("The requested time has passed. Send now or decline.") };
   const seen = opts.seen ? { requestedAt: new Date(opts.seen.requestedAt), recipients: opts.seen.recipients } : undefined;
   const started = at
     ? await startCampaign(campaignId, { from: "awaiting_approval", at, fixRecipientsNow: true, seen })

@@ -1,3 +1,4 @@
+import { m } from "@/lib/i18n/translate";
 import { baseUrl } from "@/lib/workspace/context";
 import { isNull, and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -25,9 +26,9 @@ import { SEND_TIMES } from "./timing-types";
 export type CampaignStatus = (typeof campaigns.$inferSelect)["status"];
 export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks" | "styles"> & { blocks: Block[]; styles: ThemePatch | null };
 type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter" | "topicId" | "text" | "abTest" | "coupon" | "sendTime" | "sendHour" | "ignoreLimit" | "holdoutPercent">> & { styles?: ThemePatch | null };
-export const SCHEDULED_NO_COUPON = "This campaign is scheduled without a discount code. Cancel the schedule, add the code, and schedule it again: the code is made then.";
-export const COUPON_INVALID = "The discount code settings are not valid: up to 100% off, valid 1 to 365 days.";
-export const COUPON_MADE = "The discount code was already made in your shop, so it stays as it is. Make a copy of the email to use another one.";
+export const SCHEDULED_NO_COUPON = m("This campaign is scheduled without a discount code. Cancel the schedule, add the code, and schedule it again: the code is made then.");
+export const COUPON_INVALID = m("The discount code settings are not valid: up to 100% off, valid 1 to 365 days.");
+export const COUPON_MADE = m("The discount code was already made in your shop, so it stays as it is. Make a copy of the email to use another one.");
 const couponSchema = z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365) }).strict().refine((c) => c.type !== "percent" || c.amount <= 100);
 
 const abTestSchema = z
@@ -43,20 +44,20 @@ const abTestSchema = z
 /** At least this many people, or the test proves nothing. */
 export const AB_MIN_RECIPIENTS = 20;
 
-export const ALREADY_SENT = "This campaign has already been sent and cannot be changed.";
-export const FLOW_EMAIL = "This email belongs to a flow. It is sent by the flow.";
-export const FLOW_EMAIL_OWNER_ONLY = "This email belongs to a flow. Only the owner can change it, in Flows.";
-export const FLOW_TIMING = "A flow decides when its emails go out.";
-export const TEXT_TIMING = "Only an email campaign can go out at each person's own time.";
-export const DRAFT_ONLY = "Only a draft can be changed.";
-export const NO_PROVIDER = "Connect a mail provider in Settings first.";
+export const ALREADY_SENT = m("This campaign has already been sent and cannot be changed.");
+export const FLOW_EMAIL = m("This email belongs to a flow. It is sent by the flow.");
+export const FLOW_EMAIL_OWNER_ONLY = m("This email belongs to a flow. Only the owner can change it, in Flows.");
+export const FLOW_TIMING = m("A flow decides when its emails go out.");
+export const TEXT_TIMING = m("Only an email campaign can go out at each person's own time.");
+export const DRAFT_ONLY = m("Only a draft can be changed.");
+export const NO_PROVIDER = m("Connect a mail provider in Settings first.");
 const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
 
 const starter = (): Block[] => [{ id: crypto.randomUUID().slice(0, 8), type: "text", text: "Hi {{first_name|there}},\n\nWrite your message here." }];
 const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[], styles: row.styles as ThemePatch | null });
 
 /** Said to anyone, agent or owner, who tries to change a campaign that waits for approval. */
-export const WAITING = "This campaign waits for the owner's approval and cannot be changed. Withdraw the request first.";
+export const WAITING = m("This campaign waits for the owner's approval and cannot be changed. Withdraw the request first.");
 
 export async function getCampaign(id: string): Promise<Campaign | null> {
   const [row] = await db.select().from(campaigns).where(eq(campaigns.id, id));
@@ -65,12 +66,12 @@ export async function getCampaign(id: string): Promise<Campaign | null> {
 
 async function mustGet(id: string) {
   const c = await getCampaign(id);
-  if (!c) throw new Error("This campaign no longer exists.");
+  if (!c) throw new Error(m("This campaign no longer exists."));
   return c;
 }
 
 export async function createCampaign(name: string, channel: Channel = "email"): Promise<Campaign> {
-  if (!isChannel(channel)) throw new Error("Choose email, SMS or WhatsApp.");
+  if (!isChannel(channel)) throw new Error(m("Choose email, SMS or WhatsApp."));
   const [row] = await db
     .insert(campaigns)
     .values({ name: name.trim().slice(0, 200) || "Untitled campaign", blocks: starter(), channel })
@@ -99,14 +100,14 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   if (patch.html !== undefined) set.html = patch.html.slice(0, 1_000_000);
   if (patch.filter !== undefined) set.filter = patch.filter === null ? null : parseFilter(patch.filter);
   // A flow sends one person at a time: there is no group to test and no list to leave a topic out of.
-  if (c.flowId && patch.abTest) throw new Error("A flow email cannot have an A/B test.");
-  if (c.flowId && patch.topicId) throw new Error("A flow email cannot have a topic.");
+  if (c.flowId && patch.abTest) throw new Error(m("A flow email cannot have an A/B test."));
+  if (c.flowId && patch.topicId) throw new Error(m("A flow email cannot have a topic."));
   if (patch.text !== undefined) set.text = patch.text.slice(0, 1600);
   if (patch.abTest !== undefined) {
     if (patch.abTest === null) set.abTest = null;
     else {
       const t = abTestSchema.safeParse(patch.abTest);
-      if (!t.success) throw new Error("The A/B test settings are not valid: test 10 to 50% of people and wait 1 to 48 hours.");
+      if (!t.success) throw new Error(m("The A/B test settings are not valid: test 10 to 50% of people and wait 1 to 48 hours."));
       const { blocksB, ...rest } = t.data;
       set.abTest = blocksB ? { ...rest, blocksB: parseBlocks(blocksB) } : rest;
     }
@@ -121,23 +122,23 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
     set.coupon = value;
   }
   if (patch.sendTime !== undefined) {
-    if (!(SEND_TIMES as readonly string[]).includes(patch.sendTime)) throw new Error("Choose when people get this campaign.");
+    if (!(SEND_TIMES as readonly string[]).includes(patch.sendTime)) throw new Error(m("Choose when people get this campaign."));
     if (c.flowId && patch.sendTime !== "once") throw new Error(FLOW_TIMING);
     if (c.channel !== "email" && patch.sendTime !== "once") throw new Error(TEXT_TIMING);
     set.sendTime = patch.sendTime;
   }
   if (patch.sendHour !== undefined) {
-    if (!Number.isInteger(patch.sendHour) || patch.sendHour < 0 || patch.sendHour > 23) throw new Error("Choose an hour between 0 and 23.");
+    if (!Number.isInteger(patch.sendHour) || patch.sendHour < 0 || patch.sendHour > 23) throw new Error(m("Choose an hour between 0 and 23."));
     set.sendHour = patch.sendHour;
   }
   if (patch.ignoreLimit !== undefined) set.ignoreLimit = !!patch.ignoreLimit;
   if (patch.holdoutPercent !== undefined) {
     if (!isHoldout(patch.holdoutPercent)) throw new Error(HOLDOUT_INVALID);
-    if (c.flowId && patch.holdoutPercent) throw new Error("Hold people back in the flow, not in one of its emails.");
+    if (c.flowId && patch.holdoutPercent) throw new Error(m("Hold people back in the flow, not in one of its emails."));
     set.holdoutPercent = patch.holdoutPercent;
   }
   if (patch.topicId !== undefined) {
-    if (patch.topicId !== null && !(await topicExists(patch.topicId))) throw new Error("That topic no longer exists.");
+    if (patch.topicId !== null && !(await topicExists(patch.topicId))) throw new Error(m("That topic no longer exists."));
     set.topicId = patch.topicId;
   }
   if (!Object.keys(set).length) return c;
@@ -162,7 +163,7 @@ export async function duplicateCampaign(id: string): Promise<Campaign> {
   return toCampaign(row);
 }
 
-export const RESEND_ONLY_SENT = "Only an email campaign that has been sent can go again to people who did not open it.";
+export const RESEND_ONLY_SENT = m("Only an email campaign that has been sent can go again to people who did not open it.");
 /** A new draft of a sent campaign, for the people who got it and did not open it. It copies what they got: the winner of an A/B test. */
 export async function resendDraft(id: string): Promise<Campaign> {
   const c = await mustGet(id);
@@ -192,8 +193,8 @@ export const blocksOfB = (c: Pick<Campaign, "mode" | "abTest" | "channel">): Blo
 export async function deleteCampaign(id: string): Promise<void> {
   const c = await mustGet(id);
   if (c.status === "awaiting_approval") throw new Error(WAITING);
-  if (c.flowId) throw new Error("This email belongs to a flow. Remove its step in the flow instead.");
-  if (c.status !== "draft") throw new Error("Only drafts can be deleted.");
+  if (c.flowId) throw new Error(m("This email belongs to a flow. Remove its step in the flow instead."));
+  if (c.status !== "draft") throw new Error(m("Only drafts can be deleted."));
   await db.delete(campaigns).where(eq(campaigns.id, id));
 }
 
@@ -247,7 +248,7 @@ const MAX_TEST_ADDRESSES = 5;
 /** A test to up to five addresses, separated by commas, semicolons or spaces. Each one is checked before anything is sent. */
 export async function sendTests(campaignId: string, raw: string): Promise<{ ok: true; to: string[] } | { ok: false; error: string }> {
   const parts = String(raw ?? "").split(/[\s,;]+/).filter(Boolean);
-  if (!parts.length) return { ok: false, error: "Enter an email address." };
+  if (!parts.length) return { ok: false, error: m("Enter an email address.") };
   const to: string[] = [];
   for (const p of parts) {
     const e = normalizeEmail(p);
@@ -265,15 +266,15 @@ export async function sendTests(campaignId: string, raw: string): Promise<{ ok: 
 /** A test of an SMS or WhatsApp campaign to one number the owner types, with sample personal fields. */
 export async function sendTextTest(campaignId: string, raw: string): Promise<{ ok: true; to: string } | { ok: false; error: string }> {
   const c = await mustGet(campaignId);
-  if (c.channel !== "sms" && c.channel !== "whatsapp") return { ok: false, error: "This is an email campaign." };
+  if (c.channel !== "sms" && c.channel !== "whatsapp") return { ok: false, error: m("This is an email campaign.") };
   const to = normalizePhone(raw);
-  if (!to) return { ok: false, error: "Enter the number with its country code, for example +353 86 123 4567." };
+  if (!to) return { ok: false, error: m("Enter the number with its country code, for example +353 86 123 4567.") };
   const creds = await textCredentials();
-  if (!creds) return { ok: false, error: "Connect Twilio in Settings first." };
+  if (!creds) return { ok: false, error: m("Connect Twilio in Settings first.") };
   if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
   const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT }, "none");
   const r = await sendText(creds, c.channel, to, `[Test] ${body}`);
   return r.ok ? { ok: true, to } : { ok: false, error: r.error };
 }
 
-export const senderMissing = (channel: "sms" | "whatsapp") => (channel === "sms" ? "Add an SMS sender number in Settings first." : "Add a WhatsApp sender number in Settings first.");
+export const senderMissing = (channel: "sms" | "whatsapp") => (channel === "sms" ? m("Add an SMS sender number in Settings first.") : m("Add a WhatsApp sender number in Settings first."));

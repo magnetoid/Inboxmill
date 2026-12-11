@@ -1,4 +1,5 @@
 // Safe to import in browser code (no database imports).
+import { makeT, type T } from "@/lib/i18n/translate";
 
 /** once: everyone at the same moment. zone: at an hour in each person's own time zone. habit: at the hour each person usually opens. */
 export const SEND_TIMES = ["once", "zone", "habit"] as const;
@@ -24,5 +25,11 @@ export function warmupCap(from: string, day: string): number | null {
 }
 
 const hourName = (h: number) => `${String(h).padStart(2, "0")}:00`;
-export const describeSendTime = (t: string, hour: number): string =>
-  t === "zone" ? `At ${hourName(hour)} where each person lives` : t === "habit" ? `At the hour each person usually opens email; ${hourName(hour)} for people without opens, until enough others show a better hour` : "To everyone at once";
+const EN = makeT("en", {});
+/** English unless a `t` is given: agents read it in English. */
+export const describeSendTime = (time: string, hour: number, t: T = EN): string =>
+  time === "zone"
+    ? t("At {hour} where each person lives", { hour: hourName(hour) })
+    : time === "habit"
+      ? t("At the hour each person usually opens email; {hour} for people without opens, until enough others show a better hour", { hour: hourName(hour) })
+      : t("To everyone at once");

@@ -1,4 +1,5 @@
-import "server-only";
+// Server code only. It carries no "server-only" import because the worker (plain tsx) loads it too, through lib code that
+// translates; outside a request it answers in English.
 import { cache } from "react";
 import { headers } from "next/headers";
 import { eq } from "drizzle-orm";

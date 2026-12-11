@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { settings } from "@/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import { readSetting, writeSetting } from "@/lib/channels/settings";
+import { m } from "@/lib/i18n/translate";
 
 type Stored = { url: string; key: string };
 
@@ -24,16 +25,16 @@ export async function saveJanusSettings(input: { url: string; apiKey: string }):
   try {
     url = new URL(String(input.url ?? "").trim());
   } catch {
-    return { ok: false, error: "Enter the address where Janus runs, for example http://127.0.0.1:8643." };
+    return { ok: false, error: m("Enter the address where Janus runs, for example http://127.0.0.1:8643.") };
   }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, error: "The address must start with http:// or https://." };
-  if (url.username || url.password) return { ok: false, error: "Leave the username and password out of the address." };
+  if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, error: m("The address must start with http:// or https://.") };
+  if (url.username || url.password) return { ok: false, error: m("Leave the username and password out of the address.") };
   const address = url.href.replace(/\/+$/, "");
   const before = await readSetting<Stored>("janus");
   const plain = String(input.apiKey ?? "").trim();
-  if (!plain && !before?.key) return { ok: false, error: "Enter the key of Janus's API (API_SERVER_KEY in Janus's settings)." };
+  if (!plain && !before?.key) return { ok: false, error: m("Enter the key of Janus's API (API_SERVER_KEY in Janus's settings).") };
   // The saved key belongs to the saved address; it is never sent anywhere else.
-  if (!plain && before!.url !== address) return { ok: false, error: "The address changed. Enter Janus's key again." };
+  if (!plain && before!.url !== address) return { ok: false, error: m("The address changed. Enter Janus's key again.") };
   await writeSetting("janus", { url: address, key: plain ? encryptSecret(plain) : before!.key });
   return { ok: true };
 }

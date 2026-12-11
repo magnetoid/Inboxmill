@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import type { FormState } from "@/app/(auth)/actions";
+import { useT } from "@/components/i18n";
 
 type Field = { name: string; label: string; type: string; autoComplete: string; hint?: string; value?: string };
 
@@ -17,6 +18,7 @@ export function AuthForm({
   /** Sent with the form, not shown. */
   hidden?: Record<string, string>;
 }) {
+  const t = useT();
   const [state, run, pending] = useActionState(action, undefined);
   return (
     <form action={run} className="space-y-3.5">
@@ -41,7 +43,7 @@ export function AuthForm({
         </p>
       )}
       <button disabled={pending} className="h-10 w-full rounded-lg bg-blue text-[14px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-60">
-        {pending ? "One moment" : submit}
+        {pending ? t("One moment") : submit}
       </button>
     </form>
   );

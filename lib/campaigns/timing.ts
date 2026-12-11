@@ -1,4 +1,5 @@
 // When each person gets a campaign, how often a person may be written to, and how fast a new sending address may go.
+import { m } from "@/lib/i18n/translate";
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts } from "@/db/schema";
@@ -17,7 +18,7 @@ export async function sendingRules(): Promise<SendingRules> {
 
 export async function saveSendingRules(input: { limitHours: number | null; warmup: boolean }, now = new Date()): Promise<{ ok: true } | { ok: false; error: string }> {
   const h = input.limitHours;
-  if (h !== null && (!Number.isInteger(h) || h < 1 || h > 720)) return { ok: false, error: "Choose between 1 and 720 hours." };
+  if (h !== null && (!Number.isInteger(h) || h < 1 || h > 720)) return { ok: false, error: m("Choose between 1 and 720 hours.") };
   const before = await sendingRules();
   // Saving again does not start a warm-up over.
   const running = !!before.warmupFrom && warmupCap(before.warmupFrom, dayIn(now, before.warmupZone ?? (await ownerZone()))) !== null;

@@ -5,11 +5,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
 import { cents, idOf, quantity, secondBefore, ShopError, shopFetch, text, TOO_SLOW, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { m } from "@/lib/i18n/translate";
 
 const VERSION = () => process.env.SHOPIFY_API_VERSION || "2026-10";
-const REFUSED = "Shopify refused this client ID and secret. Check them in the app's settings in the Dev Dashboard.";
-const NOT_SHOPIFY = "That address did not answer like a Shopify shop. Use the address that ends in .myshopify.com.";
-const NO_ACCESS = "The Shopify app may not read this. Give it the read_products and read_orders access scopes (and read_all_orders for orders older than 60 days), then release a new version.";
+const REFUSED = m("Shopify refused this client ID and secret. Check them in the app's settings in the Dev Dashboard.");
+const NOT_SHOPIFY = m("That address did not answer like a Shopify shop. Use the address that ends in .myshopify.com.");
+const NO_ACCESS = m("The Shopify app may not read this. Give it the read_products and read_orders access scopes (and read_all_orders for orders older than 60 days), then release a new version.");
 const TOPICS = ["ORDERS_CREATE", "ORDERS_UPDATED", "ORDERS_DELETE", "PRODUCTS_CREATE", "PRODUCTS_UPDATE", "PRODUCTS_DELETE"] as const;
 
 function normalizeUrl(input: string): { ok: true; url: string } | { ok: false; error: string } {
@@ -17,7 +18,7 @@ function normalizeUrl(input: string): { ok: true; url: string } | { ok: false; e
   const a = webAddress(/^[a-z0-9][a-z0-9-]*$/i.test(raw) ? `${raw}.myshopify.com` : raw, "your-shop.myshopify.com");
   if (!a.ok) return a;
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(a.url.hostname);
-  if (!local && !a.url.hostname.endsWith(".myshopify.com")) return { ok: false, error: "Use your shop's address that ends in .myshopify.com. You find it in Shopify under Settings → Domains." };
+  if (!local && !a.url.hostname.endsWith(".myshopify.com")) return { ok: false, error: m("Use your shop's address that ends in .myshopify.com. You find it in Shopify under Settings → Domains.") };
   return { ok: true, url: a.url.origin };
 }
 
@@ -39,7 +40,7 @@ async function token(k: ShopKeys, fresh = false): Promise<string> {
     });
   } catch (e) {
     if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
-    throw new ShopError("Could not reach the shop. Check the address.");
+    throw new ShopError(m("Could not reach the shop. Check the address."));
   }
   if (res.status === 404) throw new ShopError(NOT_SHOPIFY);
   if (res.status >= 400 && res.status < 500) throw new ShopError(REFUSED);
@@ -72,7 +73,7 @@ async function gql<T>(k: ShopKeys, query: string, variables: Record<string, unkn
   const errors = Array.isArray(body?.errors) ? body.errors : body?.errors ? [{ message: String(body.errors) }] : [];
   if (errors.length) {
     if (errors.some((x) => x.extensions?.code === "ACCESS_DENIED")) throw new ShopError(NO_ACCESS);
-    if (errors.some((x) => x.extensions?.code === "THROTTLED")) throw new ShopError("Shopify asked Inboxmill to slow down. It tries again by itself.");
+    if (errors.some((x) => x.extensions?.code === "THROTTLED")) throw new ShopError(m("Shopify asked Inboxmill to slow down. It tries again by itself."));
     throw new ShopError(`Shopify answered with an error: ${String(errors[0].message ?? "unknown").slice(0, 200)}`);
   }
   if (!body?.data) throw new ShopError(NOT_SHOPIFY);
@@ -221,7 +222,7 @@ export const shopify: ShopConnector = {
         },
       });
     } catch (e) {
-      if (e instanceof ShopError && e.message === NO_ACCESS) throw new ShopError("Shopify refused to make the discount code. Give the app the write_discounts access scope, release a new version, and try again.");
+      if (e instanceof ShopError && e.message === NO_ACCESS) throw new ShopError(m("Shopify refused to make the discount code. Give the app the write_discounts access scope, release a new version, and try again."));
       throw e;
     }
     const err = r.discountCodeBasicCreate?.userErrors?.[0];

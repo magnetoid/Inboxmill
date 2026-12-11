@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import { PageHeader } from "@/components/ui";
+import { getT } from "@/lib/i18n/server";
 import { toView } from "@/lib/media/service";
 import { baseUrl } from "@/lib/workspace/context";
 import { listAccounts } from "@/lib/social/accounts";
@@ -10,6 +11,7 @@ import { Composer } from "./composer";
 
 export default async function Compose({ searchParams }: { searchParams: Promise<{ id?: string; day?: string }> }) {
   await requireUser("view");
+  const t = await getT();
   const { id, day } = await searchParams;
   if (id && !z.uuid().safeParse(id).success) notFound();
   const post = id ? await getPost(id) : null;
@@ -18,8 +20,8 @@ export default async function Compose({ searchParams }: { searchParams: Promise<
   const channels = await listAccounts();
   return (
     <>
-      <PageHeader title={post ? "Edit post" : "New post"} />
-      {post?.declineReason && <p className="mb-4 rounded-xl bg-wheat-soft px-4 py-2.5 text-[13px]">You declined this post: {post.declineReason}</p>}
+      <PageHeader title={post ? t("Edit post") : t("New post")} />
+      {post?.declineReason && <p className="mb-4 rounded-xl bg-wheat-soft px-4 py-2.5 text-[13px]">{t("You declined this post: {reason}", { reason: t(post.declineReason) })}</p>}
       <Composer
         key={post?.id ?? "new"}
         channels={channels.map(({ id, platform, name, status }) => ({ id, platform, name, status }))}

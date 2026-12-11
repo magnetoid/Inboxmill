@@ -4,6 +4,7 @@ import { callJson, ServiceError } from "@/lib/connectors/http";
 import type { ConnectorDef } from "@/lib/connectors/types";
 import { metaHash } from "./hash";
 import type { AdsClient, Done } from "./types";
+import { m } from "@/lib/i18n/translate";
 
 export const metaBase = () => (process.env.META_API_BASE ?? "https://graph.facebook.com/v27.0").replace(/\/+$/, "");
 
@@ -18,10 +19,10 @@ type GraphError = { error?: { message?: string; code?: number; error_subcode?: n
 /** Meta's refusals in words the owner can act on. */
 export function metaWords(e: ServiceError): string {
   const g = (e.body as GraphError | null)?.error;
-  if (g?.error_subcode === 1870090) return "Accept Meta's Custom Audience terms for this ad account first, in Meta Business Settings, then try again.";
-  if (g?.code === 190 || e.status === 401) return "Meta refused this token. Make a new system-user token with ads_management.";
-  if (g?.code === 200 || g?.code === 10) return "This token may not manage audiences in that ad account. Give the system user access to the ad account, with ads_management.";
-  if (g?.code === 80003 || g?.code === 17 || g?.code === 4) return "Meta is busy. Inboxmill tries again later.";
+  if (g?.error_subcode === 1870090) return m("Accept Meta's Custom Audience terms for this ad account first, in Meta Business Settings, then try again.");
+  if (g?.code === 190 || e.status === 401) return m("Meta refused this token. Make a new system-user token with ads_management.");
+  if (g?.code === 200 || g?.code === 10) return m("This token may not manage audiences in that ad account. Give the system user access to the ad account, with ads_management.");
+  if (g?.code === 80003 || g?.code === 17 || g?.code === 4) return m("Meta is busy. Inboxmill tries again later.");
   const why = typeof g?.message === "string" ? g.message.trim().slice(0, 300) : "";
   return why ? `Meta: ${why}` : e.message;
 }
@@ -64,7 +65,7 @@ export function metaClient(account: string, token: string): AdsClient {
         method: "POST",
         json: { name, subtype: "CUSTOM", customer_file_source: "USER_PROVIDED_ONLY", description: `Kept in step by Inboxmill (${marker}).` },
       });
-      if (typeof r.id !== "string") throw new ServiceError("Meta did not say which audience it made.");
+      if (typeof r.id !== "string") throw new ServiceError(m("Meta did not say which audience it made."));
       return r.id;
     },
     add: (listId, hashes, done) => upload(listId, hashes, false, done),
@@ -86,16 +87,16 @@ export function metaClient(account: string, token: string): AdsClient {
 export const metaAds: ConnectorDef = {
   id: "meta_ads",
   kind: "ads_meta",
-  label: "Meta ads",
-  group: "Ads audiences",
-  detail: "Send saved filters to a Facebook and Instagram ad account as Custom Audiences",
+  label: m("Meta ads"),
+  group: m("Ads audiences"),
+  detail: m("Send saved filters to a Facebook and Instagram ad account as Custom Audiences"),
   fields: [
-    { name: "ad_account", label: "Ad account ID", placeholder: "act_1234567890", help: "In Meta Ads Manager, the number beside the account name." },
-    { name: "token", label: "System user access token", secret: true, help: "In Meta Business Settings, make a system user with access to the ad account and a token with ads_management. Inboxmill sends only hashed emails." },
+    { name: "ad_account", label: m("Ad account ID"), placeholder: "act_1234567890", help: m("In Meta Ads Manager, the number beside the account name.") },
+    { name: "token", label: m("System user access token"), secret: true, help: m("In Meta Business Settings, make a system user with access to the ad account and a token with ads_management. Inboxmill sends only hashed emails.") },
   ],
   async verify(config, secret) {
     const account = metaAccount(config.ad_account ?? "");
-    if (!account) return { ok: false, error: "An ad account ID is a number, like act_1234567890." };
+    if (!account) return { ok: false, error: m("An ad account ID is a number, like act_1234567890.") };
     try {
       const a = await graph<{ name?: string; currency?: string; tos_accepted?: Record<string, number> }>(secret, `/${account}`, { query: { fields: "name,currency,tos_accepted" } });
       const terms = !!a.tos_accepted?.custom_audience_tos;

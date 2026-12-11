@@ -7,6 +7,7 @@ import { env } from "@/lib/env";
 import { isOwnSite } from "@/lib/site/sites";
 import { readSetting } from "./settings";
 import type { Delivery } from "./deliver";
+import { m } from "@/lib/i18n/translate";
 
 export type PushJob = { endpoint: string; keys: { p256dh: string; auth: string }; payload: { title: string; text: string; url: string } };
 export type PushResult = { ok: true } | { ok: false; gone?: boolean; error?: string };
@@ -75,7 +76,7 @@ async function viaPushService(job: PushJob): Promise<PushResult> {
     return { ok: true };
   } catch (e) {
     const status = (e as { statusCode?: number }).statusCode;
-    return { ok: false, gone: status === 404 || status === 410, error: status ? `The push service answered ${status}.` : e instanceof Error ? e.message.slice(0, 200) : "Could not reach the push service." };
+    return { ok: false, gone: status === 404 || status === 410, error: status ? `The push service answered ${status}.` : e instanceof Error ? e.message.slice(0, 200) : m("Could not reach the push service.") };
   }
 }
 
@@ -118,13 +119,13 @@ export async function sendPushTo(input: { runId: string; stepId: string; contact
   let reached = 0;
   let error: string | undefined;
   for (const s of subs) {
-    const r = await sender({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth }, payload: { title: input.title, text: input.text, url: input.url } }).catch((e): PushResult => ({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : "Sending failed." }));
+    const r = await sender({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth }, payload: { title: input.title, text: input.text, url: input.url } }).catch((e): PushResult => ({ ok: false, error: e instanceof Error ? e.message.slice(0, 200) : m("Sending failed.") }));
     if (r.ok) reached++;
     else {
       error = r.error ?? error;
       if (r.gone) await db.delete(pushSubscriptions).where(eq(pushSubscriptions.id, s.id)); // the person switched notifications off
     }
   }
-  await db.update(messages).set(reached ? { status: "sent" } : { status: "failed", error: error ?? "No browser could be reached." }).where(eq(messages.id, mine.id));
+  await db.update(messages).set(reached ? { status: "sent" } : { status: "failed", error: error ?? m("No browser could be reached.") }).where(eq(messages.id, mine.id));
   return "sent";
 }

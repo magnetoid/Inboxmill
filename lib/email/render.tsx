@@ -5,6 +5,9 @@ import { isHttpUrl, type Block } from "./blocks";
 import { sanitizeBlockHtml, styleRich } from "./sanitize";
 import { SOCIAL_NAMES } from "./social-names";
 import { FONTS, resolveTheme, type Brand, type Theme, type ThemePatch } from "./theme";
+import type { Locale } from "@/lib/i18n/locales";
+import { makeT, type T } from "@/lib/i18n/translate";
+import { CATALOGS } from "@/messages";
 
 /** Turns "[label](url)" into links (http and https only) and single newlines into line breaks. */
 function inline(text: string, accent: string): ReactNode[] {
@@ -32,7 +35,7 @@ const INSIDE = 552;
 const GAP = 12;
 
 /** `width` is the room this block has, in pixels. */
-function BlockView({ b, t, width }: { b: Block; t: Theme; width: number }) {
+function BlockView({ b, t, width, words }: { b: Block; t: Theme; width: number; words: T }) {
   const ink = b.style?.color ?? t.ink;
   const r = t.corners === "square" ? 0 : 8;
   const align = b.style?.align;
@@ -63,7 +66,7 @@ function BlockView({ b, t, width }: { b: Block; t: Theme; width: number }) {
     case "divider":
       return <Hr style={{ borderColor: b.style?.color ?? "#e2e7ee", margin: "24px 0" }} />;
     case "spacer":
-      return <Section style={{ height: spacer[b.size] }}>&nbsp;</Section>;
+      return <Section style={{ height: spacer[b.size] }}>{"\u00a0"}</Section>;
     case "product":
       return (
         <Section style={{ margin: "0 0 24px", textAlign: align ?? "center" }}>
@@ -76,7 +79,7 @@ function BlockView({ b, t, width }: { b: Block; t: Theme; width: number }) {
     case "social":
       return (
         <Section style={{ margin: "8px 0 16px", textAlign: align ?? "center" }}>
-          {b.links.map((l, i) => <Link key={i} href={l.url} style={{ color: t.accent, fontSize: 14, margin: "0 8px" }}>{SOCIAL_NAMES[l.network]}</Link>)}
+          {b.links.map((l, i) => <Link key={i} href={l.url} style={{ color: t.accent, fontSize: 14, margin: "0 8px" }}>{words(SOCIAL_NAMES[l.network])}</Link>)}
         </Section>
       );
     case "products":
@@ -90,7 +93,7 @@ function BlockView({ b, t, width }: { b: Block; t: Theme; width: number }) {
           <Row>
             {b.columns.map((c, i) => (
               <Column key={i} className="im-col" style={{ width: `${(100 / n).toFixed(2)}%`, verticalAlign: "top", paddingLeft: i ? GAP : 0, paddingRight: i < n - 1 ? GAP : 0 }}>
-                {c.map((x) => <Framed key={x.id} b={x} t={t} width={Math.floor(width / n) - 2 * GAP} />)}
+                {c.map((x) => <Framed key={x.id} b={x} t={t} width={Math.floor(width / n) - 2 * GAP} words={words} />)}
               </Column>
             ))}
           </Row>
@@ -100,27 +103,33 @@ function BlockView({ b, t, width }: { b: Block; t: Theme; width: number }) {
   }
 }
 
+/** Puts the columns of a columns block under each other on narrow screens. */
+const STACK_COLUMNS = "@media (max-width:480px){.im-col{display:block!important;width:100%!important;padding-left:0!important;padding-right:0!important}}";
+
 const PAD = { s: 8, m: 16, l: 32 };
 /** A block on its own background, when it has one. */
-function Framed({ b, t, width }: { b: Block; t: Theme; width: number }) {
-  const view = <BlockView b={b} t={t} width={width} />;
+function Framed({ b, t, width, words }: { b: Block; t: Theme; width: number; words: T }) {
+  const view = <BlockView b={b} t={t} width={width} words={words} />;
   const background = b.type === "button" ? undefined : b.style?.background;
   const pad = b.style?.pad ? PAD[b.style.pad] : background ? PAD.m : 0;
   if (!background && !pad) return view;
   return <Section style={{ ...(background ? { background, borderRadius: t.corners === "square" ? 0 : 8 } : {}), padding: pad, margin: "0 0 16px" }}>{view}</Section>;
 }
 
-/** Renders blocks to a complete 600px-wide HTML email. */
-export async function renderBlocks(blocks: Block[], opts: { previewText?: string; styles?: ThemePatch | null; brand?: Brand }): Promise<string> {
+/** Renders blocks to a complete 600px-wide HTML email. `locale`: the customer language (`await customerLocale()`, once per campaign), English when left out. */
+export async function renderBlocks(blocks: Block[], opts: { previewText?: string; styles?: ThemePatch | null; brand?: Brand; locale?: Locale }): Promise<string> {
   const t = resolveTheme(opts.brand?.theme, opts.styles);
+  const locale = opts.locale ?? "en";
+  // The few words the email itself adds (the name of a "Website" link). What the owner wrote stays as it is.
+  const words = makeT(locale, locale === "en" ? {} : CATALOGS[locale]);
   return render(
-    <Html lang="en">
-      <Head>{blocks.some((b) => b.type === "columns") ? <style>{"@media (max-width:480px){.im-col{display:block!important;width:100%!important;padding-left:0!important;padding-right:0!important}}"}</style> : null}</Head>
+    <Html lang={locale}>
+      <Head>{blocks.some((b) => b.type === "columns") ? <style>{STACK_COLUMNS}</style> : null}</Head>
       {opts.previewText ? <Preview>{opts.previewText}</Preview> : null}
       <Body style={{ background: t.background, margin: 0, padding: "24px 0", fontFamily: FONTS[t.font] }}>
         <Container style={{ maxWidth: 600, background: t.surface, borderRadius: t.corners === "square" ? 0 : 12, padding: 24 }}>
           {opts.brand?.logo ? <Img src={opts.brand.logo} alt="" height="48" style={{ height: 48, maxWidth: "100%", margin: "0 auto 24px", display: "block" }} /> : null}
-          {blocks.map((b) => <Framed key={b.id} b={b} t={t} width={INSIDE} />)}
+          {blocks.map((b) => <Framed key={b.id} b={b} t={t} width={INSIDE} words={words} />)}
         </Container>
         {opts.brand?.footer ? <Text style={{ maxWidth: 600, margin: "16px auto 0", color: "#6b7689", fontSize: 12, lineHeight: "18px", textAlign: "center", whiteSpace: "pre-line" }}>{opts.brand.footer.split("\n").flatMap((l, i) => (i ? [<br key={i} />, l] : [l]))}</Text> : null}
       </Body>

@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { webhookDeliveries, webhookEndpoints } from "@/db/schema";
 import { decryptSecret } from "@/lib/crypto";
 import { postJson } from "@/lib/net/safe-post";
+import { m } from "@/lib/i18n/translate";
 
 /** Pause before attempt n+1, in minutes. After the last one the delivery is given up. */
 export const RETRY_MINUTES = [1, 5, 30, 120, 360, 720, 1440];
@@ -28,7 +29,7 @@ async function deliverOne(d: Row, now: Date): Promise<void> {
     const last = d.attempts >= MAX_ATTEMPTS;
     await db
       .update(webhookDeliveries)
-      .set({ status: last ? "failed" : "waiting", error: "Inboxmill could not prepare this delivery.", nextAttemptAt: last ? d.nextAttemptAt : new Date(now.getTime() + RETRY_MINUTES[d.attempts - 1] * 60_000) })
+      .set({ status: last ? "failed" : "waiting", error: m("Inboxmill could not prepare this delivery."), nextAttemptAt: last ? d.nextAttemptAt : new Date(now.getTime() + RETRY_MINUTES[d.attempts - 1] * 60_000) })
       .where(and(eq(webhookDeliveries.id, d.id), eq(webhookDeliveries.status, "sending")))
       .catch(() => {});
   }

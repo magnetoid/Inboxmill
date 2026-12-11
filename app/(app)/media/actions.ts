@@ -5,6 +5,7 @@ import { z } from "zod";
 import { deleteMedia, listMedia, setAlt, toView, type MediaView } from "@/lib/media/service";
 import { baseUrl } from "@/lib/workspace/context";
 import { requireUser } from "@/lib/session";
+import { getT } from "@/lib/i18n/server";
 
 export async function listMediaAction(query: string, kind?: string): Promise<MediaView[]> {
   await requireUser("view");
@@ -20,8 +21,9 @@ export async function setAltAction(id: string, alt: string): Promise<void> {
 
 export async function deleteMediaAction(id: string): Promise<{ ok: true } | { error: string }> {
   await requireUser("edit");
-  if (!z.uuid().safeParse(id).success) return { error: "That file does not exist." };
+  const t = await getT();
+  if (!z.uuid().safeParse(id).success) return { error: t("That file does not exist.") };
   const r = await deleteMedia(id);
   revalidatePath("/media");
-  return r.ok ? { ok: true } : { error: r.error };
+  return r.ok ? { ok: true } : { error: t(r.error) };
 }

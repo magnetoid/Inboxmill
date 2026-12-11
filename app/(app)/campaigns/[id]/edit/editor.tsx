@@ -1,5 +1,8 @@
 "use client";
 import { SEND_ONLY, useCan } from "@/components/role";
+import { useFormat, useT } from "@/components/i18n";
+import { m, type T } from "@/lib/i18n/translate";
+import type { Format } from "@/lib/format";
 
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
@@ -84,6 +87,8 @@ const STEP_OF: Record<string, Step> = { setup: 1, design: 2, review: 3 };
 const shape = (blocks: Block[]): string => JSON.stringify(blocks.map((b) => (b.type === "columns" ? [b.id, b.columns.map((x) => x.map((y) => y.id))] : b.id)));
 
 export function Editor({ campaign, savedFilters, fields, brand, flow = null, initialStep, ownerEmail = "", topics = [], couponShop = "none", resendName = null, limitHours = null }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null; initialStep?: string; ownerEmail?: string; topics?: TopicChoice[]; couponShop?: CouponShop; resendName?: string | null; limitHours?: number | null }) {
+  const t = useT();
+  const f = useFormat();
   const [d, setD] = useState<Draft>(campaign);
   const [step, setStep] = useState<Step>(STEP_OF[initialStep ?? ""] ?? 1);
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | { error: string }>("saved");
@@ -114,17 +119,17 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
     }
     setStatus("dirty");
     unsaved.current = d;
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       unsaved.current = null;
       setStatus("saving");
       const bad = badBlock(d);
       const ok = !bad;
       const patch = patchOf(d, ok);
-      const r = await saveDraftAction(d.id, patch).catch(() => ({ error: "Not saved. Check your connection, then change something to try again." }));
+      const r = await saveDraftAction(d.id, patch).catch(() => ({ error: t("Not saved. Check your connection, then change something to try again.") }));
       if ("error" in r) setStatus({ error: r.error });
-      else setStatus(ok ? "saved" : { error: `Blocks not saved. ${bad}` });
+      else setStatus(ok ? "saved" : { error: t("Blocks not saved. {problem}", { problem: t(bad ?? "") }) });
     }, 1000);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [d]);
 
   // Leaving within that second must not lose it.
@@ -219,11 +224,11 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
     else set("filter", savedFilters.find((s) => s.id === v)!.filter);
   };
 
-  const saveLabel = typeof status === "object" ? status.error : status === "saved" ? "Saved" : "Saving";
+  const saveLabel = typeof status === "object" ? t(status.error) : status === "saved" ? t("Saved") : t("Saving");
   const steps = [
-    { n: 1, key: "setup", label: "Setup" },
-    { n: 2, key: "design", label: d.channel === "email" ? "Design" : "Message" },
-    { n: 3, key: "review", label: flow ? "Review" : "Review and send" },
+    { n: 1, key: "setup", label: t("Setup") },
+    { n: 2, key: "design", label: d.channel === "email" ? t("Design") : t("Message") },
+    { n: 3, key: "review", label: flow ? t("Review") : t("Review and send") },
   ] as const;
   const showSide = (side: "a" | "b") => {
     if (d.side === side) return;
@@ -246,24 +251,25 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
   };
   const save = async () => {
     const bad = badBlock(d);
-    if (bad) return bad;
+    if (bad) return t(bad);
     const r = await saveDraftAction(d.id, patchOf(d));
     return "error" in r ? r.error : null;
   };
-  const audienceName = d.resendOf ? `People who did not open ${resendName}` : !d.filter ? "Everyone subscribed" : audience === "custom" ? "A custom filter" : (savedFilters.find((x) => x.id === audience)?.name ?? "A filter");
+  const audienceName = d.resendOf ? t("People who did not open {name}", { name: resendName ?? "" }) : !d.filter ? t("Everyone subscribed") : audience === "custom" ? t("A custom filter") : (savedFilters.find((x) => x.id === audience)?.name ?? t("A filter"));
   const isText = d.channel !== "email";
   const channelName = d.channel === "sms" ? "SMS" : "WhatsApp";
-  const contentProblem = isText ? (d.text.trim() ? null : "The message is empty.") : d.mode === "html" ? (d.html.trim() ? null : "The email has no content yet.") : !d.blocks.length ? "The email has no blocks yet." : (badBlock(d) ?? null);
+  const bad = badBlock(d);
+  const contentProblem = isText ? (d.text.trim() ? null : t("The message is empty.")) : d.mode === "html" ? (d.html.trim() ? null : t("The email has no content yet.")) : !d.blocks.length ? t("The email has no blocks yet.") : bad ? t(bad) : null;
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Link href={flow ? `/flows/${flow.id}` : "/campaigns"} aria-label={flow ? "Back to the flow" : "Back to campaigns"} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
+          <Link href={flow ? `/flows/${flow.id}` : "/campaigns"} aria-label={flow ? t("Back to the flow") : t("Back to campaigns")} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
             <ArrowLeft size={17} />
           </Link>
           <input
-            aria-label="Campaign name"
+            aria-label={t("Campaign name")}
             value={d.name}
             onChange={(e) => set("name", e.target.value)}
             className="min-w-0 rounded-lg bg-transparent px-2 py-1 font-display text-[24px] font-semibold tracking-tight hover:bg-surface focus:bg-surface"
@@ -274,7 +280,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
         </div>
       </div>
 
-      <nav aria-label="Steps" className="mb-6">
+      <nav aria-label={t("Steps")} className="mb-6">
         <ol className="flex flex-wrap items-center gap-2">
           {steps.map((x, i) => (
             <li key={x.key} className="flex items-center gap-2">
@@ -295,23 +301,24 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
       </nav>
 
       {step === 1 && (
-        <section aria-label="Setup" className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-line bg-surface p-6">
+        <section aria-label={t("Setup")} className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-line bg-surface p-6">
           <div>
-            <h2 className="font-display text-lg font-semibold">{isText ? `Who gets this ${channelName} message` : "Who gets it, and what they see in their inbox"}</h2>
+            <h2 className="font-display text-lg font-semibold">{isText ? t("Who gets this {channel} message", { channel: channelName }) : t("Who gets it, and what they see in their inbox")}</h2>
             <p className="text-[13px] text-muted">
-              {isText ? `Only people with a phone number who agreed to ${channelName} get it. ` : ""}You can come back and change this at any time before it is sent.
+              {isText && <>{t("Only people with a phone number who agreed to {channel} get it.", { channel: channelName })} </>}
+              {t("You can come back and change this at any time before it is sent.")}
             </p>
           </div>
           {!isText && (
           <>
           <label className="block">
-            <span className="mb-1 block text-[13px] font-medium">Subject</span>
-            <input value={d.subject} onChange={(e) => set("subject", e.target.value)} {...track((v) => set("subject", v))} className={input} placeholder="New teas for {{first_name|there}}" />
+            <span className="mb-1 block text-[13px] font-medium">{t("Subject")}</span>
+            <input value={d.subject} onChange={(e) => set("subject", e.target.value)} {...track((v) => set("subject", v))} className={input} placeholder={t("New teas for {name}", { name: firstName(t) })} />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[13px] font-medium">Preview text</span>
+            <span className="mb-1 block text-[13px] font-medium">{t("Preview text")}</span>
             <input value={d.previewText} onChange={(e) => set("previewText", e.target.value)} {...track((v) => set("previewText", v))} className={input} />
-            <span className="mt-1 block text-xs text-muted">Shown after the subject in most inboxes.</span>
+            <span className="mt-1 block text-xs text-muted">{t("Shown after the subject in most inboxes.")}</span>
           </label>
           <div className="flex justify-end">
             <FieldMenu fields={fields} onPick={insertTag} />
@@ -322,21 +329,23 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           <CouponFields value={d.coupon} code={d.couponCode} shop={couponShop} flow={!!flow} onChange={(v) => set("coupon", v)} />
           {flow ? (
             <p className="rounded-xl bg-mist px-3 py-2.5 text-[13px] text-muted">
-              This email belongs to the flow <span className="font-medium text-ink">{flow.name}</span>. It goes to each person when they reach its step, so it has no audience of its own.
+              {t.rich("This email belongs to the flow <b>{name}</b>. It goes to each person when they reach its step, so it has no audience of its own.", { name: flow.name, b: (c) => <span className="font-medium text-ink">{c}</span> })}
             </p>
           ) : d.resendOf ? (
             <div className="rounded-xl bg-mist px-3 py-2.5 text-[13px] text-muted">
-              Goes to people who got <span className="font-medium text-ink">{resendName}</span> and did not open it{d.filter ? ", and match the filter an agent set" : ""}. Change the subject: the first one did not catch their eye.
+              {d.filter
+                ? t.rich("Goes to people who got <b>{name}</b> and did not open it, and match the filter an agent set. Change the subject: the first one did not catch their eye.", { name: resendName ?? "", b: (c) => <span className="font-medium text-ink">{c}</span> })
+                : t.rich("Goes to people who got <b>{name}</b> and did not open it. Change the subject: the first one did not catch their eye.", { name: resendName ?? "", b: (c) => <span className="font-medium text-ink">{c}</span> })}
               <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} resendOf={d.resendOf} />
             </div>
           ) : (
             <div>
               <label className="block">
-                <span className="mb-1 block text-[13px] font-medium">Send to</span>
+                <span className="mb-1 block text-[13px] font-medium">{t("Send to")}</span>
                 <select value={audience} onChange={(e) => chooseAudience(e.target.value)} className={input}>
-                  <option value="all">{isText ? `Everyone who agreed to ${channelName}` : "Everyone subscribed"}</option>
+                  <option value="all">{isText ? t("Everyone who agreed to {channel}", { channel: channelName }) : t("Everyone subscribed")}</option>
                   {savedFilters.length > 0 && (
-                    <optgroup label="Saved filters">
+                    <optgroup label={t("Saved filters")}>
                       {savedFilters.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.name}
@@ -344,7 +353,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                       ))}
                     </optgroup>
                   )}
-                  <option value="custom">Custom filter</option>
+                  <option value="custom">{t("Custom filter")}</option>
                 </select>
               </label>
               {audience === "custom" && (
@@ -355,23 +364,23 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
               <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} />
               {topics.length > 0 && (
                 <label className="mt-4 block">
-                  <span className="mb-1 block text-[13px] font-medium">Topic</span>
+                  <span className="mb-1 block text-[13px] font-medium">{t("Topic")}</span>
                   <select value={d.topicId ?? ""} onChange={(e) => set("topicId", e.target.value || null)} className={input}>
-                    <option value="">None: everyone in the audience</option>
-                    {topics.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
+                    <option value="">{t("None: everyone in the audience")}</option>
+                    {topics.map((x) => (
+                      <option key={x.id} value={x.id}>
+                        {x.name}
                       </option>
                     ))}
                   </select>
-                  <span className="mt-1 block text-xs text-muted">People who said no to this topic do not get the campaign.</span>
+                  <span className="mt-1 block text-xs text-muted">{t("People who said no to this topic do not get the campaign.")}</span>
                 </label>
               )}
             </div>
           )}
           <div className="flex justify-end border-t border-line pt-4">
             <button type="button" onClick={() => go(2)} className={primaryButton}>
-              Next: {isText ? "message" : "design"} <ArrowRight size={15} />
+              {isText ? t("Next: message") : t("Next: design")} <ArrowRight size={15} />
             </button>
           </div>
         </section>
@@ -382,10 +391,10 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           <TextComposer channel={channelName} value={d.text} onChange={(v) => set("text", v)} track={track} fields={fields} onPick={insertTag} />
           <div className="mx-auto mt-5 flex max-w-2xl justify-between border-t border-line pt-4">
             <button type="button" onClick={() => go(1)} className={quietButton}>
-              <ArrowLeft size={15} /> Back: setup
+              <ArrowLeft size={15} /> {t("Back: setup")}
             </button>
             <button type="button" onClick={() => go(3)} className={primaryButton}>
-              Next: review and send <ArrowRight size={15} />
+              {t("Next: review and send")} <ArrowRight size={15} />
             </button>
           </div>
         </>
@@ -394,33 +403,33 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
       {step === 2 && !isText && (
         <>
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
-            <section aria-label="Content" className="space-y-3">
+            <section aria-label={t("Content")} className="space-y-3">
               {d.abTest?.blocksB && d.mode === "blocks" && <SideSwitch side={d.side} onChange={showSide} />}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label="Content type">
-                  {(["blocks", "html"] as const).map((m) => (
+                <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label={t("Content type")}>
+                  {(["blocks", "html"] as const).map((k) => (
                     <button
-                      key={m}
+                      key={k}
                       role="radio"
-                      aria-checked={d.mode === m}
-                      onClick={() => set("mode", m)}
-                      className={`rounded-md px-2.5 py-1 text-xs font-semibold ${d.mode === m ? "bg-surface shadow-sm" : "text-muted"}`}
+                      aria-checked={d.mode === k}
+                      onClick={() => set("mode", k)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-semibold ${d.mode === k ? "bg-surface shadow-sm" : "text-muted"}`}
                     >
-                      {m === "blocks" ? "Blocks" : "Paste HTML instead"}
+                      {k === "blocks" ? t("Blocks") : t("Paste HTML instead")}
                     </button>
                   ))}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {d.mode === "blocks" && (
                     <>
-                      <button aria-label="Undo" title="Undo" disabled={!past.current.length} onClick={undo} className={iconButton}><Undo2 size={15} /></button>
-                      <button aria-label="Redo" title="Redo" disabled={!future.current.length} onClick={redo} className={iconButton}><Redo2 size={15} /></button>
-                      <button onClick={() => setTemplates(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist"><LayoutTemplate size={14} /> Templates</button>
+                      <button aria-label={t("Undo")} title={t("Undo")} disabled={!past.current.length} onClick={undo} className={iconButton}><Undo2 size={15} /></button>
+                      <button aria-label={t("Redo")} title={t("Redo")} disabled={!future.current.length} onClick={redo} className={iconButton}><Redo2 size={15} /></button>
+                      <button onClick={() => setTemplates(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist"><LayoutTemplate size={14} /> {t("Templates")}</button>
                     </>
                   )}
                   <FieldMenu fields={fields} onPick={insertTag} />
                   <button aria-pressed={view === "preview"} onClick={() => setView(view === "preview" ? "design" : "preview")} className="inline-flex h-8 items-center rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist">
-                    {view === "preview" ? "Back to editing" : "Preview"}
+                    {view === "preview" ? t("Back to editing") : t("Preview")}
                   </button>
                 </div>
               </div>
@@ -436,11 +445,11 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                     {...track((v) => set("html", v))}
                     rows={28}
                     spellCheck={false}
-                    placeholder="<html>…</html>"
+                    placeholder={HTML_HINT}
                     className={`${area} font-mono text-xs`}
                   />
                   <span className="mt-1 block text-xs text-muted">
-                    Put <code>{"{{unsubscribe_url}}"}</code> where your unsubscribe link goes. Without it, a short unsubscribe line is added at the bottom.
+                    {t.rich("Put <code>{tag}</code> where your unsubscribe link goes. Without it, a short unsubscribe line is added at the bottom.", { tag: "{{unsubscribe_url}}", code: (c) => <code>{c}</code> })}
                   </span>
                 </label>
               ) : (
@@ -453,10 +462,10 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                 {chosen ? (
                   <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} savedFilters={savedFilters} />
                 ) : (
-                  <section aria-label="Look">
-                    <h2 className="mb-3 font-display text-base font-semibold">Look of this email</h2>
+                  <section aria-label={t("Look")}>
+                    <h2 className="mb-3 font-display text-base font-semibold">{t("Look of this email")}</h2>
                     <ThemeFields value={d.styles ?? {}} base={resolveTheme(brand.theme)} onChange={(v) => change({ styles: Object.keys(v).length ? v : null })} />
-                    <p className="mt-3 text-xs text-muted">What you leave alone comes from your brand, in <Link href="/settings#brand" className="underline">Settings</Link>.</p>
+                    <p className="mt-3 text-xs text-muted">{t.rich("What you leave alone comes from your brand, in <a>Settings</a>.", { a: (c) => <Link href="/settings#brand" className="underline">{c}</Link> })}</p>
                   </section>
                 )}
               </aside>
@@ -464,10 +473,10 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           </div>
           <div className="mt-5 flex justify-between border-t border-line pt-4">
             <button type="button" onClick={() => go(1)} className={quietButton}>
-              <ArrowLeft size={15} /> Back: setup
+              <ArrowLeft size={15} /> {t("Back: setup")}
             </button>
             <button type="button" onClick={() => go(3)} className={primaryButton}>
-              Next: {flow ? "review" : "review and send"} <ArrowRight size={15} />
+              {flow ? t("Next: review") : t("Next: review and send")} <ArrowRight size={15} />
             </button>
           </div>
         </>
@@ -475,7 +484,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
 
       {step === 3 && (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
-          <section aria-label="How it looks">
+          <section aria-label={t("How it looks")}>
             {!isText && d.abTest && (
               <div className="mb-3">
                 <SideSwitch side={looking} onChange={setLooking} />
@@ -490,56 +499,62 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
             )}
           </section>
           <div className="space-y-5 self-start lg:sticky lg:top-20">
-            <section aria-label="Check" className="rounded-2xl border border-line bg-surface p-5">
-              <h2 className="mb-3 font-display text-base font-semibold">Check before it goes</h2>
+            <section aria-label={t("Check")} className="rounded-2xl border border-line bg-surface p-5">
+              <h2 className="mb-3 font-display text-base font-semibold">{t("Check before it goes")}</h2>
               <ul className="space-y-3 text-[13px]">
-                {!isText && <CheckRow ok={!!d.subject.trim()} label="Subject" value={d.subject.trim() || "No subject yet"} onChange={() => go(1)} />}
+                {!isText && <CheckRow ok={!!d.subject.trim()} label={t("Subject")} value={d.subject.trim() || t("No subject yet")} onChange={() => go(1)} />}
                 {!isText && d.abTest && (
                   <CheckRow
                     ok={!!d.abTest.subjectB.trim()}
-                    label="A/B test"
-                    value={d.abTest.subjectB.trim() ? `B: ${d.abTest.subjectB}${d.abTest.blocksB && d.mode === "blocks" ? ", with its own content" : ""}. ${d.abTest.testPercent}% get A or B; after ${d.abTest.waitHours} ${d.abTest.waitHours === 1 ? "hour" : "hours"} the rest get the one with more ${d.abTest.metric}.` : "No second subject yet"}
+                    label={t("A/B test")}
+                    value={
+                      !d.abTest.subjectB.trim()
+                        ? t("No second subject yet")
+                        : d.abTest.blocksB && d.mode === "blocks"
+                          ? t("B: {subject}, with its own content. {percent}% get A or B; after {hours, plural, one {# hour} other {# hours}} the rest get the one with more {metric, select, clicks {clicks} other {opens}}.", { subject: d.abTest.subjectB, percent: d.abTest.testPercent, hours: d.abTest.waitHours, metric: d.abTest.metric })
+                          : t("B: {subject}. {percent}% get A or B; after {hours, plural, one {# hour} other {# hours}} the rest get the one with more {metric, select, clicks {clicks} other {opens}}.", { subject: d.abTest.subjectB, percent: d.abTest.testPercent, hours: d.abTest.waitHours, metric: d.abTest.metric })
+                    }
                     onChange={() => go(1)}
                   />
                 )}
-                {!isText && <CheckRow ok label="Preview text" value={d.previewText.trim() || "None: inboxes show the start of the email"} onChange={() => go(1)} />}
-                {!flow && <CheckRow ok label="Send to" value={<>{audienceName}{d.topicId ? `, topic ${topics.find((t) => t.id === d.topicId)?.name ?? ""}` : ""}. <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} resendOf={d.resendOf} inline /></>} onChange={() => go(1)} />}
+                {!isText && <CheckRow ok label={t("Preview text")} value={d.previewText.trim() || t("None: inboxes show the start of the email")} onChange={() => go(1)} />}
+                {!flow && <CheckRow ok label={t("Send to")} value={<>{d.topicId ? t("{audience}, topic {topic}.", { audience: audienceName, topic: topics.find((x) => x.id === d.topicId)?.name ?? "" }) : `${audienceName}.`} <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} resendOf={d.resendOf} inline /></>} onChange={() => go(1)} />}
                 {(d.coupon || showsCoupon(d)) && (
                   <CheckRow
                     ok={!!d.coupon && couponShop === "ok"}
-                    label="Discount code"
-                    value={!d.coupon ? "The content shows {{coupon}}, but no discount code is set" : couponShop !== "ok" ? COUPON_SHOP[couponShop] : `${d.couponCode ?? (flow ? "Made when you turn the flow on" : "Made when you send")}: ${describeCoupon(d.coupon, !!flow)}`}
+                    label={t("Discount code")}
+                    value={!d.coupon ? t("The content shows {tag}, but no discount code is set", { tag: "{{coupon}}" }) : couponShop !== "ok" ? t(COUPON_SHOP[couponShop]) : `${d.couponCode ?? (flow ? t("Made when you turn the flow on") : t("Made when you send"))}: ${describeCoupon(t, f, d.coupon, !!flow)}`}
                     onChange={() => go(1)}
                   />
                 )}
-                <CheckRow ok={!contentProblem} label={isText ? "Message" : "Content"} value={contentProblem ?? (isText ? `${d.text.length} characters, ${segments(d.text)} ${segments(d.text) === 1 ? "part" : "parts"}` : d.mode === "html" ? "Your own HTML" : `${d.blocks.length} ${d.blocks.length === 1 ? "block" : "blocks"}`)} onChange={() => go(2)} />
+                <CheckRow ok={!contentProblem} label={isText ? t("Message") : t("Content")} value={contentProblem ?? (isText ? t("{chars, plural, one {# character} other {# characters}}, {parts, plural, one {# part} other {# parts}}", { chars: d.text.length, parts: segments(d.text) }) : d.mode === "html" ? t("Your own HTML") : t("{n, plural, one {# block} other {# blocks}}", { n: d.blocks.length }))} onChange={() => go(2)} />
               </ul>
               <div className="mt-4 space-y-2 border-t border-line pt-4">
                 <label className="block">
-                  <span className="mb-1 block text-[13px] font-medium">Send a test to</span>
+                  <span className="mb-1 block text-[13px] font-medium">{t("Send a test to")}</span>
                   <input value={testTo} onChange={(e) => setTestTo(e.target.value)} placeholder={isText ? "+353 86 123 4567" : "you@example.com"} className={input} />
-                  <span className="mt-1 block text-xs text-muted">{isText ? "One phone number, with its country code." : "Up to 5 addresses, separated by commas."}</span>
+                  <span className="mt-1 block text-xs text-muted">{isText ? t("One phone number, with its country code.") : t("Up to 5 addresses, separated by commas.")}</span>
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   <button disabled={testing} onClick={() => startTest(async () => setTest(await sendTestAction(d.id, testTo)))} className={quietButton}>
-                    {testing ? "Sending" : "Send a test"}
+                    {testing ? t("Sending") : t("Send a test")}
                   </button>
-                  {test && <span role="status" className={`text-[13px] ${"error" in test ? "text-stamp" : "text-leaf"}`}>{"error" in test ? test.error : test.ok}</span>}
+                  {test && <span role="status" className={`text-[13px] ${"error" in test ? "text-stamp" : "text-leaf"}`}>{"error" in test ? t(test.error) : t(test.ok)}</span>}
                 </div>
               </div>
             </section>
             {flow ? (
               <section className="rounded-2xl border border-line bg-surface p-5 text-[13px]">
-                <p className="text-muted">This email goes out from the flow <span className="font-medium text-ink">{flow.name}</span>, to each person when they reach its step.</p>
+                <p className="text-muted">{t.rich("This email goes out from the flow <b>{name}</b>, to each person when they reach its step.", { name: flow.name, b: (c) => <span className="font-medium text-ink">{c}</span> })}</p>
                 <Link href={`/flows/${flow.id}`} className={`${primaryButton} mt-3`}>
-                  Back to the flow
+                  {t("Back to the flow")}
                 </Link>
               </section>
             ) : (
-              <SendPanel id={d.id} save={save} holdout={d.holdoutPercent} timing={<>{!isText && <TimingFields d={d} limitHours={limitHours} onChange={(p) => setD((x) => ({ ...x, ...p }))} />}<HoldoutField value={d.holdoutPercent} onChange={(holdoutPercent) => setD((x) => ({ ...x, holdoutPercent }))} /></>} limitHours={isText || d.ignoreLimit ? null : limitHours} problem={isText ? contentProblem : !d.subject.trim() ? "Add a subject first." : d.abTest && !d.abTest.subjectB.trim() ? "Write the second subject line for the A/B test." : contentProblem} />
+              <SendPanel id={d.id} save={save} holdout={d.holdoutPercent} timing={<>{!isText && <TimingFields d={d} limitHours={limitHours} onChange={(p) => setD((x) => ({ ...x, ...p }))} />}<HoldoutField value={d.holdoutPercent} onChange={(holdoutPercent) => setD((x) => ({ ...x, holdoutPercent }))} /></>} limitHours={isText || d.ignoreLimit ? null : limitHours} problem={isText ? contentProblem : !d.subject.trim() ? t("Add a subject first.") : d.abTest && !d.abTest.subjectB.trim() ? t("Write the second subject line for the A/B test.") : contentProblem} />
             )}
             <button type="button" onClick={() => go(2)} className={quietButton}>
-              <ArrowLeft size={15} /> Back: design
+              <ArrowLeft size={15} /> {t("Back: design")}
             </button>
           </div>
         </div>
@@ -550,9 +565,9 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           blocks={d.blocks}
           styles={d.styles}
           onClose={() => setTemplates(false)}
-          onUse={(t) => {
+          onUse={(x) => {
             lastChange.current = 0;
-            change({ blocks: t.blocks.map((b) => copyBlock(b, newId)), styles: t.styles });
+            change({ blocks: x.blocks.map((b) => copyBlock(b, newId)), styles: x.styles });
             setSelected(null);
             setTemplates(false);
           }}
@@ -571,46 +586,60 @@ function segments(text: string): number {
 }
 
 function TextComposer({ channel, value, onChange, track, fields, onPick }: { channel: string; value: string; onChange: (v: string) => void; track: (set: (v: string) => void) => object; fields: string[]; onPick: (tag: string) => void }) {
+  const t = useT();
   const n = segments(value);
   return (
-    <section aria-label="Message" className="mx-auto max-w-2xl space-y-3 rounded-2xl border border-line bg-surface p-6">
+    <section aria-label={t("Message")} className="mx-auto max-w-2xl space-y-3 rounded-2xl border border-line bg-surface p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-lg font-semibold">{channel} message</h2>
+        <h2 className="font-display text-lg font-semibold">{t("{channel} message", { channel })}</h2>
         <FieldMenu fields={fields} onPick={onPick} />
       </div>
       <label className="block">
-        <span className="sr-only">Message</span>
-        <textarea value={value} onChange={(e) => onChange(e.target.value)} {...track(onChange)} rows={8} maxLength={1600} placeholder="Hi {{first_name|there}}, our winter teas are in. 10% off until Sunday." className={area} />
+        <span className="sr-only">{t("Message")}</span>
+        <textarea value={value} onChange={(e) => onChange(e.target.value)} {...track(onChange)} rows={8} maxLength={1600} placeholder={t("Hi {name}, our winter teas are in. 10% off until Sunday.", { name: firstName(t) })} className={area} />
       </label>
       <p className="num text-xs text-muted">
-        {value.length} of 1,600 characters{channel === "SMS" ? `, sent as ${n} ${n === 1 ? "part" : "parts"}. Each part is billed.` : "."} Personal fields make each message a little longer or shorter.
+        {channel === "SMS"
+          ? t("{length, number} of {max, number} characters, sent as {n, plural, one {# part} other {# parts}}. Each part is billed.", { length: value.length, max: 1600, n })
+          : t("{length, number} of {max, number} characters.", { length: value.length, max: 1600 })}{" "}
+        {t("Personal fields make each message a little longer or shorter.")}
       </p>
-      <p className="text-xs text-muted">Say who you are, and how to stop: for example “Reply STOP to opt out”. Twilio takes a STOP reply and Inboxmill records it.</p>
+      <p className="text-xs text-muted">{t("Say who you are, and how to stop: for example “Reply STOP to opt out”. Twilio takes a STOP reply and Inboxmill records it.")}</p>
     </section>
   );
 }
 
 function TextPreview({ channel, text }: { channel: string; text: string }) {
+  const t = useT();
   const sample = text.replace(/\{\{\s*first_name(?:\|[^}]*)?\s*\}\}/g, "Alex").replace(/\{\{\s*last_name\s*\}\}/g, "Sample");
   return (
     <div className="mx-auto max-w-sm rounded-[2rem] border border-line bg-mist p-5">
-      <p className="mb-3 text-center text-xs text-muted">{channel}, as Alex would see it</p>
-      <p className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-[14px] ${channel === "WhatsApp" ? "bg-[#dcf8c6]" : "bg-surface"}`}>{sample || "No message yet"}</p>
+      <p className="mb-3 text-center text-xs text-muted">{t("{channel}, as Alex would see it", { channel })}</p>
+      <p className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2.5 text-[14px] ${channel === "WhatsApp" ? "bg-[#dcf8c6]" : "bg-surface"}`}>{sample || t("No message yet")}</p>
     </div>
   );
 }
 
 type CouponShop = "ok" | "none" | "unsupported";
 const COUPON_SHOP: Record<Exclude<CouponShop, "ok">, string> = {
-  none: "Connect a WooCommerce or Shopify shop in Settings: the code is made in your shop.",
-  unsupported: "Discount codes work with WooCommerce and Shopify shops for now.",
+  none: m("Connect a WooCommerce or Shopify shop in Settings: the code is made in your shop."),
+  unsupported: m("Discount codes work with WooCommerce and Shopify shops for now."),
 };
 const COUPON_DEFAULT: CouponSettings = { type: "percent", amount: 10, days: 14 };
 const showsCoupon = (d: Draft) => /\{\{\s*coupon\b/.test([d.subject, d.previewText, d.text, d.html, JSON.stringify(d.blocks), d.abTest?.subjectB ?? "", JSON.stringify(d.abTest?.blocksB ?? "")].join(" "));
-const describeCoupon = (c: CouponSettings, flow = false) => `${c.type === "percent" ? `${c.amount}%` : c.amount.toFixed(2)} off${flow ? "" : `, valid ${c.days} ${c.days === 1 ? "day" : "days"}`}`;
+const describeCoupon = (t: T, f: Format, c: CouponSettings, flow = false) => {
+  const amount = c.type === "percent" ? `${f.number(c.amount)}%` : f.number(c.amount, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+  return flow ? t("{amount} off", { amount }) : t("{amount} off, valid {days, plural, one {# day} other {# days}}", { amount, days: c.days });
+};
+/** The personal field for a first name, with a stand-in word in the owner's language for when there is none. */
+const firstName = (t: T) => `{{first_name|${t("there")}}}`;
+/** German nouns keep their capital inside a sentence. */
+const lower = (t: T, s: string) => (t.locale === "de" ? s : s.toLowerCase());
+const HTML_HINT = "<html>…</html>";
 
 /** A discount code: off, or what it takes off and for how long. Made in the shop when the sending starts. */
 function CouponFields({ value, code, shop, flow, onChange }: { value: CouponSettings | null; code: string | null; shop: CouponShop; flow: boolean; onChange: (v: CouponSettings | null) => void }) {
+  const t = useT();
   const c = value ?? COUPON_DEFAULT;
   const put = (p: Partial<CouponSettings>) => onChange({ ...c, ...p });
   const made = !!code;
@@ -618,29 +647,29 @@ function CouponFields({ value, code, shop, flow, onChange }: { value: CouponSett
     <fieldset className="rounded-xl border border-line p-4">
       <label className="flex items-center gap-2 text-[13px] font-medium">
         <input type="checkbox" checked={!!value} disabled={made} onChange={(e) => onChange(e.target.checked ? c : null)} className="accent-blue" />
-        Add a discount code
+        {t("Add a discount code")}
       </label>
       {value && (
         <div className="mt-3 space-y-3">
           <div className={`grid gap-3 ${flow ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">Takes off</span>
+              <span className="mb-1 block text-[13px] font-medium">{t("Takes off")}</span>
               <select value={c.type} disabled={made} onChange={(e) => put({ type: e.target.value as CouponSettings["type"] })} className={input}>
-                <option value="percent">A percentage</option>
-                <option value="fixed">A fixed amount</option>
+                <option value="percent">{t("A percentage")}</option>
+                <option value="fixed">{t("A fixed amount")}</option>
               </select>
             </label>
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">{c.type === "percent" ? "Percent" : "Amount"}</span>
+              <span className="mb-1 block text-[13px] font-medium">{c.type === "percent" ? t("Percent") : t("Amount")}</span>
               <input type="number" min={c.type === "percent" ? 1 : 0.01} max={c.type === "percent" ? 100 : 100000} step={c.type === "percent" ? 1 : 0.01} disabled={made} value={c.amount} onChange={(e) => put({ amount: Number(e.target.value) })} className={`${input} num`} />
             </label>
             {!flow && (
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">Valid for</span>
+              <span className="mb-1 block text-[13px] font-medium">{t("Valid for")}</span>
               <select value={c.days} disabled={made} onChange={(e) => put({ days: Number(e.target.value) })} className={input}>
                 {[...new Set([1, 3, 7, 14, 30, 60, 90, c.days])].sort((a, b) => a - b).map((n) => (
                   <option key={n} value={n}>
-                    {n} {n === 1 ? "day" : "days"}
+                    {t("{n, plural, one {# day} other {# days}}", { n })}
                   </option>
                 ))}
               </select>
@@ -649,12 +678,12 @@ function CouponFields({ value, code, shop, flow, onChange }: { value: CouponSett
           </div>
           <p className="text-xs text-muted">
             {made
-              ? `The code ${code} is made in your shop, so it stays as it is.`
+              ? t("The code {code} is made in your shop, so it stays as it is.", { code })
               : flow
-                ? "One code for everyone who reaches this email, each person may use it once. It is made in your shop when you turn the flow on, and has no end date, since the flow keeps sending it. Put {{coupon}} where the code should show."
-                : "One code for everyone, each person may use it once. It is made in your shop when you send or schedule, and is valid from then. Put {{coupon}} where the code should show."}
+                ? t("One code for everyone who reaches this email, each person may use it once. It is made in your shop when you turn the flow on, and has no end date, since the flow keeps sending it. Put {tag} where the code should show.", { tag: "{{coupon}}" })
+                : t("One code for everyone, each person may use it once. It is made in your shop when you send or schedule, and is valid from then. Put {tag} where the code should show.", { tag: "{{coupon}}" })}
           </p>
-          {shop !== "ok" && <p className="text-[13px] text-stamp">{COUPON_SHOP[shop]}</p>}
+          {shop !== "ok" && <p className="text-[13px] text-stamp">{t(COUPON_SHOP[shop])}</p>}
         </div>
       )}
     </fieldset>
@@ -665,78 +694,79 @@ const AB_DEFAULT: AbTest = { subjectB: "", previewTextB: "", testPercent: 20, wa
 
 /** The A/B test: off, or a second subject (and content, when wanted) and how the winner is picked. */
 function AbFields({ value, onChange, track, blocks }: { value: AbTest | null; /** Told how to change the test as it is at that moment: a personal field can be put in long after its box was drawn. */ onChange: (next: (now: AbTest | null) => AbTest | null) => void; track: (set: (v: string) => void) => object; /** The content of A, when it is made of blocks. */ blocks: Block[] | null }) {
-  const t = value ?? AB_DEFAULT;
+  const t = useT();
+  const ab = value ?? AB_DEFAULT;
   const put = (p: Partial<AbTest>) => onChange((now) => (now ? { ...now, ...p } : now));
   return (
     <fieldset className="rounded-xl border border-line p-4">
       <label className="flex items-center gap-2 text-[13px] font-medium">
         <input type="checkbox" checked={!!value} onChange={(e) => {
             const on = e.target.checked;
-            if (!on && value?.blocksB && !confirm("Turn the test off and remove the content of version B?")) return;
+            if (!on && value?.blocksB && !confirm(t("Turn the test off and remove the content of version B?"))) return;
             onChange(() => (on ? AB_DEFAULT : null));
           }}
           className="accent-blue"
         />
-        A/B test
+        {t("A/B test")}
       </label>
       {value && (
         <div className="mt-3 space-y-3">
           <label className="block">
-            <span className="mb-1 block text-[13px] font-medium">Subject B</span>
-            <input value={t.subjectB} onChange={(e) => put({ subjectB: e.target.value })} {...track((v) => put({ subjectB: v }))} className={input} />
+            <span className="mb-1 block text-[13px] font-medium">{t("Subject B")}</span>
+            <input value={ab.subjectB} onChange={(e) => put({ subjectB: e.target.value })} {...track((v) => put({ subjectB: v }))} className={input} />
           </label>
           <label className="block">
-            <span className="mb-1 block text-[13px] font-medium">Preview text B</span>
-            <input value={t.previewTextB} onChange={(e) => put({ previewTextB: e.target.value })} {...track((v) => put({ previewTextB: v }))} placeholder="Same as A when empty" className={input} />
+            <span className="mb-1 block text-[13px] font-medium">{t("Preview text B")}</span>
+            <input value={ab.previewTextB} onChange={(e) => put({ previewTextB: e.target.value })} {...track((v) => put({ previewTextB: v }))} placeholder={t("Same as A when empty")} className={input} />
           </label>
           {blocks && (
             <label className="flex items-start gap-2 text-[13px]">
               <input
                 type="checkbox"
-                checked={!!t.blocksB}
+                checked={!!ab.blocksB}
                 onChange={(e) => {
-                  if (!e.target.checked && !confirm("Remove the content of version B?")) return;
+                  if (!e.target.checked && !confirm(t("Remove the content of version B?"))) return;
                   put({ blocksB: e.target.checked ? blocks : null });
                 }}
                 className="mt-0.5 accent-blue"
               />
               <span>
-                Test the content too
-                <span className="block text-xs text-muted">B starts as a copy of A. Switch between the two in the design step.</span>
+                {t("Test the content too")}
+                <span className="block text-xs text-muted">{t("B starts as a copy of A. Switch between the two in the design step.")}</span>
               </span>
             </label>
           )}
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">Test group</span>
-              <select value={t.testPercent} onChange={(e) => put({ testPercent: Number(e.target.value) })} className={input}>
+              <span className="mb-1 block text-[13px] font-medium">{t("Test group")}</span>
+              <select value={ab.testPercent} onChange={(e) => put({ testPercent: Number(e.target.value) })} className={input}>
                 {[10, 20, 30, 40, 50].map((n) => (
                   <option key={n} value={n}>
-                    {n}% of people
+                    {t("{n}% of people", { n })}
                   </option>
                 ))}
               </select>
             </label>
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">Wait</span>
-              <select value={t.waitHours} onChange={(e) => put({ waitHours: Number(e.target.value) })} className={input}>
+              <span className="mb-1 block text-[13px] font-medium">{t("Wait")}</span>
+              <select value={ab.waitHours} onChange={(e) => put({ waitHours: Number(e.target.value) })} className={input}>
                 {[1, 2, 4, 8, 12, 24, 48].map((n) => (
                   <option key={n} value={n}>
-                    {n} {n === 1 ? "hour" : "hours"}
+                    {t("{n, plural, one {# hour} other {# hours}}", { n })}
                   </option>
                 ))}
               </select>
             </label>
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">Winner has more</span>
-              <select value={t.metric} onChange={(e) => put({ metric: e.target.value as AbTest["metric"] })} className={input}>
-                <option value="opens">Opens</option>
-                <option value="clicks">Clicks</option>
+              <span className="mb-1 block text-[13px] font-medium">{t("Winner has more")}</span>
+              <select value={ab.metric} onChange={(e) => put({ metric: e.target.value as AbTest["metric"] })} className={input}>
+                <option value="opens">{t("Opens")}</option>
+                <option value="clicks">{t("Clicks")}</option>
               </select>
             </label>
           </div>
           <p className="text-xs text-muted">
-            Half the test group gets A, half gets B. After the wait, everyone else gets the winner. Apple Mail opens some emails by itself, so clicks is the surer measure when you have enough of them. A test needs at least 20 people.
+            {t("Half the test group gets A, half gets B. After the wait, everyone else gets the winner. Apple Mail opens some emails by itself, so clicks is the surer measure when you have enough of them. A test needs at least 20 people.")}
           </p>
         </div>
       )}
@@ -745,6 +775,7 @@ function AbFields({ value, onChange, track, blocks }: { value: AbTest | null; /*
 }
 
 function CheckRow({ ok, label, value, onChange }: { ok: boolean; label: string; value: React.ReactNode; onChange: () => void }) {
+  const t = useT();
   return (
     <li className="flex items-start gap-2.5">
       <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full ${ok ? "bg-leaf-soft text-leaf" : "bg-wheat-soft text-[#8a5d0c]"}`} aria-hidden>
@@ -754,8 +785,8 @@ function CheckRow({ ok, label, value, onChange }: { ok: boolean; label: string; 
         <p className="text-xs text-muted">{label}</p>
         <p className={`break-words ${ok ? "" : "font-medium text-[#8a5d0c]"}`}>{value}</p>
       </div>
-      <button type="button" onClick={onChange} className="shrink-0 text-xs font-medium text-blue hover:underline" aria-label={`Change ${label.toLowerCase()}`}>
-        Change
+      <button type="button" onClick={onChange} className="shrink-0 text-xs font-medium text-blue hover:underline" aria-label={t("Change {thing}", { thing: lower(t, label) })}>
+        {t("Change")}
       </button>
     </li>
   );
@@ -771,11 +802,12 @@ const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${p
 
 /** Which version of an A/B test is on screen. */
 function SideSwitch({ side, onChange }: { side: "a" | "b"; onChange: (s: "a" | "b") => void }) {
+  const t = useT();
   return (
-    <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label="Version">
+    <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label={t("Version")}>
       {(["a", "b"] as const).map((s) => (
         <button key={s} type="button" role="radio" aria-checked={side === s} onClick={() => onChange(s)} className={`rounded-md px-3 py-1 text-xs font-semibold ${side === s ? "bg-surface shadow-sm" : "text-muted"}`}>
-          Version {s.toUpperCase()}
+          {t("Version {letter}", { letter: s.toUpperCase() })}
         </button>
       ))}
     </div>
@@ -785,19 +817,20 @@ function SideSwitch({ side, onChange }: { side: "a" | "b"; onChange: (s: "a" | "
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 /** At which moment each person gets it, and whether the message limit holds. */
 function TimingFields({ d, limitHours, onChange }: { d: Draft; limitHours: number | null; onChange: (p: Partial<Draft>) => void }) {
+  const t = useT();
   return (
     <fieldset className="space-y-3 border-t border-line pt-4">
       <label className="block">
-        <span className="mb-1 block text-[13px] font-medium">Each person gets it</span>
+        <span className="mb-1 block text-[13px] font-medium">{t("Each person gets it")}</span>
         <select value={d.sendTime} onChange={(e) => onChange({ sendTime: e.target.value as SendTime })} className={input}>
-          <option value="once">At the same moment</option>
-          <option value="zone">At an hour where they live</option>
-          <option value="habit">At the hour they usually open email</option>
+          <option value="once">{t("At the same moment")}</option>
+          <option value="zone">{t("At an hour where they live")}</option>
+          <option value="habit">{t("At the hour they usually open email")}</option>
         </select>
       </label>
       {d.sendTime !== "once" && (
         <label className="block">
-          <span className="mb-1 block text-[13px] font-medium">{d.sendTime === "zone" ? "Hour" : "Hour, while no opens are known"}</span>
+          <span className="mb-1 block text-[13px] font-medium">{d.sendTime === "zone" ? t("Hour") : t("Hour, while no opens are known")}</span>
           <select value={d.sendHour} onChange={(e) => onChange({ sendHour: Number(e.target.value) })} className={input}>
             {HOURS.map((h) => (
               <option key={h} value={h}>
@@ -806,15 +839,15 @@ function TimingFields({ d, limitHours, onChange }: { d: Draft; limitHours: numbe
             ))}
           </select>
           <span className="mt-1 block text-xs text-muted">
-            Each person&apos;s turn is the first time that hour comes round after the start, so everyone has it within a day. Where someone lives comes from your site&apos;s script and forms; without it, your own time zone counts.
+            {t("Each person's turn is the first time that hour comes round after the start, so everyone has it within a day. Where someone lives comes from your site's script and forms; without it, your own time zone counts.")}
           </span>
         </label>
       )}
-      {d.abTest && d.sendTime !== "once" && <p className="text-[13px] text-stamp">An A/B test needs everyone at the same moment. Turn the test off, or choose that.</p>}
+      {d.abTest && d.sendTime !== "once" && <p className="text-[13px] text-stamp">{t("An A/B test needs everyone at the same moment. Turn the test off, or choose that.")}</p>}
       {limitHours !== null && (
         <label className="flex items-start gap-2 text-[13px]">
           <input type="checkbox" checked={d.ignoreLimit} onChange={(e) => onChange({ ignoreLimit: e.target.checked })} className="mt-0.5 accent-blue" />
-          <span>Also send to people who had another email within {limitHours === 1 ? "an hour" : `${limitHours} hours`}</span>
+          <span>{t("Also send to people who had another email within {hours, plural, =1 {an hour} other {# hours}}", { hours: limitHours })}</span>
         </label>
       )}
     </fieldset>
@@ -823,27 +856,30 @@ function TimingFields({ d, limitHours, onChange }: { d: Draft; limitHours: numbe
 
 /** A share of people who get nothing, so the report can show what the campaign really added. */
 function HoldoutField({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  const t = useT();
   return (
     <label className="block border-t border-line pt-4">
-      <span className="mb-1 block text-[13px] font-medium">Hold back</span>
+      <span className="mb-1 block text-[13px] font-medium">{t("Hold back")}</span>
       <select value={value} onChange={(e) => onChange(Number(e.target.value))} className={input}>
         {[...new Set([...HOLDOUT_CHOICES, value])].sort((a, b) => a - b).map((p) => (
           <option key={p} value={p}>
-            {p ? `${p}% of people, picked at random` : "Nobody"}
+            {p ? t("{p}% of people, picked at random", { p }) : t("Nobody")}
           </option>
         ))}
       </select>
-      <span className="mt-1 block text-xs text-muted">They get nothing. The report then compares what both groups spent, which shows what this campaign really added.</span>
+      <span className="mt-1 block text-xs text-muted">{t("They get nothing. The report then compares what both groups spent, which shows what this campaign really added.")}</span>
     </label>
   );
 }
 
 type SendPanelProps = { id: string; save: () => Promise<string | null>; problem: string | null; timing: React.ReactNode; limitHours: number | null; /** Percent of people who get nothing. */ holdout: number };
 function SendPanel(props: SendPanelProps) {
-  return useCan("send") ? <SendPanelInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY} Your draft is saved; they can send it from here.</p>;
+  const t = useT();
+  return useCan("send") ? <SendPanelInner {...props} /> : <p className="text-[13px] text-muted">{t(SEND_ONLY)} {t("Your draft is saved; they can send it from here.")}</p>;
 }
 
 function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: SendPanelProps) {
+  const t = useT();
   const router = useRouter();
   const [info, setInfo] = useState<{ recipients: number; from: string | null; text?: boolean; limited?: number } | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");
@@ -870,47 +906,46 @@ function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: Send
   const matched = info?.recipients ?? 0;
   const held = heldOf(matched, holdout);
   const n = matched - held;
-  const people = `${n.toLocaleString("en-IE")} ${n === 1 ? "person" : "people"}`;
-  const blocked = !info ? null : !info.from ? (info.text ? "Connect Twilio with a sender number in Settings first." : "Connect a mail provider in Settings first.") : n === 0 ? "Nobody matches. Choose who gets this campaign." : problem;
+  const blocked = !info ? null : !info.from ? (info.text ? t("Connect Twilio with a sender number in Settings first.") : t("Connect a mail provider in Settings first.")) : n === 0 ? t("Nobody matches. Choose who gets this campaign.") : problem;
 
   return (
-    <section aria-label="Send" className="space-y-4 rounded-2xl border border-line bg-surface p-5">
-      <h2 className="font-display text-base font-semibold">Send</h2>
+    <section aria-label={t("Send")} className="space-y-4 rounded-2xl border border-line bg-surface p-5">
+      <h2 className="font-display text-base font-semibold">{t("Send")}</h2>
       {!info ? (
-        <p className="text-[13px] text-muted">Counting recipients</p>
+        <p className="text-[13px] text-muted">{t("Counting recipients")}</p>
       ) : (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl bg-mist p-4 text-[13px]">
-          <dt className="text-muted">To</dt>
+          <dt className="text-muted">{t("To")}</dt>
           <dd className="num font-semibold">
-            {people}
-            {held > 0 && <span className="block font-normal text-muted">{held.toLocaleString("en-IE")} more are held back to compare with</span>}
-            {limitHours !== null && !!info.limited && <span className="block font-normal text-muted">{info.limited.toLocaleString("en-IE")} of them had another email lately and would be skipped</span>}
+            {t("{n, plural, one {# person} other {# people}}", { n })}
+            {held > 0 && <span className="block font-normal text-muted">{t("{n, plural, other {# more are held back to compare with}}", { n: held })}</span>}
+            {limitHours !== null && !!info.limited && <span className="block font-normal text-muted">{t("{n, plural, other {# of them had another email lately and would be skipped}}", { n: info.limited })}</span>}
           </dd>
-          <dt className="text-muted">From</dt>
-          <dd className="truncate font-medium">{info.from ?? (info.text ? "No sender number" : "No mail provider connected")}</dd>
+          <dt className="text-muted">{t("From")}</dt>
+          <dd className="truncate font-medium">{info.from ?? (info.text ? t("No sender number") : t("No mail provider connected"))}</dd>
         </dl>
       )}
 
       <fieldset className="space-y-2">
-        <legend className="sr-only">When</legend>
+        <legend className="sr-only">{t("When")}</legend>
         {(["now", "later"] as const).map((k) => (
           <label key={k} className="flex items-center gap-2 text-[13px] font-medium">
             <input type="radio" name="when" checked={when === k} onChange={() => setWhen(k)} className="accent-blue" />
-            {k === "now" ? "Send now" : "Schedule"}
+            {k === "now" ? t("Send now") : t("Schedule")}
           </label>
         ))}
         {when === "later" && (
           <label className="block pl-6">
-            <span className="sr-only">Date and time</span>
+            <span className="sr-only">{t("Date and time")}</span>
             <input type="datetime-local" value={at} min={localInput(new Date())} onChange={(e) => setAt(e.target.value)} className={input} />
-            <span className="mt-1 block text-xs text-muted">Your time zone: {zone}. Anyone who subscribes before then is included.</span>
+            <span className="mt-1 block text-xs text-muted">{t("Your time zone: {zone}. Anyone who subscribes before then is included.", { zone })}</span>
           </label>
         )}
       </fieldset>
 
       {timing}
 
-      {(error ?? blocked) && <p role="alert" className="text-[13px] text-stamp">{error ?? blocked}</p>}
+      {(error ?? blocked) && <p role="alert" className="text-[13px] text-stamp">{t((error ?? blocked)!)}</p>}
 
       <button
         disabled={pending || !info || !!blocked}
@@ -926,13 +961,14 @@ function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: Send
         }
         className={`${primaryButton} w-full justify-center`}
       >
-        {pending ? "Starting" : when === "later" ? `Schedule for ${people}` : `Send to ${people}`}
+        {pending ? t("Starting") : when === "later" ? t("Schedule for {n, plural, one {# person} other {# people}}", { n }) : t("Send to {n, plural, one {# person} other {# people}}", { n })}
       </button>
     </section>
   );
 }
 
 function AudienceCount({ filter, inline, topicId = null, channel = "email", resendOf = null }: { filter: Filter | null; inline?: boolean; topicId?: string | null; channel?: string; resendOf?: string | null }) {
+  const t = useT();
   const [n, setN] = useState<number | null>(null);
   const key = JSON.stringify({ filter, topicId, channel, resendOf });
   useEffect(() => {
@@ -943,21 +979,22 @@ function AudienceCount({ filter, inline, topicId = null, channel = "email", rese
       stale = true;
     };
   }, [key]);
-  const words = n === null ? "Counting" : <><span className="font-semibold text-ink">{n.toLocaleString("en-IE")}</span> {n === 1 ? "person" : "people"} will get this</>;
+  const words = n === null ? t("Counting") : t.rich("{n, plural, one {<b>#</b> person will get this} other {<b>#</b> people will get this}}", { n, b: (c) => <span className="font-semibold text-ink">{c}</span> });
   if (inline) return <span className="num text-muted">{words}</span>;
   return <p className="num mt-2 text-[13px] text-muted">{words}</p>;
 }
 
 function FieldMenu({ fields, onPick }: { fields: string[]; onPick: (tag: string) => void }) {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const options: [string, string][] = [
-    ["First name", "{{first_name|there}}"],
-    ["Last name", "{{last_name}}"],
-    ["Email", "{{email}}"],
+    [t("First name"), firstName(t)],
+    [t("Last name"), "{{last_name}}"],
+    [t("Email"), "{{email}}"],
     ...fields.map((f): [string, string] => [f, `{{fields.${f}}}`]),
-    ["Product it is about", "{{product|your pick}}"],
-    ["Link to that product", "{{product_url}}"],
-    ["Unsubscribe link", "{{unsubscribe_url}}"],
+    [t("Product it is about"), `{{product|${t("your pick")}}}`],
+    [t("Link to that product"), "{{product_url}}"],
+    [t("Unsubscribe link"), "{{unsubscribe_url}}"],
   ];
   return (
     <div className="relative">
@@ -968,7 +1005,7 @@ function FieldMenu({ fields, onPick }: { fields: string[]; onPick: (tag: string)
         aria-expanded={open}
         className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist"
       >
-        <Braces size={14} /> Insert personal field
+        <Braces size={14} /> {t("Insert personal field")}
       </button>
       {open && (
         <ul className="absolute right-0 z-10 mt-1 max-h-72 w-56 overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-lg">

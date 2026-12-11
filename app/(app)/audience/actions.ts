@@ -20,11 +20,13 @@ import {
 } from "@/lib/contacts/service";
 
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+import { getT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 
 export type ActionResult = { ok: true; id?: string } | { error: string } | undefined;
 
 const splitTags = (s: string) => s.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
-const message = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Try again.");
+const message = async (e: unknown) => (await getT())(e instanceof Error ? e.message : m("Something went wrong. Try again."));
 
 export async function saveContact(_: ActionResult, form: FormData): Promise<ActionResult> {
   await requireUser("edit");
@@ -40,12 +42,12 @@ export async function saveContact(_: ActionResult, form: FormData): Promise<Acti
       return { ok: true, id };
     }
     const email = normalizeEmail(String(form.get("email") ?? ""));
-    if (!email) return { error: INVALID_EMAIL };
+    if (!email) return { error: (await getT())(INVALID_EMAIL) };
     const { contact } = await upsertContact({ email, firstName, lastName, tags });
     revalidatePath("/audience");
     return { ok: true, id: contact.id };
   } catch (e) {
-    return { error: message(e) };
+    return { error: await message(e) };
   }
 }
 
@@ -62,19 +64,20 @@ export async function changeStatus(id: string, status: ContactStatus): Promise<A
     revalidatePath("/audience");
     return { ok: true };
   } catch (e) {
-    return { error: message(e) };
+    return { error: await message(e) };
   }
 }
 
 export async function saveFilter(input: { id?: string; name: string; filter: unknown }): Promise<ActionResult> {
   await requireUser("edit");
+  const t = await getT();
   const name = input.name.trim();
-  if (!name) return { error: "Give the filter a name." };
+  if (!name) return { error: t("Give the filter a name.") };
   let filter;
   try {
     filter = parseFilter(input.filter);
   } catch {
-    return { error: "This filter is not valid." };
+    return { error: t("This filter is not valid.") };
   }
   const id = await upsertSavedFilter({ id: input.id, name, filter });
   revalidatePath("/audience");
@@ -106,12 +109,13 @@ export async function productOptions(): Promise<{ id: string; name: string }[]> 
 /** The owner states what the person agreed to. A changed number clears both first, so only what is ticked now holds. */
 export async function saveChannels(input: { id: string; phone: string; sms: boolean; whatsapp: boolean }): Promise<ActionResult> {
   await requireUser("edit");
+  const t = await getT();
   const id = String(input?.id ?? "");
   const phone = String(input?.phone ?? "").trim();
-  if (phone && !normalizePhone(phone)) return { error: "Enter the number with its country code, for example +353 86 123 4567." };
-  if (!phone && (input.sms || input.whatsapp)) return { error: "Add a phone number first." };
+  if (phone && !normalizePhone(phone)) return { error: t("Enter the number with its country code, for example +353 86 123 4567.") };
+  if (!phone && (input.sms || input.whatsapp)) return { error: t("Add a phone number first.") };
   const r = await setPhone(id, phone);
-  if (!r.ok) return { error: r.error };
+  if (!r.ok) return { error: t(r.error) };
   if (phone) {
     await setChannelConsent(id, "sms", !!input.sms);
     await setChannelConsent(id, "whatsapp", !!input.whatsapp);

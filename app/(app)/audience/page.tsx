@@ -17,16 +17,19 @@ import { listTopics, topicUse } from "@/lib/contacts/topics";
 import { db } from "@/db";
 import { topicOptouts } from "@/db/schema";
 import { sql } from "drizzle-orm";
+import { getFormat, getT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 
 const PAGE_SIZE = 50;
-const fmt = (n: number) => n.toLocaleString("en-IE");
-const RISK: Record<Risk, [string, Tone]> = { low: ["Ordering as usual", "leaf"], medium: ["Later than usual", "wheat"], high: ["Probably lost", "stamp"] };
-const date = (d: Date) => d.toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric" });
+const RISK: Record<Risk, [string, Tone]> = { low: [m("Ordering as usual"), "leaf"], medium: [m("Later than usual"), "wheat"], high: [m("Probably lost"), "stamp"] };
 
 type Search = { tab?: string; group?: string; q?: string; page?: string; filter?: string };
 
 export default async function Audience({ searchParams }: { searchParams: Promise<Search> }) {
   await requireUser("view");
+  const t = await getT();
+  const f = await getFormat();
+  const fmt = (n: number) => f.number(n);
   const sp = await searchParams;
   const tab = sp.tab === "filters" ? "filters" : sp.tab === "topics" ? "topics" : "contacts";
   const counts = await audienceCounts();
@@ -34,16 +37,16 @@ export default async function Audience({ searchParams }: { searchParams: Promise
   return (
     <>
       <PageHeader
-        title="Audience"
-        lead={`${fmt(counts.total)} contacts, ${fmt(counts.subscribed)} of them subscribed.`}
+        title={t("Audience")}
+        lead={t("{total, plural, one {{count} contact} other {{count} contacts}}, {subscribed} of them subscribed.", { total: counts.total, count: fmt(counts.total), subscribed: fmt(counts.subscribed) })}
         actions={
           <>
             <Link href="/audience/import" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
-              <Upload size={15} /> Import CSV
+              <Upload size={15} /> {t("Import CSV")}
             </Link>
             {/* A plain link: the browser downloads the file as it streams in. */}
             <a href="/api/export/contacts" download className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
-              <Download size={15} /> Export CSV
+              <Download size={15} /> {t("Export CSV")}
             </a>
             <AddContactButton />
           </>
@@ -52,9 +55,9 @@ export default async function Audience({ searchParams }: { searchParams: Promise
 
       <div className="mb-4 flex gap-1" role="tablist">
         {[
-          ["contacts", "Contacts"],
-          ["filters", "Saved filters"],
-          ["topics", "Topics"],
+          ["contacts", t("Contacts")],
+          ["filters", t("Saved filters")],
+          ["topics", t("Topics")],
         ].map(([k, l]) => (
           <Link
             key={k}
@@ -74,6 +77,10 @@ export default async function Audience({ searchParams }: { searchParams: Promise
 }
 
 async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
+  const t = await getT();
+  const f = await getFormat();
+  const fmt = (n: number) => f.number(n);
+  const date = (d: Date) => f.date(d);
   const page = Math.max(1, Number(sp.page) || 1);
   const saved = sp.filter ? await getSavedFilter(sp.filter) : null;
   const group = CUSTOMER_GROUPS.find((g) => g === sp.group) ?? null;
@@ -86,15 +93,15 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
     return (
       <Panel>
         <div className="py-10 text-center">
-          <p className="font-display text-lg font-semibold">No contacts yet</p>
-          <p className="mt-1 text-muted">Add one or import a CSV.</p>
+          <p className="font-display text-lg font-semibold">{t("No contacts yet")}</p>
+          <p className="mt-1 text-muted">{t("Add one or import a CSV.")}</p>
           <div className="mt-4 flex justify-center gap-2">
             <Link href="/audience/import" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
-              <Upload size={15} /> Import CSV
+              <Upload size={15} /> {t("Import CSV")}
             </Link>
             {/* A plain link: the browser downloads the file as it streams in. */}
             <a href="/api/export/contacts" download className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist">
-              <Download size={15} /> Export CSV
+              <Download size={15} /> {t("Export CSV")}
             </a>
             <AddContactButton />
           </div>
@@ -108,36 +115,36 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
         <form className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3" action="/audience">
           <label className="relative min-w-[220px] flex-1">
             <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-            <input name="q" defaultValue={sp.q} placeholder="Search by name or email" className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px]" />
+            <input name="q" defaultValue={sp.q} placeholder={t("Search by name or email")} className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px]" />
           </label>
           {sp.filter && <input type="hidden" name="filter" value={sp.filter} />}
           {!sp.filter && group && <input type="hidden" name="group" value={group} />}
           {!saved && group && (
             <span className="flex items-center gap-2 text-[13px]">
-              <Badge tone="blue">Group: {GROUP_LABEL[group]}</Badge>
+              <Badge tone="blue">{t("Group: {name}", { name: t(GROUP_LABEL[group]) })}</Badge>
               <Link href={sp.q ? `/audience?q=${encodeURIComponent(sp.q)}` : "/audience"} className="text-muted hover:text-ink">
-                Clear
+                {t("Clear")}
               </Link>
             </span>
           )}
           {saved && (
             <span className="flex items-center gap-2 text-[13px]">
-              <Badge tone="blue">Filter: {saved.name}</Badge>
+              <Badge tone="blue">{t("Filter: {name}", { name: saved.name })}</Badge>
               <Link href={sp.q ? `/audience?q=${encodeURIComponent(sp.q)}` : "/audience"} className="text-muted hover:text-ink">
-                Clear
+                {t("Clear")}
               </Link>
             </span>
           )}
-          <span className="num ml-auto text-[13px] text-muted">{fmt(total)} found</span>
+          <span className="num ml-auto text-[13px] text-muted">{t("{count} found", { count: fmt(total) })}</span>
         </form>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px]">
             <thead>
               <tr className="border-b border-line bg-mist/50">
-                <th className={th}>Contact</th>
-                <th className={th}>Status</th>
-                <th className={th}>Tags</th>
-                <th className={th}>Added</th>
+                <th className={th}>{t("Contact")}</th>
+                <th className={th}>{t("Status")}</th>
+                <th className={th}>{t("Tags")}</th>
+                <th className={th}>{t("Added")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -154,8 +161,8 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
                   </td>
                   <td className={td}>
                     <div className="flex flex-wrap gap-1">
-                      {c.tags.map((t) => (
-                        <Badge key={t}>{t}</Badge>
+                      {c.tags.map((tag) => (
+                        <Badge key={tag}>{tag}</Badge>
                       ))}
                     </div>
                   </td>
@@ -165,7 +172,7 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
               {!rows.length && (
                 <tr>
                   <td colSpan={4} className="px-5 py-10 text-center text-muted">
-                    Nobody matches. Try a different search.
+                    {t("Nobody matches. Try a different search.")}
                   </td>
                 </tr>
               )}
@@ -175,17 +182,17 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
         {pages > 1 && (
           <div className="num flex items-center justify-between border-t border-line px-5 py-3 text-[13px]">
             <span className="text-muted">
-              Page {page} of {pages}
+              {t("Page {page} of {pages}", { page, pages })}
             </span>
             <div className="flex gap-2">
               {page > 1 && (
                 <Link href={qs(page - 1)} className="rounded-lg border border-line px-3 py-1.5 font-medium hover:bg-mist">
-                  Previous
+                  {t("Previous")}
                 </Link>
               )}
               {page < pages && (
                 <Link href={qs(page + 1)} className="rounded-lg border border-line px-3 py-1.5 font-medium hover:bg-mist">
-                  Next
+                  {t("Next")}
                 </Link>
               )}
             </div>
@@ -194,16 +201,16 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
       </Panel>
 
       {CUSTOMER_GROUPS.some((g) => groups[g].people > 0) && (
-        <Panel title="Customer groups" className="mt-5" flush>
-          <p className="px-5 pt-1 text-[13px] text-muted">Everyone who bought is in one group, from how recently, how often and for how much. Worked out each night. To write to a group, choose “Customer group” in a filter.</p>
+        <Panel title={t("Customer groups")} className="mt-5" flush>
+          <p className="px-5 pt-1 text-[13px] text-muted">{t("Everyone who bought is in one group, from how recently, how often and for how much. Worked out each night. To write to a group, choose “Customer group” in a filter.")}</p>
           <ul className="mt-3 grid gap-px border-t border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
             {CUSTOMER_GROUPS.map((g) => (
               <li key={g} className="bg-surface px-5 py-4">
                 <Link href={`/audience?group=${g}`} className="flex items-baseline justify-between gap-3 font-medium hover:text-blue">
-                  {GROUP_LABEL[g]} <span className="num font-display text-lg font-semibold">{fmt(groups[g].people)}</span>
+                  {t(GROUP_LABEL[g])} <span className="num font-display text-lg font-semibold">{fmt(groups[g].people)}</span>
                 </Link>
-                <p className="mt-0.5 text-xs text-muted">{GROUP_HINT[g]}</p>
-                {groups[g].people > 0 && <p className="num mt-1 text-xs text-muted">Spent {money(groups[g].spentCents, shop?.currency ?? "EUR")} in all</p>}
+                <p className="mt-0.5 text-xs text-muted">{t(GROUP_HINT[g])}</p>
+                {groups[g].people > 0 && <p className="num mt-1 text-xs text-muted">{t("Spent {amount} in all", { amount: money(groups[g].spentCents, shop?.currency ?? "EUR", f.locale) })}</p>}
               </li>
             ))}
           </ul>
@@ -211,16 +218,16 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
       )}
 
       {top.length > 0 && (
-        <Panel title="Expected to spend most" aside={<span className="text-xs text-muted">Next 12 months</span>} className="mt-5" flush>
-          <p className="px-5 pt-1 text-[13px] text-muted">Worked out each night from paid orders in your shop. Filter on churn risk or expected spend to write to a group.</p>
+        <Panel title={t("Expected to spend most")} aside={<span className="text-xs text-muted">{t("Next 12 months")}</span>} className="mt-5" flush>
+          <p className="px-5 pt-1 text-[13px] text-muted">{t("Worked out each night from paid orders in your shop. Filter on churn risk or expected spend to write to a group.")}</p>
           <div className="overflow-x-auto">
             <table className="mt-3 w-full min-w-[640px]">
               <thead>
                 <tr className="border-y border-line bg-mist/50">
-                  <th className={th}>Contact</th>
-                  <th className={`${th} text-right`}>Expected spend</th>
-                  <th className={th}>Churn risk</th>
-                  <th className={th}>Next order around</th>
+                  <th className={th}>{t("Contact")}</th>
+                  <th className={`${th} text-right`}>{t("Expected spend")}</th>
+                  <th className={th}>{t("Churn risk")}</th>
+                  <th className={th}>{t("Next order around")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -232,9 +239,9 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
                         {p.name !== p.email && <span className="block text-xs text-muted">{p.email}</span>}
                       </Link>
                     </td>
-                    <td className={`${td} num text-right font-semibold`}>{money(p.expectedCents, p.currency)}</td>
+                    <td className={`${td} num text-right font-semibold`}>{money(p.expectedCents, p.currency, f.locale)}</td>
                     <td className={td}>
-                      <Badge tone={RISK[p.risk][1]}>{RISK[p.risk][0]}</Badge>
+                      <Badge tone={RISK[p.risk][1]}>{t(RISK[p.risk][0])}</Badge>
                     </td>
                     <td className={`${td} num text-[13px] text-muted`}>{date(p.nextOrderAt)}</td>
                   </tr>
@@ -250,18 +257,20 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
 
 async function FiltersTab() {
   const [filters, fields] = await Promise.all([listSavedFilters(), listFieldNames()]);
+  const t = await getT();
+  const fm = await getFormat();
   return (
     <Panel flush>
       <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <p className="text-[13px] text-muted">Saved filters pick who gets a campaign. Counts include only subscribed contacts.</p>
+        <p className="text-[13px] text-muted">{t("Saved filters pick who gets a campaign. Counts include only subscribed contacts.")}</p>
         <SavedFilterEditor trigger="new" fields={fields} />
       </div>
       {filters.length ? (
         <table className="w-full">
           <thead>
             <tr className="border-b border-line bg-mist/50">
-              <th className={th}>Filter</th>
-              <th className={`${th} text-right`}>Subscribed contacts</th>
+              <th className={th}>{t("Filter")}</th>
+              <th className={`${th} text-right`}>{t("Subscribed contacts")}</th>
               <th className={th} />
             </tr>
           </thead>
@@ -273,13 +282,13 @@ async function FiltersTab() {
                     {f.name}
                   </Link>
                   <p className="text-xs text-muted">
-                    {f.filter.conditions.length} {f.filter.conditions.length === 1 ? "condition" : "conditions"}, match {f.filter.match}
+                    {t("{n, plural, one {# condition} other {# conditions}}, match {match, select, any {any} other {all}}", { n: f.filter.conditions.length, match: f.filter.match })}
                   </p>
                 </td>
-                <td className={`${td} num text-right font-semibold`}>{fmt(f.count)}</td>
+                <td className={`${td} num text-right font-semibold`}>{fm.number(f.count)}</td>
                 <td className={`${td} text-right`}>
-                  <a href={`/api/export/contacts?filter=${f.id}`} download aria-label={`Export ${f.name} as CSV`} className="mr-3 text-[13px] font-medium text-blue hover:underline">
-                    Export
+                  <a href={`/api/export/contacts?filter=${f.id}`} download aria-label={t("Export {name} as CSV", { name: f.name })} className="mr-3 text-[13px] font-medium text-blue hover:underline">
+                    {t("Export")}
                   </a>
                   <SavedFilterEditor trigger="edit" initial={f} fields={fields} />
                 </td>
@@ -288,7 +297,7 @@ async function FiltersTab() {
           </tbody>
         </table>
       ) : (
-        <p className="px-5 py-10 text-center text-muted">No saved filters yet. Create one to send a campaign to part of your list.</p>
+        <p className="px-5 py-10 text-center text-muted">{t("No saved filters yet. Create one to send a campaign to part of your list.")}</p>
       )}
     </Panel>
   );
@@ -301,9 +310,10 @@ async function TopicsTab() {
     db.select({ id: topicOptouts.topicId, n: sql<number>`count(*)::int` }).from(topicOptouts).groupBy(topicOptouts.topicId),
   ]);
   const no = new Map(out.map((o) => [o.id, o.n]));
+  const t = await getT();
   return (
-    <Panel id="topics" title="Topics" flush>
-      <TopicsPanel rows={topics.map((t) => ({ ...t, campaigns: use.get(t.id) ?? 0, optedOut: no.get(t.id) ?? 0 }))} />
+    <Panel id="topics" title={t("Topics")} flush>
+      <TopicsPanel rows={topics.map((x) => ({ ...x, campaigns: use.get(x.id) ?? 0, optedOut: no.get(x.id) ?? 0 }))} />
     </Panel>
   );
 }

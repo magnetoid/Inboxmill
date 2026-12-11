@@ -2,6 +2,8 @@
 import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, topicOptouts, topics } from "@/db/schema";
+import { getT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 
 export type Topic = { id: string; name: string; description: string };
 type Result = { ok: true } | { ok: false; error: string };
@@ -13,7 +15,7 @@ export async function listTopics(): Promise<Topic[]> {
 
 function clean(input: { name: string; description?: string }): { name: string; description: string } | { error: string } {
   const name = String(input.name ?? "").trim().slice(0, 80);
-  if (!name) return { error: "Give the topic a name." };
+  if (!name) return { error: m("Give the topic a name.") };
   return { name, description: String(input.description ?? "").trim().slice(0, 300) };
 }
 async function nameTaken(name: string, except?: string): Promise<boolean> {
@@ -24,20 +26,23 @@ async function nameTaken(name: string, except?: string): Promise<boolean> {
 export async function addTopic(input: { name: string; description?: string }): Promise<{ ok: true; topic: Topic } | { ok: false; error: string }> {
   const v = clean(input);
   if ("error" in v) return { ok: false, error: v.error };
-  if (await nameTaken(v.name)) return { ok: false, error: "There is already a topic with that name." };
+  if (await nameTaken(v.name)) return { ok: false, error: m("There is already a topic with that name.") };
   const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(topics);
-  if (n >= MAX_TOPICS) return { ok: false, error: `You can have at most ${MAX_TOPICS} topics.` };
+  if (n >= MAX_TOPICS) {
+    const t = await getT();
+    return { ok: false, error: t("You can have at most {max} topics.", { max: MAX_TOPICS }) };
+  }
   const [row] = await db.insert(topics).values({ ...v, position: n }).onConflictDoNothing().returning();
-  if (!row) return { ok: false, error: "There is already a topic with that name." };
+  if (!row) return { ok: false, error: m("There is already a topic with that name.") };
   return { ok: true, topic: { id: row.id, name: row.name, description: row.description } };
 }
 
 export async function updateTopic(id: string, input: { name: string; description?: string }): Promise<Result> {
   const v = clean(input);
   if ("error" in v) return { ok: false, error: v.error };
-  if (await nameTaken(v.name, id)) return { ok: false, error: "There is already a topic with that name." };
+  if (await nameTaken(v.name, id)) return { ok: false, error: m("There is already a topic with that name.") };
   const [row] = await db.update(topics).set(v).where(eq(topics.id, id)).returning({ id: topics.id });
-  return row ? { ok: true } : { ok: false, error: "That topic no longer exists." };
+  return row ? { ok: true } : { ok: false, error: m("That topic no longer exists.") };
 }
 
 /** Campaigns about it keep going, without a topic. */

@@ -1514,3 +1514,40 @@ test("the owner makes a workspace for a second brand, at its own address, with i
   const res = await page.goto("http://nobody.localhost:3998/sign-in");
   expect(res?.status()).toBeGreaterThanOrEqual(400);
 });
+
+test("the owner reads the app in German, and the shop's customers get Serbian", async ({ page, browser }) => {
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  await page.goto("/settings");
+  const panel = page.getByRole("region", { name: "Language" });
+  await panel.getByRole("button", { name: "Change" }).click();
+  const dialog = page.getByRole("dialog", { name: "Language" });
+  await dialog.getByLabel("Your language").selectOption("de");
+  await dialog.getByLabel("Your customers' language").selectOption("sr");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("navigation", { name: "Hauptmenü" }).first().getByRole("link", { name: "Kampagnen" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Einstellungen" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", "de");
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/language-german.png` });
+
+  // Someone who has not chosen gets their browser's language, here on the sign-in page.
+  const visitor = await browser.newContext({ locale: "sr-RS" });
+  const other = await visitor.newPage();
+  await other.goto(new URL("/sign-in", page.url()).toString());
+  await expect(other.locator("html")).toHaveAttribute("lang", "sr");
+  // CUSTOMER_CHECK
+  await visitor.close();
+
+  // Back as it was, for the tests that run after.
+  await page.goto("/settings");
+  await page.getByRole("region", { name: "Sprache" }).getByRole("button", { name: "Ändern" }).click();
+  const back = page.getByRole("dialog", { name: "Sprache" });
+  await back.getByLabel("Deine Sprache").selectOption("browser");
+  await back.getByLabel("Sprache deiner Kunden").selectOption("en");
+  await back.getByRole("button", { name: "Speichern" }).click();
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+});

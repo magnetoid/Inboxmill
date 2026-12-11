@@ -6,6 +6,7 @@ import { approve, decline, openApproval, requestApproval } from "@/lib/approvals
 import type { Actor } from "@/lib/audit";
 import { ServiceError } from "@/lib/connectors/http";
 import { noteState } from "@/lib/connectors/store";
+import { m, makeT, type T } from "@/lib/i18n/translate";
 import { currentProfile } from "./accounts";
 import { platformLabel } from "./platforms";
 import { errorCode, zernioAll, zernioCall, zernioConnection } from "./zernio";
@@ -25,7 +26,12 @@ const time = (s: string | null | undefined) => {
 type Row = Omit<typeof socialInbox.$inferInsert, "accountId">;
 type CommentRow = { id: string; message: string; createdTime: string; from: { name?: string | null; username?: string | null; isOwner?: boolean }; url?: string | null; replies?: CommentRow[] | null };
 
-const OUTDATED = "They wrote again, so this answer no longer fits.";
+/** Shown for a review without words. */
+export const REVIEW_WORDS = { positive: m("Recommends you."), negative: m("Does not recommend you.") };
+/** Starts the reason a kind could not be read, when the plan leaves it out. Zernio's own words follow. */
+export const PLAN_OFF = m("Your Zernio plan does not include this.");
+
+const OUTDATED = m("They wrote again, so this answer no longer fits.");
 /** An answer that waits for approval was written for what they said before. */
 async function dropSuggestions(itemId: string): Promise<void> {
   await db.transaction(async (tx) => {
@@ -47,7 +53,7 @@ export async function pollInbox(now: Date = new Date()): Promise<void> {
     } catch (e) {
       if (!(e instanceof ServiceError)) throw e;
       // 402 and 403: the plan leaves it out. Anything else may pass.
-      off[what] = e.status === 402 || e.status === 403 ? `Your Zernio plan does not include this. ${e.message}` : e.message;
+      off[what] = e.status === 402 || e.status === 403 ? `${PLAN_OFF} ${e.message}` : e.message;
     }
   };
   /** New rows come in as open. One seen before opens again only when `newer` and something was said since. */
@@ -101,7 +107,7 @@ export async function pollInbox(now: Date = new Date()): Promise<void> {
   await read("reviews", async () => {
     type Rev = { id: string; accountId: string; rating: number | null; recommendation: string | null; text: string | null; createdAt: string; reviewer: { name: string | null }; hasReply: boolean };
     for (const r of await zernioAll<Rev>("/reviews", { profileId, hasReply: "false" }, 2)) {
-      const words = r.text || (r.recommendation === "positive" ? "Recommends you." : r.recommendation === "negative" ? "Does not recommend you." : "");
+      const words = r.text || (r.recommendation === "positive" ? REVIEW_WORDS.positive : r.recommendation === "negative" ? REVIEW_WORDS.negative : "");
       await keep(r.accountId, { kind: "review", externalId: r.id, author: short(r.reviewer?.name, 200), text: short(words, 5000), rating: r.rating, receivedAt: time(r.createdAt) });
     }
   });
@@ -146,15 +152,16 @@ export async function setDone(id: string, done: boolean): Promise<void> {
   await db.update(socialInbox).set({ status: done ? "done" : "open" }).where(eq(socialInbox.id, id));
 }
 
-/** Why an item cannot be answered from here, or null when it can. */
-export const noReply = (i: InboxItem): string | null => (i.kind === "mention" && i.account.platform !== "instagram" ? `${platformLabel(i.account.platform)} does not let apps answer a mention.` : null);
+const english = makeT("en", {});
+/** Why an item cannot be answered from here, or null when it can. `t` gives it in the reader's language; agents get English. */
+export const noReply = (i: InboxItem, t: T = english): string | null => (i.kind === "mention" && i.account.platform !== "instagram" ? t("{platform} does not let apps answer a mention.", { platform: platformLabel(i.account.platform) }) : null);
 
-const UNSURE = "Zernio did not say whether this answer went out. Look at the channel before you try again.";
+const UNSURE = m("Zernio did not say whether this answer went out. Look at the channel before you try again.");
 
 async function deliver(replyId: string): Promise<R> {
   const [reply] = await db.select().from(socialReplies).where(eq(socialReplies.id, replyId));
   const item = reply && (await getItem(reply.itemId));
-  if (!reply || !item) return { ok: false, error: "This is gone." };
+  if (!reply || !item) return { ok: false, error: m("This is gone.") };
   const at = encodeURIComponent(item.externalId);
   const send = (path: string, json: object) => zernioCall(path, { method: "POST", json, idempotencyKey: reply.idempotencyKey, timeoutMs: 60_000 });
   try {
@@ -176,9 +183,9 @@ async function deliver(replyId: string): Promise<R> {
 }
 
 const checked = (item: InboxItem | null, text: string): R => {
-  if (!item) return { ok: false, error: "This is gone." };
-  if (!text.trim()) return { ok: false, error: "Write an answer." };
-  if (text.length > 4000) return { ok: false, error: "The answer is too long." };
+  if (!item) return { ok: false, error: m("This is gone.") };
+  if (!text.trim()) return { ok: false, error: m("Write an answer.") };
+  if (text.length > 4000) return { ok: false, error: m("The answer is too long.") };
   const no = noReply(item);
   return no ? { ok: false, error: no } : { ok: true };
 };
@@ -214,7 +221,7 @@ export async function requestReply(itemId: string, text: string, keyId: string):
 export async function approveReply(replyId: string, seenHash: string, actor: Actor): Promise<R> {
   const [row] = await db.select().from(socialReplies).where(eq(socialReplies.id, replyId));
   const [item, a] = await Promise.all([row ? getItem(row.itemId) : null, openApproval(REPLY_APPROVAL, replyId)]);
-  if (!row || !item || !a) return { ok: false, error: "This is no longer waiting." };
+  if (!row || !item || !a) return { ok: false, error: m("This is no longer waiting.") };
   let result: R = { ok: true };
   const r = await approve(a.id, {
     seenHash,
@@ -223,7 +230,7 @@ export async function approveReply(replyId: string, seenHash: string, actor: Act
     // Approved is approved. How the sending went is on the answer itself.
     apply: async () => {
       const taken = await db.update(socialReplies).set({ status: "sending" }).where(and(eq(socialReplies.id, replyId), eq(socialReplies.status, "awaiting_approval"))).returning({ id: socialReplies.id });
-      if (!taken.length) return { ok: false, error: "This is no longer waiting." };
+      if (!taken.length) return { ok: false, error: m("This is no longer waiting.") };
       result = await deliver(replyId);
       return { ok: true };
     },
@@ -234,7 +241,7 @@ export async function approveReply(replyId: string, seenHash: string, actor: Act
 export async function declineReply(replyId: string, reason: string, actor: Actor): Promise<R> {
   const a = await openApproval(REPLY_APPROVAL, replyId);
   const done = a && (await decline(a.id, reason, actor));
-  if (!done) return { ok: false, error: "This is no longer waiting." };
+  if (!done) return { ok: false, error: m("This is no longer waiting.") };
   await db.update(socialReplies).set({ status: "declined", error: done.reason }).where(and(eq(socialReplies.id, replyId), eq(socialReplies.status, "awaiting_approval")));
   return { ok: true };
 }
@@ -246,7 +253,7 @@ export async function recoverReplies(): Promise<void> {
 }
 
 export async function repliesOfRevokedKey(keyId: string, tx: Tx): Promise<void> {
-  await tx.update(socialReplies).set({ status: "declined", error: "The key that asked for this was revoked." }).where(and(eq(socialReplies.status, "awaiting_approval"), eq(socialReplies.createdByKeyId, keyId), inArray(socialReplies.id, tx.select({ id: approvals.subjectId }).from(approvals).where(and(eq(approvals.kind, REPLY_APPROVAL), eq(approvals.status, "pending"))))));
+  await tx.update(socialReplies).set({ status: "declined", error: m("The key that asked for this was revoked.") }).where(and(eq(socialReplies.status, "awaiting_approval"), eq(socialReplies.createdByKeyId, keyId), inArray(socialReplies.id, tx.select({ id: approvals.subjectId }).from(approvals).where(and(eq(approvals.kind, REPLY_APPROVAL), eq(approvals.status, "pending"))))));
 }
 
 /** A conversation's latest messages, read live. Oldest first. */

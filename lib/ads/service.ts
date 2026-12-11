@@ -14,6 +14,7 @@ import { enqueue, JOBS } from "@/lib/queue";
 import { googleClient } from "./google";
 import { metaClient } from "./meta";
 import { isPlatform, PLATFORMS, type AdsClient, type Platform } from "./types";
+import { m } from "@/lib/i18n/translate";
 
 export type AdAudience = typeof adAudiences.$inferSelect;
 type R = { ok: true } | { ok: false; error: string };
@@ -45,16 +46,16 @@ export const audienceHash = (a: AdAudience) => fingerprint(audienceSnapshot(a));
 
 export const audienceInput = z.object({
   platform: z.enum(["meta", "google"]),
-  name: z.string().trim().min(1, "Give the audience a name.").max(100),
-  savedFilterId: z.uuid("Choose a saved filter."),
+  name: z.string().trim().min(1, m("Give the audience a name.")).max(100),
+  savedFilterId: z.uuid(m("Choose a saved filter.")),
   /** The fingerprint of the saved filter as the owner's dialog showed it. */
   seenFilter: z.string().max(100).optional(),
   /** Google: the owner confirms the people agreed to ads and accepts the Customer Match terms. */
   confirmed: z.boolean().optional(),
 });
 
-const FILTER_CHANGED = "The saved filter changed after you opened this. Look at it again.";
-export const MUST_CONFIRM = "Confirm that these people agreed to ads from you and that you accept Google's Customer Match terms.";
+const FILTER_CHANGED = m("The saved filter changed after you opened this. Look at it again.");
+export const MUST_CONFIRM = m("Confirm that these people agreed to ads from you and that you accept Google's Customer Match terms.");
 
 type Made = { ok: true; id: string } | { ok: false; error: string };
 
@@ -64,9 +65,9 @@ export async function createAudience(raw: z.input<typeof audienceInput>, actor: 
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   const i = parsed.data;
   const acc = await adAccount(i.platform);
-  if (!acc) return { ok: false, error: `Connect ${PLATFORMS[i.platform].label} in Settings first.` };
+  if (!acc) return { ok: false, error: i.platform === "meta" ? m("Connect Meta (Facebook and Instagram) in Settings first.") : m("Connect Google Ads in Settings first.") };
   const saved = await getSavedFilter(i.savedFilterId);
-  if (!saved) return { ok: false, error: "That saved filter is gone." };
+  if (!saved) return { ok: false, error: m("That saved filter is gone.") };
   const values = { platform: i.platform, name: i.name, savedFilterId: saved.id, filter: saved.filter, account: acc.account };
   if (!keyId) {
     // The owner sends exactly the filter they were shown, and for Google says so for the people in it.
@@ -81,7 +82,7 @@ export async function createAudience(raw: z.input<typeof audienceInput>, actor: 
   const people = await countRecipients(saved.filter);
   return db.transaction(async (tx): Promise<Made> => {
     const [key] = await tx.select({ revokedAt: agentKeys.revokedAt }).from(agentKeys).where(eq(agentKeys.id, keyId)).for("share");
-    if (!key || key.revokedAt) return { ok: false, error: "This key was revoked." };
+    if (!key || key.revokedAt) return { ok: false, error: m("This key was revoked.") };
     const [a] = await tx.insert(adAudiences).values({ ...values, status: "awaiting_approval", createdByKeyId: keyId }).returning();
     await requestApproval({ kind: AUDIENCE_APPROVAL, subjectId: a.id, summary: `Send ${people} subscribed people from "${saved.name}" to ${PLATFORMS[i.platform].label} as "${i.name}"`, seen: audienceSnapshot(a), keyId }, tx);
     return { ok: true, id: a.id };
@@ -102,17 +103,17 @@ export async function queueSync(id: string): Promise<boolean> {
 /** The owner says yes to an agent's audience, as their screen showed it. */
 export async function approveAudience(id: string, seenHash: string, actor: Actor, confirmed = false): Promise<R> {
   const a = await getAudience(id);
-  if (a?.status !== "awaiting_approval") return { ok: false, error: "This is no longer waiting." };
+  if (a?.status !== "awaiting_approval") return { ok: false, error: m("This is no longer waiting.") };
   if (a.platform === "google" && !confirmed) return { ok: false, error: MUST_CONFIRM };
   const req = await openApproval(AUDIENCE_APPROVAL, id);
-  if (!req) return { ok: false, error: "This is no longer waiting." };
+  if (!req) return { ok: false, error: m("This is no longer waiting.") };
   const r = await approve(req.id, {
     seenHash,
     current: audienceSnapshot(a),
     actor,
     apply: async () => {
       const done = await db.update(adAudiences).set({ status: "active", confirmedAt: a.platform === "google" ? new Date() : null }).where(and(eq(adAudiences.id, id), eq(adAudiences.status, "awaiting_approval"))).returning({ id: adAudiences.id });
-      return done.length ? { ok: true } : { ok: false, error: "This is no longer waiting." };
+      return done.length ? { ok: true } : { ok: false, error: m("This is no longer waiting.") };
     },
   });
   if (!r.ok) return r;
@@ -123,15 +124,15 @@ export async function approveAudience(id: string, seenHash: string, actor: Actor
 
 export async function declineAudience(id: string, reason: string, actor: Actor): Promise<R> {
   const req = await openApproval(AUDIENCE_APPROVAL, id);
-  if (req && !(await decline(req.id, reason, actor))) return { ok: false, error: "This is no longer waiting." };
+  if (req && !(await decline(req.id, reason, actor))) return { ok: false, error: m("This is no longer waiting.") };
   const rows = await db.update(adAudiences).set({ status: "declined", lastError: reason.trim().slice(0, 500) || null }).where(and(eq(adAudiences.id, id), eq(adAudiences.status, "awaiting_approval"))).returning({ id: adAudiences.id });
-  return rows.length ? { ok: true } : { ok: false, error: "This is no longer waiting." };
+  return rows.length ? { ok: true } : { ok: false, error: m("This is no longer waiting.") };
 }
 
 /** Pausing stops the nightly syncs; the list stays as it is in the ad account. */
 export async function setPaused(id: string, paused: boolean, actor: Actor): Promise<R> {
   const rows = await db.update(adAudiences).set({ status: paused ? "paused" : "active" }).where(and(eq(adAudiences.id, id), eq(adAudiences.status, paused ? "active" : "paused"))).returning({ name: adAudiences.name });
-  if (!rows.length) return { ok: false, error: paused ? "This audience is not syncing." : "This audience is not paused." };
+  if (!rows.length) return { ok: false, error: paused ? m("This audience is not syncing.") : m("This audience is not paused.") };
   await recordAudit(actor, paused ? "ad_audience.paused" : "ad_audience.resumed", id, rows[0].name);
   if (!paused) await queueSync(id);
   return { ok: true };
@@ -140,12 +141,12 @@ export async function setPaused(id: string, paused: boolean, actor: Actor): Prom
 /** Takes the saved filter's new version, as the owner's screen showed it. The owner's own action: it changes who is sent. */
 export async function takeSavedFilter(id: string, seenFilter: string, actor: Actor): Promise<R> {
   const a = await getAudience(id);
-  if (!a || (a.status !== "active" && a.status !== "paused")) return { ok: false, error: "This audience cannot change now." };
+  if (!a || (a.status !== "active" && a.status !== "paused")) return { ok: false, error: m("This audience cannot change now.") };
   const saved = a.savedFilterId ? await getSavedFilter(a.savedFilterId) : null;
-  if (!saved) return { ok: false, error: "Its saved filter was deleted." };
+  if (!saved) return { ok: false, error: m("Its saved filter was deleted.") };
   if (seenFilter !== fingerprint(saved.filter)) return { ok: false, error: FILTER_CHANGED };
   const rows = await db.update(adAudiences).set({ filter: saved.filter }).where(and(eq(adAudiences.id, id), inArray(adAudiences.status, ["active", "paused"]))).returning({ id: adAudiences.id });
-  if (!rows.length) return { ok: false, error: "This audience cannot change now." };
+  if (!rows.length) return { ok: false, error: m("This audience cannot change now.") };
   await recordAudit(actor, "ad_audience.filter", id, `${a.name} now follows "${saved.name}" as it is`);
   if (a.status === "active") await queueSync(id);
   return { ok: true };
@@ -155,7 +156,7 @@ export async function takeSavedFilter(id: string, seenFilter: string, actor: Act
 export async function deleteAudience(id: string, actor: Actor): Promise<R> {
   // One that waits for approval is declined instead, so its request never points at nothing.
   const rows = await db.delete(adAudiences).where(and(eq(adAudiences.id, id), inArray(adAudiences.status, ["active", "paused", "declined"]))).returning({ name: adAudiences.name });
-  if (!rows.length) return { ok: false, error: "This audience is gone." };
+  if (!rows.length) return { ok: false, error: m("This audience is gone.") };
   await recordAudit(actor, "ad_audience.deleted", id, rows[0].name);
   return { ok: true };
 }
@@ -255,15 +256,15 @@ const chunks = <T,>(xs: T[], n: number): T[][] => Array.from({ length: Math.ceil
  */
 export async function syncAudience(id: string): Promise<R> {
   const a = await getAudience(id);
-  if (!a || a.status !== "active" || !isPlatform(a.platform)) return { ok: false, error: "This audience is not syncing." };
+  if (!a || a.status !== "active" || !isPlatform(a.platform)) return { ok: false, error: m("This audience is not syncing.") };
   if (a.platform === "google" && !a.confirmedAt) return { ok: false, error: MUST_CONFIRM };
   const fail = async (error: string): Promise<R> => {
     await db.update(adAudiences).set({ lastError: error.slice(0, 500) }).where(eq(adAudiences.id, id));
     return { ok: false, error };
   };
   const acc = await adAccount(a.platform);
-  if (!acc) return fail(`${PLATFORMS[a.platform].label} is not connected. Connect it in Settings.`);
-  if (acc.account !== a.account) return fail("A different ad account is connected now. Make the audience again for that account.");
+  if (!acc) return fail(a.platform === "meta" ? m("Meta (Facebook and Instagram) is not connected. Connect it in Settings.") : m("Google Ads is not connected. Connect it in Settings."));
+  if (acc.account !== a.account) return fail(m("A different ad account is connected now. Make the audience again for that account."));
   try {
     const client = (await clientFor(a.platform))!;
     let remoteId = a.remoteId;
@@ -320,7 +321,7 @@ export async function syncAudience(id: string): Promise<R> {
     await db.update(adAudiences).set({ syncedAt: new Date(), members, added: fresh.length, removed: gone.length, remote, lastError: null }).where(eq(adAudiences.id, id));
     return { ok: true };
   } catch (e) {
-    if (e instanceof Stopped) return { ok: false, error: "Paused or deleted during the sync." };
+    if (e instanceof Stopped) return { ok: false, error: m("Paused or deleted during the sync.") };
     if (e instanceof ServiceError) return fail(e.message);
     throw e;
   }
@@ -340,6 +341,6 @@ export async function recoverAudienceApprovals(): Promise<void> {
 export async function audiencesOfRevokedKey(keyId: string, tx: Tx): Promise<void> {
   await tx
     .update(adAudiences)
-    .set({ status: "declined", lastError: "The key that asked for this was revoked." })
+    .set({ status: "declined", lastError: m("The key that asked for this was revoked.") })
     .where(and(eq(adAudiences.status, "awaiting_approval"), inArray(adAudiences.id, tx.select({ id: approvals.subjectId }).from(approvals).where(and(eq(approvals.kind, AUDIENCE_APPROVAL), eq(approvals.requestedByKeyId, keyId), eq(approvals.status, "pending"))))));
 }

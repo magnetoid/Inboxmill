@@ -1,5 +1,7 @@
 // A discount code for one campaign or flow email: made in the shop once, when the owner starts the sending,
 // and shown to every recipient by {{coupon}}. One code for everyone, used once per customer.
+import type { Format } from "@/lib/format";
+import { m, makeT, type T } from "@/lib/i18n/translate";
 import { randomInt } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
@@ -9,9 +11,10 @@ import { shopConnector } from "@/lib/shop/connectors";
 import { ShopError } from "@/lib/shop/types";
 import { blocksOfB, campaignHtml, getCampaign, type Campaign } from "./service";
 
+/** Holds {{coupon}}, which is not a message format: lib/campaigns/messages.ts shows it translated. */
 export const NO_COUPON = "This email shows {{coupon}}, but has no discount code. Add one under Setup, or take {{coupon}} out.";
-export const NO_SHOP = "Connect a WooCommerce or Shopify shop first: the discount code is made in your shop.";
-export const NO_COUPONS_THERE = "Discount codes work with WooCommerce and Shopify shops for now.";
+export const NO_SHOP = m("Connect a WooCommerce or Shopify shop first: the discount code is made in your shop.");
+export const NO_COUPONS_THERE = m("Discount codes work with WooCommerce and Shopify shops for now.");
 const TAG = /\{\{\s*coupon\s*(\|[^}]*)?\}\}/;
 const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -29,7 +32,15 @@ export function makeCode(name: string): string {
   return `${head}${pick(4 - head.length)}-${pick(6)}`;
 }
 
-export const describeCoupon = (c: CouponSettings, flow = false) => `${c.type === "percent" ? `${c.amount}%` : c.amount.toFixed(2)} off${flow ? "" : `, valid ${c.days} ${c.days === 1 ? "day" : "days"}`}`;
+const EN = makeT("en", {});
+/** English unless a `t` is given. With `f` the amount follows the reader's language. */
+export const describeCoupon = (c: CouponSettings, flow = false, t: T = EN, f?: Format) => {
+  const amount =
+    c.type === "percent"
+      ? f ? f.number(c.amount / 100, { style: "percent", maximumFractionDigits: 2 }) : `${c.amount}%`
+      : f ? f.number(c.amount, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }) : c.amount.toFixed(2);
+  return flow ? t("{amount} off", { amount }) : t("{amount} off, valid {days, plural, one {# day} other {# days}}", { amount, days: c.days });
+};
 
 /**
  * Makes the email's discount code in the shop, unless it has one already. Called only for the owner's own yes:

@@ -8,47 +8,49 @@ import { ThemeFields } from "../campaigns/[id]/edit/inspector";
 import { Dialog } from "../forms/forms-client";
 import { primary, quiet } from "../forms/styles";
 import { saveBrandAction } from "./brand-actions";
+import { useT } from "@/components/i18n";
 
 export function BrandPanel({ brand }: { brand: Brand }) {
+  const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [v, setV] = useState(brand);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
-  const t = resolveTheme(brand.theme);
+  const theme = resolveTheme(brand.theme);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 p-5">
       <div className="flex items-center gap-3 text-[13.5px]">
-        {brand.logo && <img src={brand.logo} alt="Your logo" className="h-8 max-w-32 object-contain" />}
+        {brand.logo && <img src={brand.logo} alt={t("Your logo")} className="h-8 max-w-32 object-contain" />}
         <span className="flex gap-1" aria-hidden>
-          {[t.accent, t.ink, t.background].map((c) => (
+          {[theme.accent, theme.ink, theme.background].map((c) => (
             <span key={c} className="h-6 w-6 rounded-full border border-line" style={{ background: c }} />
           ))}
         </span>
-        <span className="text-muted">{brand.footer ? "Used in every email you design here." : "Add your postal address: many countries ask for it in every email."}</span>
+        <span className="text-muted">{brand.footer ? t("Used in every email you design here.") : t("Add your postal address: many countries ask for it in every email.")}</span>
       </div>
       <button className={quiet} onClick={() => (setV(brand), setOpen(true))}>
-        Change the brand
+        {t("Change the brand")}
       </button>
       {open && (
-        <Dialog label="Brand" title="Brand" onClose={() => setOpen(false)}>
+        <Dialog label={t("Brand")} title={t("Brand")} onClose={() => setOpen(false)}>
           <ThemeFields value={v.theme} base={resolveTheme()} onChange={(theme) => setV({ ...v, theme })} />
           <div className="flex items-center gap-3">
             {v.logo && <img src={v.logo} alt="" className="h-10 max-w-40 object-contain" />}
             <button type="button" className={quiet} onClick={() => setPicking(true)}>
-              Choose a logo
+              {t("Choose a logo")}
             </button>
             {v.logo && (
               <button type="button" className={quiet} onClick={() => setV({ ...v, logo: "" })}>
-                Remove
+                {t("Remove")}
               </button>
             )}
           </div>
           <label className="block text-[13px] font-medium">
-            Business name and address
+            {t("Business name and address")}
             <textarea rows={3} maxLength={1000} className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px]" value={v.footer} onChange={(e) => setV({ ...v, footer: e.target.value })} />
-            <span className="block text-xs font-normal text-muted">Under every email.</span>
+            <span className="block text-xs font-normal text-muted">{t("Under every email.")}</span>
           </label>
           <button
             className={primary}
@@ -56,13 +58,13 @@ export function BrandPanel({ brand }: { brand: Brand }) {
             onClick={() =>
               start(async () => {
                 const r = await saveBrandAction(v);
-                if ("error" in r) return setError(r.error);
+                if ("error" in r) return setError(t(r.error));
                 setOpen(false);
                 router.refresh();
               })
             }
           >
-            Save
+            {t("Save")}
           </button>
           {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
         </Dialog>

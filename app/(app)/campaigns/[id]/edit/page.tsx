@@ -10,9 +10,11 @@ import { Editor } from "./editor";
 import { listTopics } from "@/lib/contacts/topics";
 import { getShop } from "@/lib/shop/connection";
 import { shopConnector } from "@/lib/shop/connectors";
+import { getT } from "@/lib/i18n/server";
 
 export default async function EditCampaign({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ step?: string }> }) {
   const owner = await requireUser("view");
+  const t = await getT();
   const { id } = await params;
   const { step } = await searchParams;
   const c = await getCampaign(id).catch(() => null);
@@ -24,12 +26,12 @@ export default async function EditCampaign({ params, searchParams }: { params: P
     <>
       {c.declineReason && (
         <p role="status" className="mb-4 rounded-xl bg-wheat-soft px-4 py-3 text-[13px]">
-          <span className="font-semibold">You declined a send request for this campaign.</span> {c.declineReason}
+          <span className="font-semibold">{t("You declined a send request for this campaign.")}</span> {c.declineReason}
         </p>
       )}
     <Editor
       campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: (c.filter as never) ?? null, topicId: c.topicId, channel: (c.channel as "email" | "sms" | "whatsapp"), text: c.text, abTest: c.abTest, coupon: c.coupon ?? null, couponCode: c.couponCode ?? null, sendTime: c.sendTime as SendTime, sendHour: c.sendHour, ignoreLimit: c.ignoreLimit, resendOf: c.resendOf, holdoutPercent: c.holdoutPercent, side: "a" }}
-      resendName={c.resendOf ? ((await getCampaign(c.resendOf))?.name ?? "a deleted campaign") : null}
+      resendName={c.resendOf ? ((await getCampaign(c.resendOf))?.name ?? t("a deleted campaign")) : null}
       limitHours={rules.limitHours}
       savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
       fields={fields}

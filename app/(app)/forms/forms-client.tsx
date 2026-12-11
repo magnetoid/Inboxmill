@@ -5,16 +5,18 @@ import { useRouter } from "next/navigation";
 import { Code2, Copy, Plus, X } from "lucide-react";
 import { field, primary, quiet } from "./styles";
 import { addSiteAction, createFormAction, removeSiteAction } from "./actions";
+import { useFormat, useT } from "@/components/i18n";
+import { m } from "@/lib/i18n/translate";
 
 export { field, primary, quiet };
 
-export const KIND_LABEL: Record<string, string> = { popup: "Popup", slide_in: "Slide-in", bar: "Bar", embedded: "Embedded", stock: "Back in stock" };
+export const KIND_LABEL: Record<string, string> = { popup: m("Popup"), slide_in: m("Slide-in"), bar: m("Bar"), embedded: m("Embedded"), stock: m("Back in stock") };
 const KIND_HELP: Record<string, string> = {
-  popup: "Opens in the middle of the page, over everything else.",
-  slide_in: "A small box that slides into the bottom corner.",
-  bar: "A strip along the bottom of the page.",
-  embedded: "Sits inside the page where you place it, for example in the footer.",
-  stock: "On your product page, shown only while the product is sold out. Pair it with a “back in stock” flow.",
+  popup: m("Opens in the middle of the page, over everything else."),
+  slide_in: m("A small box that slides into the bottom corner."),
+  bar: m("A strip along the bottom of the page."),
+  embedded: m("Sits inside the page where you place it, for example in the footer."),
+  stock: m("On your product page, shown only while the product is sold out. Pair it with a “back in stock” flow."),
 };
 
 export function Dialog({ label, title, onClose, wide, children }: { label: string; title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {
@@ -23,12 +25,13 @@ export function Dialog({ label, title, onClose, wide, children }: { label: strin
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
+  const t = useT();
   return (
     <div className="fixed inset-0 z-20 grid place-items-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={label} onClick={(e) => e.stopPropagation()} className={`w-full ${wide ? "max-w-2xl" : "max-w-lg"} space-y-4 rounded-2xl bg-surface p-6 shadow-xl`}>
         <div className="flex items-center justify-between">
           <h2 className="font-display text-xl font-semibold">{title}</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-mist">
+          <button type="button" aria-label={t("Close")} onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-mist">
             <X size={16} />
           </button>
         </div>
@@ -39,6 +42,7 @@ export function Dialog({ label, title, onClose, wide, children }: { label: strin
 }
 
 export function NewFormButton() {
+  const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [pending, start] = useTransition();
@@ -46,10 +50,10 @@ export function NewFormButton() {
   return (
     <>
       <button onClick={() => setOpen(true)} className={primary}>
-        <Plus size={15} /> New form
+        <Plus size={15} /> {t("New form")}
       </button>
       {open && (
-        <Dialog label="New form" title="New form" onClose={() => setOpen(false)}>
+        <Dialog label={t("New form")} title={t("New form")} onClose={() => setOpen(false)}>
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -63,26 +67,26 @@ export function NewFormButton() {
             }}
           >
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">Name</span>
-              <input name="name" autoFocus placeholder="Welcome popup" className={field} />
-              <span className="mt-1 block text-xs text-muted">Only you see this name.</span>
+              <span className="mb-1 block text-[13px] font-medium">{t("Name")}</span>
+              <input name="name" autoFocus placeholder={t("Welcome popup")} className={field} />
+              <span className="mt-1 block text-xs text-muted">{t("Only you see this name.")}</span>
             </label>
             <fieldset className="space-y-2">
-              <legend className="mb-1 text-[13px] font-medium">Kind</legend>
+              <legend className="mb-1 text-[13px] font-medium">{t("Kind")}</legend>
               {Object.keys(KIND_LABEL).map((k, i) => (
                 <label key={k} className="flex items-start gap-2 text-[13px]">
                   <input type="radio" name="kind" value={k} defaultChecked={i === 0} className="mt-0.5 accent-blue" />
                   <span>
-                    <span className="font-medium">{KIND_LABEL[k]}</span>
-                    <span className="block text-xs text-muted">{KIND_HELP[k]}</span>
+                    <span className="font-medium">{t(KIND_LABEL[k])}</span>
+                    <span className="block text-xs text-muted">{t(KIND_HELP[k])}</span>
                   </span>
                 </label>
               ))}
             </fieldset>
             {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
             <div className="flex gap-2">
-              <button disabled={pending} className={primary}>{pending ? "Creating" : "Create and edit"}</button>
-              <button type="button" onClick={() => setOpen(false)} className={quiet}>Cancel</button>
+              <button disabled={pending} className={primary}>{pending ? t("Creating") : t("Create and edit")}</button>
+              <button type="button" onClick={() => setOpen(false)} className={quiet}>{t("Cancel")}</button>
             </div>
           </form>
         </Dialog>
@@ -92,6 +96,7 @@ export function NewFormButton() {
 }
 
 export function CopyBox({ label, text }: { label: string; text: string }) {
+  const t = useT();
   const [copied, setCopied] = useState(false);
   return (
     <div>
@@ -103,7 +108,7 @@ export function CopyBox({ label, text }: { label: string; text: string }) {
           className={quiet}
           onClick={() => navigator.clipboard?.writeText(text).then(() => (setCopied(true), setTimeout(() => setCopied(false), 2000)))}
         >
-          <Copy size={14} /> {copied ? "Copied" : "Copy"}
+          <Copy size={14} /> {copied ? t("Copied") : t("Copy")}
         </button>
       </div>
     </div>
@@ -111,6 +116,7 @@ export function CopyBox({ label, text }: { label: string; text: string }) {
 }
 
 function Sites({ sites }: { sites: string[] }) {
+  const t = useT();
   const router = useRouter();
   const [address, setAddress] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -124,15 +130,15 @@ function Sites({ sites }: { sites: string[] }) {
     });
   return (
     <div className="rounded-xl bg-mist p-4 text-[13px]">
-      <p className="font-semibold">Your shop's address</p>
-      <p className="mt-1 text-muted">Inboxmill records activity only from the sites you name here. Links in your emails tell only these sites who clicked.</p>
+      <p className="font-semibold">{t("Your shop's address")}</p>
+      <p className="mt-1 text-muted">{t("Inboxmill records activity only from the sites you name here. Links in your emails tell only these sites who clicked.")}</p>
       {sites.length > 0 && (
         <ul className="mt-3 space-y-1.5">
           {sites.map((h) => (
             <li key={h} className="flex items-center justify-between gap-3 rounded-lg bg-surface px-3 py-1.5">
               <span className="truncate font-medium">{h}</span>
-              <button type="button" disabled={busy} onClick={() => run(() => removeSiteAction(h))} className="text-muted hover:text-stamp" aria-label={`Remove ${h}`}>
-                Remove
+              <button type="button" disabled={busy} onClick={() => run(() => removeSiteAction(h))} className="text-muted hover:text-stamp" aria-label={t("Remove {site}", { site: h })}>
+                {t("Remove")}
               </button>
             </li>
           ))}
@@ -145,51 +151,58 @@ function Sites({ sites }: { sites: string[] }) {
           run(() => addSiteAction(address));
         }}
       >
-        <input aria-label="Site address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="shop.example.com" className={field} />
+        <input aria-label={t("Site address")} value={address} onChange={(e) => setAddress(e.target.value)} placeholder={t("shop.example.com")} className={field} />
         <button type="submit" disabled={busy || !address.trim()} className={`${quiet} shrink-0 bg-surface`}>
-          Add site
+          {t("Add site")}
         </button>
       </form>
       {error && <p className="mt-2 text-stamp">{error}</p>}
-      {!sites.length && !error && <p className="mt-2 text-muted">Until you add a site, forms still show but no activity is recorded.</p>}
+      {!sites.length && !error && <p className="mt-2 text-muted">{t("Until you add a site, forms still show but no activity is recorded.")}</p>}
     </div>
   );
 }
 
-export function InstallButton({ appUrl, seen, sites, label = "Add to your site" }: { appUrl: string; seen: { hosts: string[]; last: string | null }; sites: string[]; label?: string }) {
+export function InstallButton({ appUrl, seen, sites, label }: { appUrl: string; seen: { hosts: string[]; last: string | null }; sites: string[]; label?: string }) {
+  const t = useT();
+  const f = useFormat();
   const [open, setOpen] = useState(false);
   const tag = `<script async src="${appUrl}/s.js"></script>`;
   return (
     <>
       <button onClick={() => setOpen(true)} className={quiet}>
-        <Code2 size={15} /> {label}
+        <Code2 size={15} /> {label ?? t("Add to your site")}
       </button>
       {open && (
-        <Dialog label="Add to your site" title="Add Inboxmill to your site" onClose={() => setOpen(false)} wide>
-          <p className="text-[13px] text-muted">Paste this once into every page of your shop, just before the closing body tag. It shows your live forms and records what visitors look at.</p>
-          <CopyBox label="The script" text={tag} />
+        <Dialog label={t("Add to your site")} title={t("Add Inboxmill to your site")} onClose={() => setOpen(false)} wide>
+          <p className="text-[13px] text-muted">{t("Paste this once into every page of your shop, just before the closing body tag. It shows your live forms and records what visitors look at.")}</p>
+          <CopyBox label={t("The script")} text={tag} />
           <Sites sites={sites} />
           <div className="rounded-xl bg-mist p-4 text-[13px]">
-            <p className="font-semibold">Cookies and consent</p>
+            <p className="font-semibold">{t("Cookies and consent")}</p>
             <p className="mt-1 text-muted">
-              Forms show straight away. Recording what a visitor looks at uses a cookie, so it starts only after your cookie banner tells Inboxmill the visitor agreed:
+              {t("Forms show straight away. Recording what a visitor looks at uses a cookie, so it starts only after your cookie banner tells Inboxmill the visitor agreed:")}
             </p>
             <div className="mt-3">
-              <CopyBox label="Call this when the visitor agrees" text={`window.inboxmill = window.inboxmill || [];\nwindow.inboxmill.push(["consent", true]);`} />
+              <CopyBox label={t("Call this when the visitor agrees")} text={`window.inboxmill = window.inboxmill || [];\nwindow.inboxmill.push(["consent", true]);`} />
             </div>
-            <p className="mt-3 text-muted">If your shop needs no consent for this, use this tag instead and recording starts at once:</p>
+            <p className="mt-3 text-muted">{t("If your shop needs no consent for this, use this tag instead and recording starts at once:")}</p>
             <div className="mt-2">
-              <CopyBox label="Script without waiting for consent" text={`<script async src="${appUrl}/s.js" data-consent="granted"></script>`} />
+              <CopyBox label={t("Script without waiting for consent")} text={`<script async src="${appUrl}/s.js" data-consent="granted"></script>`} />
             </div>
           </div>
           <p className="text-[13px]">
             {seen.hosts.length ? (
               <>
-                <span className="font-semibold text-leaf">Recording works.</span> Seen on {seen.hosts.join(", ")}
-                {seen.last ? `, last activity ${new Date(seen.last).toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}.
+                {seen.last
+                  ? t.rich("<b>Recording works.</b> Seen on {hosts}, last activity {when}.", {
+                      hosts: seen.hosts.join(", "),
+                      when: f.dateTime(seen.last, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+                      b: (c) => <span className="font-semibold text-leaf">{c}</span>,
+                    })
+                  : t.rich("<b>Recording works.</b> Seen on {hosts}.", { hosts: seen.hosts.join(", "), b: (c) => <span className="font-semibold text-leaf">{c}</span> })}
               </>
             ) : (
-              <span className="text-muted">No activity has arrived from your sites yet. It shows here once a visitor has agreed to cookies.</span>
+              <span className="text-muted">{t("No activity has arrived from your sites yet. It shows here once a visitor has agreed to cookies.")}</span>
             )}
           </p>
         </Dialog>

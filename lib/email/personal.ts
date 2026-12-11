@@ -6,6 +6,7 @@ import { filterToSql } from "@/lib/contacts/filter";
 import { describeFilter, type Filter } from "@/lib/contacts/filter-types";
 import type { ProductFinder, Shown, Who } from "@/lib/shop/personal";
 import { isHttpUrl, type Block, type Leaf, type ProductSource } from "./blocks";
+import { m, makeT, type T } from "@/lib/i18n/translate";
 
 type Products = Extract<Leaf, { type: "products" }>;
 const every = (blocks: Block[]): Block[] => blocks.flatMap((b) => (b.type === "columns" ? [b, ...b.columns.flat()] : [b]));
@@ -14,18 +15,19 @@ const every = (blocks: Block[]): Block[] => blocks.flatMap((b) => (b.type === "c
 export const isPersonal = (blocks: Block[]) => every(blocks).some((b) => b.type === "products" || b.showTo);
 
 export const SOURCE_WORDS: Record<ProductSource, string> = {
-  cart: "what they left in their cart",
-  subject: "the product the flow is about",
-  for_you: "picks for them, from what they bought and looked at",
-  viewed: "what they looked at lately",
-  best_sellers: "best sellers they do not have yet",
-  newest: "new products they do not have yet",
+  cart: m("what they left in their cart"),
+  subject: m("the product the flow is about"),
+  for_you: m("picks for them, from what they bought and looked at"),
+  viewed: m("what they looked at lately"),
+  best_sellers: m("best sellers they do not have yet"),
+  newest: m("new products they do not have yet"),
 };
-/** What the preview cannot show, in words, for whoever approves the email. */
-export function describePersonal(blocks: Block[]): string[] {
+const ENGLISH = makeT("en", {});
+/** What the preview cannot show, in words, for whoever approves the email. In English unless given the reader's `t`. */
+export function describePersonal(blocks: Block[], t: T = ENGLISH): string[] {
   return every(blocks).flatMap((b) => [
-    ...(b.type === "products" ? [`Up to ${b.max} ${b.max === 1 ? "product" : "products"}, different for each person: ${SOURCE_WORDS[b.source]}.`] : []),
-    ...(b.showTo ? [`One ${b.type === "products" ? "products" : b.type} block goes only to “${b.showTo.name}”. ${describeFilter(b.showTo.filter)}.`] : []),
+    ...(b.type === "products" ? [t("Up to {n, plural, one {# product} other {# products}}, different for each person: {source}.", { n: b.max, source: t(SOURCE_WORDS[b.source]) })] : []),
+    ...(b.showTo ? [t("One {type} block goes only to “{name}”. {filter}.", { type: b.type, name: b.showTo.name, filter: describeFilter(b.showTo.filter) })] : []),
   ]);
 }
 

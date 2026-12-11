@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, RefreshCw } from "lucide-react";
+import { useT } from "@/components/i18n";
 import { Badge } from "@/components/ui";
 import { PLATFORMS, platformLabel } from "@/lib/social/platforms";
 import { Dialog, field, primary, quiet } from "../forms/forms-client";
@@ -19,6 +20,7 @@ const ErrorLine = ({ error }: { error: string | null }) =>
   );
 
 export function ConnectChannel() {
+  const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [platform, setPlatform] = useState("instagram");
@@ -36,10 +38,10 @@ export function ConnectChannel() {
   return (
     <>
       <button className={quiet} onClick={() => setOpen(true)}>
-        <Plus size={15} /> Connect a channel
+        <Plus size={15} /> {t("Connect a channel")}
       </button>
       {open && (
-        <Dialog label="Connect a channel" title="Connect a channel" onClose={() => setOpen(false)}>
+        <Dialog label={t("Connect a channel")} title={t("Connect a channel")} onClose={() => setOpen(false)}>
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -57,7 +59,7 @@ export function ConnectChannel() {
             }}
           >
             <label className="block text-[13px] font-medium">
-              Network
+              {t("Network")}
               <select className={`${field} mt-1`} value={platform} onChange={(e) => setPlatform(e.target.value)}>
                 {Object.entries(PLATFORMS).map(([id, p]) => (
                   <option key={id} value={id}>
@@ -66,17 +68,17 @@ export function ConnectChannel() {
                 ))}
               </select>
             </label>
-            {kind === "login" && <p className="text-[13px] text-muted">You log in on {platformLabel(platform)} and come back here.</p>}
+            {kind === "login" && <p className="text-[13px] text-muted">{t("You log in on {platform} and come back here.", { platform: platformLabel(platform) })}</p>}
             {kind === "bluesky" && (
               <>
-                {input("identifier", "Handle", "For example yourshop.bsky.social.")}
-                {input("appPassword", "App password", "Make one in Bluesky under Settings, App passwords. It goes to Zernio and is not kept here.", true)}
+                {input("identifier", t("Handle"), t("For example yourshop.bsky.social."))}
+                {input("appPassword", t("App password"), t("Make one in Bluesky under Settings, App passwords. It goes to Zernio and is not kept here."), true)}
               </>
             )}
-            {kind === "telegram" && input("chatId", "Channel", "The @name of your channel. Make the Zernio bot an admin of it first.")}
+            {kind === "telegram" && input("chatId", t("Channel"), t("The @name of your channel. Make the Zernio bot an admin of it first."))}
             <ErrorLine error={error} />
             <button className={primary} disabled={pending}>
-              {pending ? "Connecting" : "Continue"}
+              {pending ? t("Connecting") : t("Continue")}
             </button>
           </form>
         </Dialog>
@@ -87,13 +89,14 @@ export function ConnectChannel() {
 
 /** After a login that reaches several pages: which ones? */
 export function ChoosePages({ options }: { options: Option[] }) {
+  const t = useT();
   const router = useRouter();
   const [picked, setPicked] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const close = () => router.replace("/social");
   return (
-    <Dialog label="Choose pages" title="Which ones should Inboxmill post to?" onClose={close}>
+    <Dialog label={t("Choose pages")} title={t("Which ones should Inboxmill post to?")} onClose={close}>
       <ul className="max-h-[50vh] space-y-1 overflow-y-auto">
         {options.map((o) => (
           <li key={o.id}>
@@ -120,13 +123,14 @@ export function ChoosePages({ options }: { options: Option[] }) {
           })
         }
       >
-        {pending ? "Connecting" : "Connect"}
+        {pending ? t("Connecting") : t("Connect")}
       </button>
     </Dialog>
   );
 }
 
 export function Channels({ channels, profiles, profileId }: { channels: ChannelView[]; profiles: { id: string; name: string }[]; profileId: string | null }) {
+  const t = useT();
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -138,7 +142,7 @@ export function Channels({ channels, profiles, profileId }: { channels: ChannelV
     });
   return (
     <div className="space-y-3">
-      {channels.length === 0 && <p className="text-[13px] text-muted">No channels yet. Connect the first one.</p>}
+      {channels.length === 0 && <p className="text-[13px] text-muted">{t("No channels yet. Connect the first one.")}</p>}
       <ul className="divide-y divide-line">
         {channels.map((c) => (
           <li key={c.id} className="flex items-center justify-between gap-3 py-2">
@@ -150,9 +154,9 @@ export function Channels({ channels, profiles, profileId }: { channels: ChannelV
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-2">
-              {c.status === "reconnect" && <Badge tone="wheat">Log in again</Badge>}
-              <button className="text-xs font-medium text-muted hover:text-ink" disabled={pending} aria-label={`${c.hidden ? "Use" : "Hide"} ${c.name}`} onClick={() => run(() => hideChannelAction(c.id, !c.hidden))}>
-                {c.hidden ? "Use" : "Hide"}
+              {c.status === "reconnect" && <Badge tone="wheat">{t("Log in again")}</Badge>}
+              <button className="text-xs font-medium text-muted hover:text-ink" disabled={pending} aria-label={c.hidden ? t("Use {name}", { name: c.name }) : t("Hide {name}", { name: c.name })} onClick={() => run(() => hideChannelAction(c.id, !c.hidden))}>
+                {c.hidden ? t("Use") : t("Hide")}
               </button>
             </span>
           </li>
@@ -160,7 +164,7 @@ export function Channels({ channels, profiles, profileId }: { channels: ChannelV
       </ul>
       {profiles.length > 1 && (
         <label className="block text-[13px] font-medium">
-          Zernio profile
+          {t("Zernio profile")}
           <select className={`${field} mt-1`} value={profileId ?? ""} disabled={pending} onChange={(e) => run(() => chooseProfileAction(e.target.value))}>
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>
@@ -168,14 +172,14 @@ export function Channels({ channels, profiles, profileId }: { channels: ChannelV
               </option>
             ))}
           </select>
-          <span className="mt-1 block text-xs font-normal text-muted">Only the channels of this profile are used here.</span>
+          <span className="mt-1 block text-xs font-normal text-muted">{t("Only the channels of this profile are used here.")}</span>
         </label>
       )}
       <ErrorLine error={error} />
       <div className="flex flex-wrap gap-2">
         <ConnectChannel />
         <button className={quiet} disabled={pending} onClick={() => run(refreshChannelsAction)}>
-          <RefreshCw size={14} /> {pending ? "Checking" : "Check again"}
+          <RefreshCw size={14} /> {pending ? t("Checking") : t("Check again")}
         </button>
       </div>
     </div>

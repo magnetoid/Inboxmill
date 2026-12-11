@@ -2,21 +2,27 @@
 import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useState } from "react";
+import { useT } from "@/components/i18n";
 import { Dialog } from "../../forms/forms-client";
 import { field, primary, quiet } from "../../forms/styles";
 import { confirmBoostAction, dropBoostAction, prepareBoostAction, stopBoostAction } from "../actions";
 import { useRun } from "../run";
 
+/** Examples in the boost form: codes and addresses, the same in every language. */
+const WEB = "https://";
+const CODES = "IE, DE";
+
 function ConfirmBoostInner({ id, seenHash, most }: { id: string; seenHash: string; most: string }) {
+  const t = useT();
   const { run, pending, line } = useRun();
   return (
     <div className="mt-4">
       <div className="flex flex-wrap gap-2">
         <button className={primary} disabled={pending} onClick={() => run(() => confirmBoostAction(id, seenHash))}>
-          {pending ? "Working" : `Start and spend up to ${most}`}
+          {pending ? t("Working") : t("Start and spend up to {most}", { most })}
         </button>
         <button className={quiet} disabled={pending} onClick={() => run(() => dropBoostAction(id, ""))}>
-          Do not start
+          {t("Do not start")}
         </button>
       </div>
       {line}
@@ -25,11 +31,12 @@ function ConfirmBoostInner({ id, seenHash, most }: { id: string; seenHash: strin
 }
 
 function StopBoostInner({ id }: { id: string }) {
+  const t = useT();
   const { run, pending, line } = useRun();
   return (
     <div className="mt-4">
       <button className={quiet} disabled={pending} onClick={() => run(() => stopBoostAction(id))}>
-        Stop spending
+        {t("Stop spending")}
       </button>
       {line}
     </div>
@@ -38,6 +45,7 @@ function StopBoostInner({ id }: { id: string }) {
 
 /** Sets up a boost. Meta checks it; nothing is spent until it is started on the page. */
 export function BoostButton({ targetId, accounts, goals, link }: { targetId: string; accounts: { id: string; name: string; currency: string }[]; goals: Record<string, string>; link: string }) {
+  const t = useT();
   const { run, pending, line } = useRun();
   const [open, setOpen] = useState(false);
   const [v, setV] = useState({ adAccountId: accounts[0]?.id ?? "", budget: "20", days: "5", goal: "engagement", linkUrl: link, countries: "", ageMin: "18", ageMax: "65", payer: "" });
@@ -52,10 +60,10 @@ export function BoostButton({ targetId, accounts, goals, link }: { targetId: str
   return (
     <>
       <button className={quiet} onClick={() => setOpen(true)}>
-        Boost
+        {t("Boost")}
       </button>
       {open && (
-        <Dialog label="Boost this post" title="Boost this post" onClose={() => setOpen(false)}>
+        <Dialog label={t("Boost this post")} title={t("Boost this post")} onClose={() => setOpen(false)}>
           <form
             className="space-y-3"
             onSubmit={(e) => {
@@ -64,7 +72,7 @@ export function BoostButton({ targetId, accounts, goals, link }: { targetId: str
             }}
           >
             <label className={label}>
-              Pay from
+              {t("Pay from")}
               <select {...bind("adAccountId")}>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -75,52 +83,52 @@ export function BoostButton({ targetId, accounts, goals, link }: { targetId: str
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className={label}>
-                Most to spend in all, {currency}
+                {t("Most to spend in all, {currency}", { currency })}
                 <input type="number" min={1} step="0.01" {...bind("budget")} />
               </label>
               <label className={label}>
-                Days
+                {t("Days")}
                 <input type="number" min={1} max={60} {...bind("days")} />
               </label>
             </div>
             <label className={label}>
-              Goal
+              {t("Goal")}
               <select {...bind("goal")}>
                 {Object.entries(goals).map(([k, name]) => (
                   <option key={k} value={k}>
-                    {name}
+                    {t(name)}
                   </option>
                 ))}
               </select>
             </label>
             <label className={label}>
-              Link
-              <input type="url" placeholder="https://" {...bind("linkUrl")} />
+              {t("Link")}
+              <input type="url" placeholder={WEB} {...bind("linkUrl")} />
             </label>
             <label className={label}>
-              Countries
-              <input placeholder="IE, DE" {...bind("countries")} />
-              <span className="block text-xs font-normal text-muted">Two-letter codes.</span>
+              {t("Countries")}
+              <input placeholder={CODES} {...bind("countries")} />
+              <span className="block text-xs font-normal text-muted">{t("Two-letter codes.")}</span>
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className={label}>
-                Youngest age
+                {t("Youngest age")}
                 <input type="number" min={18} max={65} {...bind("ageMin")} />
               </label>
               <label className={label}>
-                Oldest age
+                {t("Oldest age")}
                 <input type="number" min={18} max={65} {...bind("ageMax")} />
               </label>
             </div>
             <label className={label}>
-              Business that pays
+              {t("Business that pays")}
               <input maxLength={100} {...bind("payer")} />
-              <span className="block text-xs font-normal text-muted">Shown with the ad in Europe.</span>
+              <span className="block text-xs font-normal text-muted">{t("Shown with the ad in Europe.")}</span>
             </label>
             <button className={primary} disabled={pending}>
-              {pending ? "Checking" : "Check with Meta"}
+              {pending ? t("Checking") : t("Check with Meta")}
             </button>
-            <p className="text-xs text-muted">Nothing is spent yet. You see the figures once more before it starts.</p>
+            <p className="text-xs text-muted">{t("Nothing is spent yet. You see the figures once more before it starts.")}</p>
             {line}
           </form>
         </Dialog>
@@ -130,7 +138,8 @@ export function BoostButton({ targetId, accounts, goals, link }: { targetId: str
 }
 
 export function ConfirmBoost(props: Parameters<typeof ConfirmBoostInner>[0]) {
-  return useCan("send") ? <ConfirmBoostInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY}</p>;
+  const t = useT();
+  return useCan("send") ? <ConfirmBoostInner {...props} /> : <p className="text-[13px] text-muted">{t(SEND_ONLY)}</p>;
 }
 
 export function StopBoost(props: Parameters<typeof StopBoostInner>[0]) {

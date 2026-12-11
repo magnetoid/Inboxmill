@@ -1,3 +1,5 @@
+import { m, type T } from "@/lib/i18n/translate";
+
 /**
  * The script a shop adds to its site. Plain JavaScript, no dependencies, written to run in old browsers too.
  * Rules it keeps: it never throws into the page, it writes the owner's text with textContent only (never as HTML),
@@ -23,6 +25,10 @@ const BODY = String.raw`
   var soldOut = false;
 
   function noop() {}
+  // The built-in words, in the shop's customer language when the server sent them (WORDS); English otherwise.
+  function w(english) {
+    return (WORDS && WORDS[english]) || english;
+  }
   function store(key, value) {
     try {
       if (value === undefined) return window.localStorage.getItem(key);
@@ -352,7 +358,7 @@ const BODY = String.raw`
       if (kind === "popup") box.setAttribute("aria-modal", "true");
       var x = el("button", "x", "×");
       x.type = "button";
-      x.setAttribute("aria-label", "Close");
+      x.setAttribute("aria-label", w("Close"));
       x.onclick = function () {
         close(false);
       };
@@ -375,22 +381,22 @@ const BODY = String.raw`
     if (more) more.noValidate = true;
     var name = null;
     if (c.askFirstName) {
-      var nl = el("label", "", "First name");
+      var nl = el("label", "", w("First name"));
       name = el("input");
       name.type = "text";
       name.id = "im-n-" + form.id;
-      name.placeholder = "First name";
+      name.placeholder = w("First name");
       name.autocomplete = "given-name";
       name.maxLength = 100;
       nl.htmlFor = name.id;
       (more || f).appendChild(nl);
       (more || f).appendChild(name);
     }
-    var ml = el("label", "", "Email address");
+    var ml = el("label", "", w("Email address"));
     var mail = el("input");
     mail.type = "email";
     mail.id = "im-e-" + form.id;
-    mail.placeholder = "Email address";
+    mail.placeholder = w("Email address");
     mail.autocomplete = "email";
     mail.required = true;
     mail.maxLength = 320;
@@ -399,11 +405,11 @@ const BODY = String.raw`
     f.appendChild(mail);
     var tel = null;
     if (c.askPhone) {
-      var tl = el("label", "", "Phone number (optional)");
+      var tl = el("label", "", w("Phone number (optional)"));
       tel = el("input");
       tel.type = "tel";
       tel.id = "im-t-" + form.id;
-      tel.placeholder = "Phone, with country code (optional)";
+      tel.placeholder = w("Phone, with country code (optional)");
       tel.autocomplete = "tel";
       tel.maxLength = 40;
       tl.htmlFor = tel.id;
@@ -423,7 +429,7 @@ const BODY = String.raw`
     trap.autocomplete = "off";
     trap.setAttribute("aria-hidden", "true");
     f.appendChild(trap);
-    var go = el("button", "go", c.button || "Subscribe");
+    var go = el("button", "go", c.button || w("Subscribe"));
     go.type = "submit";
     f.appendChild(go);
     var err = el("p", "err");
@@ -451,11 +457,11 @@ const BODY = String.raw`
       store1();
       box.removeChild(f);
       current = more;
-      h.textContent = c.stepHeading || "One more thing";
+      h.textContent = c.stepHeading || w("One more thing");
       while (words.lastChild !== h) words.removeChild(words.lastChild);
-      button = el("button", "go", "Finish");
+      button = el("button", "go", w("Finish"));
       button.type = "submit";
-      var skip = el("button", "skip", "Skip");
+      var skip = el("button", "skip", w("Skip"));
       skip.type = "button";
       skip.onclick = function () {
         skip.disabled = true;
@@ -492,11 +498,11 @@ const BODY = String.raw`
             })
             .then(function (j) {
               if (res.ok) then(j || {});
-              else fail((j && j.error) || "Something went wrong. Try again.");
+              else fail((j && j.error) || w("Something went wrong. Try again."));
             });
         })
         .catch(function () {
-          fail("Something went wrong. Try again.");
+          fail(w("Something went wrong. Try again."));
         });
     }
     function thanks() {
@@ -505,16 +511,18 @@ const BODY = String.raw`
       words.textContent = "";
       // The heading that named the dialog is gone, so name it directly.
       box.removeAttribute("aria-labelledby");
-      box.setAttribute("aria-label", c.heading || "Signup");
-      var ok = el("p", "ok", c.success || "Thank you.");
+      box.setAttribute("aria-label", c.heading || w("Signup"));
+      var ok = el("p", "ok", c.success || w("Thank you."));
       ok.setAttribute("role", "status");
       if (wheel && prize) {
         var won = el("div");
         won.setAttribute("role", "status");
-        won.appendChild(el("p", "won", (prize.code ? "You won: " : "Your spin: ") + prize.label));
+        won.appendChild(el("p", "won", w(prize.code ? "You won: {prize}" : "Your spin: {prize}").replace("{prize}", function () {
+          return prize.label;
+        })));
         if (prize.code) {
           won.appendChild(el("p", "code", prize.code));
-          won.appendChild(el("p", "", "Use this code at the checkout. Copy it now: it is not shown again."));
+          won.appendChild(el("p", "", w("Use this code at the checkout. Copy it now: it is not shown again.")));
         }
         words.appendChild(won);
         ok.removeAttribute("role");
@@ -531,7 +539,7 @@ const BODY = String.raw`
       e.preventDefault();
       err.hidden = true;
       var email = (mail.value || "").trim();
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Enter a valid email address.");
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail(w("Enter a valid email address."));
       go.disabled = true;
       if (opts.preview) {
         var pick = wheel ? Math.floor(Math.random() * c.wheel.labels.length) : 0;
@@ -740,7 +748,46 @@ const BODY = String.raw`
   else start();
 `;
 
-/** The script text. `base` is where the app's public site endpoints live, for example https://mail.example.com/api/site. */
-export function siteScript(base: string): string {
-  return `(function(){"use strict";try{var BASE=${JSON.stringify(base)};(function(){${BODY}})();}catch(e){}})();`;
+/**
+ * The script's built-in words, in English. The server sends the translations that differ (see `scriptWords`);
+ * whatever the owner typed into a form is shown as it is.
+ */
+export const SCRIPT_WORDS = [
+  m("Close"),
+  m("First name"),
+  m("Email address"),
+  m("Phone number (optional)"),
+  m("Phone, with country code (optional)"),
+  m("Subscribe"),
+  m("One more thing"),
+  m("Finish"),
+  m("Skip"),
+  m("Something went wrong. Try again."),
+  m("Signup"),
+  m("Thank you."),
+  m("You won: {prize}"),
+  m("Your spin: {prize}"),
+  m("Use this code at the checkout. Copy it now: it is not shown again."),
+  m("Enter a valid email address."),
+];
+
+/** The translations of the built-in words in the reader's language. Only those that differ from the English, so English sends none. */
+export function scriptWords(t: T): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const english of SCRIPT_WORDS) {
+    // "{prize}" stays a placeholder: the script puts the prize in.
+    const said = t(english, { prize: "{prize}" });
+    if (said !== english) out[english] = said;
+  }
+  return out;
+}
+
+/**
+ * The script text. `base` is where the app's public site endpoints live, for example https://mail.example.com/api/site.
+ * `words`: the built-in words translated (from `scriptWords`); English is used for any not given.
+ */
+export function siteScript(base: string, words: Record<string, string> = {}): string {
+  // "<" is escaped so the words can never close a <script> tag around them.
+  const dict = JSON.stringify(words).replace(/</g, "\\u003c");
+  return `(function(){"use strict";try{var BASE=${JSON.stringify(base)};var WORDS=${dict};(function(){${BODY}})();}catch(e){}})();`;
 }
