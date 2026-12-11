@@ -11,6 +11,8 @@ export const E2E = {
     // Where the stand-in for Zernio listens during the run.
     ZERNIO_API_BASE: "http://127.0.0.1:3996",
     MEDIA_DIR: process.env.E2E_MEDIA_DIR ?? `${tmpdir()}/inboxmill-e2e-media`,
+    // The webhook receiver in the run listens on this machine.
+    WEBHOOK_ALLOW_PRIVATE: "1",
   },
 };
 

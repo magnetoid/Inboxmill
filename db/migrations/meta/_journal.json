@@ -169,6 +169,13 @@
       "when": 1796805847459,
       "tag": "0023_sending_domains",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796817209257,
+      "tag": "0024_api_webhooks",
+      "breakpoints": true
     }
   ]
 }

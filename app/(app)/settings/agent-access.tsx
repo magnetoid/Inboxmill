@@ -34,7 +34,7 @@ function Dialog({ label, title, onClose, wide, children }: { label: string; titl
   );
 }
 
-function CreateKeyDialog({ address, onClose }: { address: string; onClose: () => void }) {
+function CreateKeyDialog({ address, api, onClose }: { address: string; api: string; onClose: () => void }) {
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -57,6 +57,10 @@ function CreateKeyDialog({ address, onClose }: { address: string; onClose: () =>
         <p className="text-[13px] text-muted">
           Give the agent this address and the key as a bearer token:
           <span className="num mt-1 block break-all text-ink">{address}</span>
+        </p>
+        <p className="text-[13px] text-muted">
+          Or use it with the REST API, as <span className="num text-ink">Authorization: Bearer …</span>:
+          <span className="num mt-1 block break-all text-ink">{api}</span>
         </p>
         <button type="button" onClick={onClose} className={primary}>
           Done
@@ -182,13 +186,20 @@ function ActivityDialog({ keys, onClose }: { keys: KeyRow[]; onClose: () => void
 }
 
 /** Keys that let an AI agent work in Inboxmill over MCP. */
-export function AgentAccessPanel({ keys, address }: { keys: KeyRow[]; address: string }) {
+export function AgentAccessPanel({ keys, address, api }: { keys: KeyRow[]; address: string; api: string }) {
   const [dialog, setDialog] = useState<"create" | "activity" | null>(null);
   const [revoking, setRevoking] = useState<KeyRow | null>(null);
   return (
     <div className="px-5 pb-5 pt-2">
       <p className="text-[13px] text-muted">
-        Let an AI agent work in Inboxmill. It can prepare campaigns; you approve every send. Agents connect to <span className="num break-all text-ink">{address}</span>
+        Let an AI agent or your own systems work in Inboxmill. A key can prepare campaigns; you approve every send. Agents connect to <span className="num break-all text-ink">{address}</span>
+      </p>
+      <p className="mt-1 text-[13px] text-muted">
+        The same key works with the REST API at <span className="num break-all text-ink">{api}</span> (
+        <a className="text-blue hover:underline" href={`${api}/openapi.json`} target="_blank" rel="noreferrer">
+          list of endpoints
+        </a>
+        ).
       </p>
       {keys.length > 0 && (
         <table className="mt-4 w-full text-[13px]">
@@ -234,7 +245,7 @@ export function AgentAccessPanel({ keys, address }: { keys: KeyRow[]; address: s
           </button>
         )}
       </div>
-      {dialog === "create" && <CreateKeyDialog address={address} onClose={() => setDialog(null)} />}
+      {dialog === "create" && <CreateKeyDialog address={address} api={api} onClose={() => setDialog(null)} />}
       {dialog === "activity" && <ActivityDialog keys={keys} onClose={() => setDialog(null)} />}
       {revoking && <RevokeDialog k={revoking} onClose={() => setRevoking(null)} />}
     </div>

@@ -39,7 +39,7 @@ A self-hosted alternative to Klaviyo and Omnisend. Your contacts, your sending r
 <td width="50%" valign="top">
 
 ### Email campaigns
-Drag-and-drop editor with columns, products from your shop, social links and rich text. Templates, brand colours, personal fields such as `{{first_name|there}}`, preview, test send, schedule, pause and resume.
+Made in three steps: setup, design, review and send. Drag-and-drop editor with columns, products from your shop, social links and rich text. Templates, brand colours, personal fields such as `{{first_name|there}}`, preview, test send, schedule, pause and resume.
 
 </td>
 <td width="50%" valign="top">
@@ -183,7 +183,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
    <script async src="https://your-address/s.js"></script>
    ```
 
-6. **Send a campaign.** Campaigns → **New campaign**. Drag blocks into the email, choose who gets it, send yourself a test, then send now or pick a time.
+6. **Send a campaign.** Campaigns → **New campaign**, then three steps: **1 Setup** (subject and who gets it), **2 Design** (drag blocks into the email), **3 Review and send** (check everything, send yourself a test, then send now or pick a time).
 7. **Let it run by itself.** Flows → **New flow** for a welcome series or an order follow-up. → [Flows](docs/flows.md)
 
 <details>
@@ -219,11 +219,12 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 | [Social posts](docs/social.md) | Zernio, channels, calendar, inbox, boosts |
 | [Predictions](docs/predictions.md) | How the numbers are worked out |
 | [AI agents](docs/ai-agents.md) | The MCP server, access keys, what an agent can and cannot do |
+| [REST API and webhooks](docs/api.md) | Endpoints, events about contacts, signed webhooks and retries |
 | [Janus](docs/janus.md) | The assistant inside Inboxmill, and running it with Docker |
 
 ## AI agents, with you in charge
 
-Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server with 57 tools, so an agent such as Claude Code can work in it the way you do in the screens.
+Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server with 59 tools, so an agent such as Claude Code can work in it the way you do in the screens.
 
 ```bash
 claude mcp add --transport http inboxmill https://your-address/api/mcp --header "Authorization: Bearer <key>"
@@ -237,6 +238,17 @@ claude mcp add --transport http inboxmill https://your-address/api/mcp --header 
 | Ask to change a connection | See any key or password, or delete anything |
 
 Every call is recorded for 90 days, and a key can be revoked at once. See the [agents guide](docs/ai-agents.md).
+
+## REST API and webhooks
+
+The same keys work with a REST API at `/api/v1`, so your own systems can add contacts, record what people did and prepare campaigns, under the same rules as agents. Webhooks tell them when someone subscribes, unsubscribes or bounces, fills in a form, or a campaign finishes. Each delivery is signed and tried again for about two days.
+
+```bash
+curl -X POST https://your-address/api/v1/events -H "Authorization: Bearer <key>" -H "Content-Type: application/json" \
+  -d '{"email": "ana@example.com", "name": "Started trial"}'
+```
+
+The endpoints are listed at `/api/v1/openapi.json`. See the [API guide](docs/api.md).
 
 ## Status
 

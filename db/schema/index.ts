@@ -6,3 +6,4 @@ export * from "./social";
 export * from "./social-inbox";
 export * from "./templates";
 export * from "./domains";
+export * from "./api";

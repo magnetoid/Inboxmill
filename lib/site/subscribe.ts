@@ -8,6 +8,7 @@ import { escapeHtml } from "@/lib/email/merge";
 import { INVALID_EMAIL, normalizeEmail, upsertContact } from "@/lib/contacts/service";
 import { removeSuppression } from "@/lib/contacts/suppression";
 import { getActiveProvider } from "@/lib/providers";
+import { emitContact } from "@/lib/events/emit";
 import { enqueue, JOBS } from "@/lib/queue";
 import { identify, recordEvent } from "./events";
 import { enterFlows } from "@/lib/flows/enter";
@@ -110,6 +111,7 @@ export async function subscribe(input: { formId: string; email: string; firstNam
     // A visitor is joined to the contact only when the signup itself made or confirmed them, not for an address that merely exists.
     if (tracked && !before) await identify(input.visitorId, contact.id);
   }
+  await emitContact("form.submitted", contact.id, { form: { id: form.id, name: form.name }, new_contact: !before, must_confirm: form.confirm && (contact.status === "pending" || contact.status === "unsubscribed") });
   return { ok: true };
 }
 
@@ -132,6 +134,7 @@ export async function confirmSignup(token: string): Promise<{ ok: boolean }> {
     .where(and(eq(contacts.id, c.id), inArray(contacts.status, ["pending", "unsubscribed"])))
     .returning({ id: contacts.id });
   if (changed.length) {
+    await emitContact("contact.subscribed", c.id, { how: "confirmed" });
     await enterFlows({ type: "subscribed" }, c.id);
     // Tags the signup form gave them start their flows now that the person is real.
     const mine = await db.select({ name: tags.name }).from(contactTags).innerJoin(tags, eq(tags.id, contactTags.tagId)).where(eq(contactTags.contactId, c.id));

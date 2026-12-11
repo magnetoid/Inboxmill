@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Braces, LayoutTemplate, Redo2, Undo2, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Braces, Check, ChevronRight, LayoutTemplate, Redo2, Undo2 } from "lucide-react";
 import type { Block } from "@/lib/email/blocks";
 import type { Filter } from "@/lib/contacts/filter-types";
 import { emptyFilter } from "@/lib/contacts/filter-types";
@@ -24,16 +24,18 @@ type Saved = { id: string; name: string; filter: Filter; count: number };
 const input = "h-9 w-full rounded-lg border border-line bg-surface px-3 text-[13px]";
 const area = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px] leading-relaxed";
 type Content = { blocks: Block[]; styles: ThemePatch | null };
+type Step = 1 | 2 | 3;
+const STEP_OF: Record<string, Step> = { setup: 1, design: 2, review: 3 };
 
 /** Which blocks there are, and in what order. */
 const shape = (blocks: Block[]): string => JSON.stringify(blocks.map((b) => (b.type === "columns" ? [b.id, b.columns.map((x) => x.map((y) => y.id))] : b.id)));
 
-export function Editor({ campaign, savedFilters, fields, brand, flow = null }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null }) {
+export function Editor({ campaign, savedFilters, fields, brand, flow = null, initialStep }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null; initialStep?: string }) {
   const [d, setD] = useState<Draft>(campaign);
+  const [step, setStep] = useState<Step>(STEP_OF[initialStep ?? ""] ?? 1);
   const [status, setStatus] = useState<"saved" | "saving" | "dirty" | { error: string }>("saved");
   const [test, setTest] = useState<{ ok: string } | { error: string } | null>(null);
   const [testing, startTest] = useTransition();
-  const [sending, setSending] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [view, setView] = useState<"design" | "preview">("design");
   const [templates, setTemplates] = useState(false);
@@ -163,10 +165,30 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null }: {
   };
 
   const saveLabel = typeof status === "object" ? status.error : status === "saved" ? "Saved" : "Saving";
+  const steps = [
+    { n: 1, key: "setup", label: "Setup" },
+    { n: 2, key: "design", label: "Design" },
+    { n: 3, key: "review", label: flow ? "Review" : "Review and send" },
+  ] as const;
+  const go = (n: Step) => {
+    setStep(n);
+    setSelected(null);
+    setView("design");
+    window.history.replaceState(null, "", `?step=${steps[n - 1].key}`);
+    window.scrollTo({ top: 0 });
+  };
+  const save = async () => {
+    const bad = d.blocks.map(missing).find(Boolean);
+    if (bad) return bad;
+    const r = await saveDraftAction(d.id, { name: d.name, subject: d.subject, previewText: d.previewText, mode: d.mode, blocks: d.blocks, html: d.html, styles: d.styles, filter: d.filter });
+    return "error" in r ? r.error : null;
+  };
+  const audienceName = !d.filter ? "Everyone subscribed" : audience === "custom" ? "A custom filter" : (savedFilters.find((x) => x.id === audience)?.name ?? "A filter");
+  const contentProblem = d.mode === "html" ? (d.html.trim() ? null : "The email has no content yet.") : !d.blocks.length ? "The email has no blocks yet." : (d.blocks.map(missing).find(Boolean) ?? null);
 
   return (
     <div>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Link href={flow ? `/flows/${flow.id}` : "/campaigns"} aria-label={flow ? "Back to the flow" : "Back to campaigns"} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
             <ArrowLeft size={17} />
@@ -181,154 +203,207 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null }: {
             {saveLabel}
           </span>
         </div>
-        <div className="flex items-center gap-2">
-          {test && <span role="status" className={`text-[13px] ${"error" in test ? "text-stamp" : "text-leaf"}`}>{"error" in test ? test.error : test.ok}</span>}
-          <button
-            disabled={testing}
-            onClick={() => startTest(async () => setTest(await sendTestAction(d.id)))}
-            className="inline-flex h-9 items-center rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist disabled:opacity-50"
-          >
-            {testing ? "Sending" : "Send a test"}
-          </button>
-          {flow ? (
-            <Link href={`/flows/${flow.id}`} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4]">
-              Back to the flow
-            </Link>
-          ) : (
-            <button onClick={() => setSending(true)} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4]">
-              Continue to send
-            </button>
-          )}
-        </div>
       </div>
 
-      {sending && (
-        <SendDialog
-          id={d.id}
-          onClose={() => setSending(false)}
-          save={async () => {
-            const bad = d.blocks.map(missing).find(Boolean);
-            if (bad) return bad;
-            const r = await saveDraftAction(d.id, { name: d.name, subject: d.subject, previewText: d.previewText, mode: d.mode, blocks: d.blocks, html: d.html, styles: d.styles, filter: d.filter });
-            return "error" in r ? r.error : null;
-          }}
-        />
-      )}
+      <nav aria-label="Steps" className="mb-6">
+        <ol className="flex flex-wrap items-center gap-2">
+          {steps.map((x, i) => (
+            <li key={x.key} className="flex items-center gap-2">
+              {i > 0 && <ChevronRight size={15} className="text-muted" aria-hidden />}
+              <button
+                type="button"
+                onClick={() => go(x.n)}
+                aria-label={`${x.n} ${x.label}`}
+                aria-current={step === x.n ? "step" : undefined}
+                className={`inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-[13px] font-semibold ${step === x.n ? "border-blue bg-blue text-white" : step > x.n ? "border-line bg-surface text-ink hover:bg-mist" : "border-line bg-surface text-muted hover:bg-mist"}`}
+              >
+                <span className={`grid h-5 w-5 place-items-center rounded-full text-[11px] ${step === x.n ? "bg-white/20" : step > x.n ? "bg-leaf-soft text-leaf" : "bg-mist"}`}>{step > x.n ? <Check size={12} /> : x.n}</span>
+                {x.label}
+              </button>
+            </li>
+          ))}
+        </ol>
+      </nav>
 
-      <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_260px]">
-        {/* Left: envelope and audience */}
-        <section aria-label="Details" className="space-y-4 self-start rounded-2xl border border-line bg-surface p-5">
+      {step === 1 && (
+        <section aria-label="Setup" className="mx-auto max-w-2xl space-y-5 rounded-2xl border border-line bg-surface p-6">
+          <div>
+            <h2 className="font-display text-lg font-semibold">Who gets it, and what they see in their inbox</h2>
+            <p className="text-[13px] text-muted">You can come back and change this at any time before it is sent.</p>
+          </div>
           <label className="block">
             <span className="mb-1 block text-[13px] font-medium">Subject</span>
-            <input value={d.subject} onChange={(e) => set("subject", e.target.value)} {...track((v) => set("subject", v))} className={input} />
+            <input value={d.subject} onChange={(e) => set("subject", e.target.value)} {...track((v) => set("subject", v))} className={input} placeholder="New teas for {{first_name|there}}" />
           </label>
           <label className="block">
             <span className="mb-1 block text-[13px] font-medium">Preview text</span>
             <input value={d.previewText} onChange={(e) => set("previewText", e.target.value)} {...track((v) => set("previewText", v))} className={input} />
             <span className="mt-1 block text-xs text-muted">Shown after the subject in most inboxes.</span>
           </label>
+          <div className="flex justify-end">
+            <FieldMenu fields={fields} onPick={insertTag} />
+          </div>
           {flow ? (
             <p className="rounded-xl bg-mist px-3 py-2.5 text-[13px] text-muted">
               This email belongs to the flow <span className="font-medium text-ink">{flow.name}</span>. It goes to each person when they reach its step, so it has no audience of its own.
             </p>
           ) : (
-          <div>
-            <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">Send to</span>
-              <select value={audience} onChange={(e) => chooseAudience(e.target.value)} className={input}>
-                <option value="all">Everyone subscribed</option>
-                {savedFilters.length > 0 && (
-                  <optgroup label="Saved filters">
-                    {savedFilters.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                <option value="custom">Custom filter</option>
-              </select>
-            </label>
-            {audience === "custom" ? (
-              <div className="mt-3">
-                <FilterBuilder value={d.filter ?? emptyFilter()} onChange={(f) => set("filter", f)} fields={fields} />
-              </div>
-            ) : (
-              <AudienceCount filter={d.filter} />
-            )}
-          </div>
-          )}
-        </section>
-
-        {/* Middle: content */}
-        <section aria-label="Content" className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label="Content type">
-              {(["blocks", "html"] as const).map((m) => (
-                <button
-                  key={m}
-                  role="radio"
-                  aria-checked={d.mode === m}
-                  onClick={() => set("mode", m)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-semibold ${d.mode === m ? "bg-surface shadow-sm" : "text-muted"}`}
-                >
-                  {m === "blocks" ? "Blocks" : "Paste HTML instead"}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {d.mode === "blocks" && (
-                <>
-                  <button aria-label="Undo" title="Undo" disabled={!past.current.length} onClick={undo} className={iconButton}><Undo2 size={15} /></button>
-                  <button aria-label="Redo" title="Redo" disabled={!future.current.length} onClick={redo} className={iconButton}><Redo2 size={15} /></button>
-                  <button onClick={() => setTemplates(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist"><LayoutTemplate size={14} /> Templates</button>
-                </>
+            <div>
+              <label className="block">
+                <span className="mb-1 block text-[13px] font-medium">Send to</span>
+                <select value={audience} onChange={(e) => chooseAudience(e.target.value)} className={input}>
+                  <option value="all">Everyone subscribed</option>
+                  {savedFilters.length > 0 && (
+                    <optgroup label="Saved filters">
+                      {savedFilters.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  <option value="custom">Custom filter</option>
+                </select>
+              </label>
+              {audience === "custom" && (
+                <div className="mt-3">
+                  <FilterBuilder value={d.filter ?? emptyFilter()} onChange={(f) => set("filter", f)} fields={fields} />
+                </div>
               )}
-              <FieldMenu fields={fields} onPick={insertTag} />
-              <button aria-pressed={view === "preview"} onClick={() => setView(view === "preview" ? "design" : "preview")} className="inline-flex h-8 items-center rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist">
-                {view === "preview" ? "Back to editing" : "Preview"}
-              </button>
+              <AudienceCount filter={d.filter} />
             </div>
-          </div>
-
-          {view === "preview" ? (
-            <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} />
-          ) : d.mode === "html" ? (
-            <label className="block">
-              <span className="sr-only">HTML</span>
-              <textarea
-                value={d.html}
-                onChange={(e) => set("html", e.target.value)}
-                {...track((v) => set("html", v))}
-                rows={28}
-                spellCheck={false}
-                placeholder="<html>…</html>"
-                className={`${area} font-mono text-xs`}
-              />
-              <span className="mt-1 block text-xs text-muted">
-                Put <code>{"{{unsubscribe_url}}"}</code> where your unsubscribe link goes. Without it, a short unsubscribe line is added at the bottom.
-              </span>
-            </label>
-          ) : (
-            <Canvas blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} />
           )}
+          <div className="flex justify-end border-t border-line pt-4">
+            <button type="button" onClick={() => go(2)} className={primaryButton}>
+              Next: design <ArrowRight size={15} />
+            </button>
+          </div>
         </section>
+      )}
 
-        {/* Right: what can be set */}
-        {d.mode === "blocks" && view === "design" && (
-          <aside className="self-start rounded-2xl border border-line bg-surface p-5 lg:col-start-2 xl:sticky xl:top-20 xl:col-start-3">
-            {chosen ? (
-              <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} />
-            ) : (
-              <section aria-label="Look">
-                <h2 className="mb-3 font-display text-base font-semibold">Look of this email</h2>
-                <ThemeFields value={d.styles ?? {}} base={resolveTheme(brand.theme)} onChange={(v) => change({ styles: Object.keys(v).length ? v : null })} />
-                <p className="mt-3 text-xs text-muted">What you leave alone comes from your brand, in <Link href="/settings#brand" className="underline">Settings</Link>.</p>
-              </section>
+      {step === 2 && (
+        <>
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+            <section aria-label="Content" className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label="Content type">
+                  {(["blocks", "html"] as const).map((m) => (
+                    <button
+                      key={m}
+                      role="radio"
+                      aria-checked={d.mode === m}
+                      onClick={() => set("mode", m)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-semibold ${d.mode === m ? "bg-surface shadow-sm" : "text-muted"}`}
+                    >
+                      {m === "blocks" ? "Blocks" : "Paste HTML instead"}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {d.mode === "blocks" && (
+                    <>
+                      <button aria-label="Undo" title="Undo" disabled={!past.current.length} onClick={undo} className={iconButton}><Undo2 size={15} /></button>
+                      <button aria-label="Redo" title="Redo" disabled={!future.current.length} onClick={redo} className={iconButton}><Redo2 size={15} /></button>
+                      <button onClick={() => setTemplates(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist"><LayoutTemplate size={14} /> Templates</button>
+                    </>
+                  )}
+                  <FieldMenu fields={fields} onPick={insertTag} />
+                  <button aria-pressed={view === "preview"} onClick={() => setView(view === "preview" ? "design" : "preview")} className="inline-flex h-8 items-center rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:bg-mist">
+                    {view === "preview" ? "Back to editing" : "Preview"}
+                  </button>
+                </div>
+              </div>
+
+              {view === "preview" ? (
+                <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} />
+              ) : d.mode === "html" ? (
+                <label className="block">
+                  <span className="sr-only">HTML</span>
+                  <textarea
+                    value={d.html}
+                    onChange={(e) => set("html", e.target.value)}
+                    {...track((v) => set("html", v))}
+                    rows={28}
+                    spellCheck={false}
+                    placeholder="<html>…</html>"
+                    className={`${area} font-mono text-xs`}
+                  />
+                  <span className="mt-1 block text-xs text-muted">
+                    Put <code>{"{{unsubscribe_url}}"}</code> where your unsubscribe link goes. Without it, a short unsubscribe line is added at the bottom.
+                  </span>
+                </label>
+              ) : (
+                <Canvas blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} />
+              )}
+            </section>
+
+            {d.mode === "blocks" && view === "design" && (
+              <aside className="self-start rounded-2xl border border-line bg-surface p-5 lg:sticky lg:top-20">
+                {chosen ? (
+                  <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} />
+                ) : (
+                  <section aria-label="Look">
+                    <h2 className="mb-3 font-display text-base font-semibold">Look of this email</h2>
+                    <ThemeFields value={d.styles ?? {}} base={resolveTheme(brand.theme)} onChange={(v) => change({ styles: Object.keys(v).length ? v : null })} />
+                    <p className="mt-3 text-xs text-muted">What you leave alone comes from your brand, in <Link href="/settings#brand" className="underline">Settings</Link>.</p>
+                  </section>
+                )}
+              </aside>
             )}
-          </aside>
-        )}
-      </div>
+          </div>
+          <div className="mt-5 flex justify-between border-t border-line pt-4">
+            <button type="button" onClick={() => go(1)} className={quietButton}>
+              <ArrowLeft size={15} /> Back: setup
+            </button>
+            <button type="button" onClick={() => go(3)} className={primaryButton}>
+              Next: {flow ? "review" : "review and send"} <ArrowRight size={15} />
+            </button>
+          </div>
+        </>
+      )}
+
+      {step === 3 && (
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px]">
+          <section aria-label="How it looks">
+            <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} />
+          </section>
+          <div className="space-y-5 self-start lg:sticky lg:top-20">
+            <section aria-label="Check" className="rounded-2xl border border-line bg-surface p-5">
+              <h2 className="mb-3 font-display text-base font-semibold">Check before it goes</h2>
+              <ul className="space-y-3 text-[13px]">
+                <CheckRow ok={!!d.subject.trim()} label="Subject" value={d.subject.trim() || "No subject yet"} onChange={() => go(1)} />
+                <CheckRow ok label="Preview text" value={d.previewText.trim() || "None: inboxes show the start of the email"} onChange={() => go(1)} />
+                {!flow && <CheckRow ok label="Send to" value={<>{audienceName}. <AudienceCount filter={d.filter} inline /></>} onChange={() => go(1)} />}
+                <CheckRow ok={!contentProblem} label="Content" value={contentProblem ?? (d.mode === "html" ? "Your own HTML" : `${d.blocks.length} ${d.blocks.length === 1 ? "block" : "blocks"}`)} onChange={() => go(2)} />
+              </ul>
+              <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4">
+                <button disabled={testing} onClick={() => startTest(async () => setTest(await sendTestAction(d.id)))} className={quietButton}>
+                  {testing ? "Sending" : "Send a test"}
+                </button>
+                {test ? (
+                  <span role="status" className={`text-[13px] ${"error" in test ? "text-stamp" : "text-leaf"}`}>{"error" in test ? test.error : test.ok}</span>
+                ) : (
+                  <span className="text-xs text-muted">Goes to your own address.</span>
+                )}
+              </div>
+            </section>
+            {flow ? (
+              <section className="rounded-2xl border border-line bg-surface p-5 text-[13px]">
+                <p className="text-muted">This email goes out from the flow <span className="font-medium text-ink">{flow.name}</span>, to each person when they reach its step.</p>
+                <Link href={`/flows/${flow.id}`} className={`${primaryButton} mt-3`}>
+                  Back to the flow
+                </Link>
+              </section>
+            ) : (
+              <SendPanel id={d.id} save={save} problem={!d.subject.trim() ? "Add a subject first." : contentProblem} />
+            )}
+            <button type="button" onClick={() => go(2)} className={quietButton}>
+              <ArrowLeft size={15} /> Back: design
+            </button>
+          </div>
+        </div>
+      )}
+
       {templates && (
         <TemplatesDialog
           blocks={d.blocks}
@@ -346,12 +421,32 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null }: {
   );
 }
 
+function CheckRow({ ok, label, value, onChange }: { ok: boolean; label: string; value: React.ReactNode; onChange: () => void }) {
+  return (
+    <li className="flex items-start gap-2.5">
+      <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full ${ok ? "bg-leaf-soft text-leaf" : "bg-wheat-soft text-[#8a5d0c]"}`} aria-hidden>
+        {ok ? <Check size={12} /> : <AlertTriangle size={12} />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-xs text-muted">{label}</p>
+        <p className={`break-words ${ok ? "" : "font-medium text-[#8a5d0c]"}`}>{value}</p>
+      </div>
+      <button type="button" onClick={onChange} className="shrink-0 text-xs font-medium text-blue hover:underline" aria-label={`Change ${label.toLowerCase()}`}>
+        Change
+      </button>
+    </li>
+  );
+}
+
+const primaryButton = "inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50";
+const quietButton = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-surface px-3.5 text-[13px] font-semibold hover:bg-mist disabled:opacity-50";
+
 const iconButton = "grid h-8 w-8 place-items-center rounded-lg border border-line bg-surface hover:bg-mist disabled:opacity-40";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-function SendDialog({ id, onClose, save }: { id: string; onClose: () => void; save: () => Promise<string | null> }) {
+function SendPanel({ id, save, problem }: { id: string; save: () => Promise<string | null>; problem: string | null }) {
   const router = useRouter();
   const [info, setInfo] = useState<{ recipients: number; from: string | null } | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");
@@ -369,86 +464,70 @@ function SendDialog({ id, onClose, save }: { id: string; onClose: () => void; sa
       const i = await sendInfoAction(id);
       if (!stale) setInfo(i);
     });
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
     return () => {
       stale = true;
-      window.removeEventListener("keydown", esc);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
   const n = info?.recipients ?? 0;
   const people = `${n.toLocaleString("en-IE")} ${n === 1 ? "person" : "people"}`;
-  const blocked = !info ? null : !info.from ? "Connect a mail provider in Settings first." : n === 0 ? "Nobody matches. Choose who gets this campaign." : null;
+  const blocked = !info ? null : !info.from ? "Connect a mail provider in Settings first." : n === 0 ? "Nobody matches. Choose who gets this campaign." : problem;
 
   return (
-    <div className="fixed inset-0 z-20 grid place-items-center bg-ink/40 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label="Send campaign" onClick={(e) => e.stopPropagation()} className="w-full max-w-md space-y-4 rounded-2xl bg-surface p-6 shadow-xl">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-xl font-semibold">Send campaign</h2>
-          <button type="button" aria-label="Close" onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
-            <X size={17} />
-          </button>
-        </div>
+    <section aria-label="Send" className="space-y-4 rounded-2xl border border-line bg-surface p-5">
+      <h2 className="font-display text-base font-semibold">Send</h2>
+      {!info ? (
+        <p className="text-[13px] text-muted">Counting recipients</p>
+      ) : (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl bg-mist p-4 text-[13px]">
+          <dt className="text-muted">To</dt>
+          <dd className="num font-semibold">{people}</dd>
+          <dt className="text-muted">From</dt>
+          <dd className="truncate font-medium">{info.from ?? "No mail provider connected"}</dd>
+        </dl>
+      )}
 
-        {!info ? (
-          <p className="text-[13px] text-muted">Counting recipients</p>
-        ) : (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-xl bg-mist p-4 text-[13px]">
-            <dt className="text-muted">To</dt>
-            <dd className="num font-semibold">{people}</dd>
-            <dt className="text-muted">From</dt>
-            <dd className="truncate font-medium">{info.from ?? "No mail provider connected"}</dd>
-          </dl>
+      <fieldset className="space-y-2">
+        <legend className="sr-only">When</legend>
+        {(["now", "later"] as const).map((k) => (
+          <label key={k} className="flex items-center gap-2 text-[13px] font-medium">
+            <input type="radio" name="when" checked={when === k} onChange={() => setWhen(k)} className="accent-blue" />
+            {k === "now" ? "Send now" : "Schedule"}
+          </label>
+        ))}
+        {when === "later" && (
+          <label className="block pl-6">
+            <span className="sr-only">Date and time</span>
+            <input type="datetime-local" value={at} min={localInput(new Date())} onChange={(e) => setAt(e.target.value)} className={input} />
+            <span className="mt-1 block text-xs text-muted">Your time zone: {zone}. Anyone who subscribes before then is included.</span>
+          </label>
         )}
+      </fieldset>
 
-        <fieldset className="space-y-2">
-          <legend className="sr-only">When</legend>
-          {(["now", "later"] as const).map((k) => (
-            <label key={k} className="flex items-center gap-2 text-[13px] font-medium">
-              <input type="radio" name="when" checked={when === k} onChange={() => setWhen(k)} className="accent-blue" />
-              {k === "now" ? "Send now" : "Schedule"}
-            </label>
-          ))}
-          {when === "later" && (
-            <label className="block pl-6">
-              <span className="sr-only">Date and time</span>
-              <input type="datetime-local" value={at} min={localInput(new Date())} onChange={(e) => setAt(e.target.value)} className={input} />
-              <span className="mt-1 block text-xs text-muted">Your time zone: {zone}. Anyone who subscribes before then is included.</span>
-            </label>
-          )}
-        </fieldset>
+      {(error ?? blocked) && <p role="alert" className="text-[13px] text-stamp">{error ?? blocked}</p>}
 
-        {(error ?? blocked) && <p role="alert" className="text-[13px] text-stamp">{error ?? blocked}</p>}
-
-        <div className="flex gap-2">
-          <button
-            disabled={pending || !info || !!blocked}
-            onClick={() =>
-              start(async () => {
-                setError(null);
-                const err = await save();
-                if (err) return setError(err);
-                const r = await startCampaignAction(id, when === "later" ? new Date(at).toISOString() : undefined);
-                if ("error" in r) setError(r.error);
-                else router.push(r.scheduled ? "/campaigns?status=scheduled" : `/campaigns/${id}`);
-              })
-            }
-            className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50"
-          >
-            {pending ? "Starting" : when === "later" ? `Schedule for ${people}` : `Send to ${people}`}
-          </button>
-          <button onClick={onClose} className="inline-flex h-9 items-center rounded-lg border border-line px-3.5 text-[13px] font-semibold hover:bg-mist">
-            Not yet
-          </button>
-        </div>
-      </div>
-    </div>
+      <button
+        disabled={pending || !info || !!blocked}
+        onClick={() =>
+          start(async () => {
+            setError(null);
+            const err = await save();
+            if (err) return setError(err);
+            const r = await startCampaignAction(id, when === "later" ? new Date(at).toISOString() : undefined);
+            if ("error" in r) setError(r.error);
+            else router.push(r.scheduled ? "/campaigns?status=scheduled" : `/campaigns/${id}`);
+          })
+        }
+        className={`${primaryButton} w-full justify-center`}
+      >
+        {pending ? "Starting" : when === "later" ? `Schedule for ${people}` : `Send to ${people}`}
+      </button>
+    </section>
   );
 }
 
-function AudienceCount({ filter }: { filter: Filter | null }) {
+function AudienceCount({ filter, inline }: { filter: Filter | null; inline?: boolean }) {
   const [n, setN] = useState<number | null>(null);
   const key = JSON.stringify(filter);
   useEffect(() => {
@@ -458,11 +537,9 @@ function AudienceCount({ filter }: { filter: Filter | null }) {
       stale = true;
     };
   }, [key]);
-  return (
-    <p className="num mt-2 text-[13px] text-muted">
-      {n === null ? "Counting" : <><span className="font-semibold text-ink">{n.toLocaleString("en-IE")}</span> {n === 1 ? "person" : "people"} will get this</>}
-    </p>
-  );
+  const words = n === null ? "Counting" : <><span className="font-semibold text-ink">{n.toLocaleString("en-IE")}</span> {n === 1 ? "person" : "people"} will get this</>;
+  if (inline) return <span className="num text-muted">{words}</span>;
+  return <p className="num mt-2 text-[13px] text-muted">{words}</p>;
 }
 
 function FieldMenu({ fields, onPick }: { fields: string[]; onPick: (tag: string) => void }) {

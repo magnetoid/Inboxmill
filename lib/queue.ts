@@ -9,6 +9,7 @@ export const JOBS = {
   recover: "campaign.recover",
   socialPublish: "social.publish",
   socialRead: "social.read",
+  webhookDeliver: "webhook.deliver",
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 
@@ -25,6 +26,7 @@ async function create(): Promise<PgBoss> {
   await boss.createQueue(JOBS.shopSync, { policy: "stately" }).catch(() => {});
   await boss.createQueue(JOBS.socialPublish, { policy: "stately" }).catch(() => {});
   await boss.createQueue(JOBS.socialRead, { policy: "stately" }).catch(() => {});
+  await boss.createQueue(JOBS.webhookDeliver, { policy: "stately" }).catch(() => {});
   await boss.createQueue(JOBS.recover, { policy: "singleton" }).catch(() => {});
   return boss;
 }
