@@ -1,4 +1,5 @@
 "use client";
+import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -9,7 +10,7 @@ const primary = "inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13
 const quiet = "inline-flex h-9 items-center rounded-lg border border-line px-3.5 text-[13px] font-semibold hover:bg-mist disabled:opacity-50";
 
 /** The owner's yes or no to a send an agent asked for. */
-export function ApprovalButtons({ id, people, later, timePassed, seen }: { id: string; people: string; later: string | null; timePassed: boolean; seen: { requestedAt: string; recipients: number } }) {
+function ApprovalButtonsInner({ id, people, later, timePassed, seen }: { id: string; people: string; later: string | null; timePassed: boolean; seen: { requestedAt: string; recipients: number } }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -98,4 +99,8 @@ export function ApprovalButtons({ id, people, later, timePassed, seen }: { id: s
       )}
     </div>
   );
+}
+
+export function ApprovalButtons(props: Parameters<typeof ApprovalButtonsInner>[0]) {
+  return useCan("send") ? <ApprovalButtonsInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY}</p>;
 }

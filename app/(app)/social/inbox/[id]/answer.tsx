@@ -1,11 +1,12 @@
 "use client";
+import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useState } from "react";
 import { primary, quiet } from "../../../forms/styles";
 import { approveReplyAction, checkInboxAction, declineReplyAction, doneAction, replyAction } from "../../actions";
 import { useRun } from "../../run";
 
-export function ReplyBox({ id, note }: { id: string; note: string | null }) {
+function ReplyBoxInner({ id, note }: { id: string; note: string | null }) {
   const { run, pending, line } = useRun();
   const [text, setText] = useState("");
   return (
@@ -23,7 +24,7 @@ export function ReplyBox({ id, note }: { id: string; note: string | null }) {
   );
 }
 
-export function SuggestedReply({ id, seenHash }: { id: string; seenHash: string }) {
+function SuggestedReplyInner({ id, seenHash }: { id: string; seenHash: string }) {
   const { run, pending, line } = useRun();
   return (
     <div className="mt-3">
@@ -56,4 +57,12 @@ export function CheckButton() {
       {pending ? "Checking" : "Check now"}
     </button>
   );
+}
+
+export function ReplyBox(props: Parameters<typeof ReplyBoxInner>[0]) {
+  return useCan("send") ? <ReplyBoxInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY}</p>;
+}
+
+export function SuggestedReply(props: Parameters<typeof SuggestedReplyInner>[0]) {
+  return useCan("send") ? <SuggestedReplyInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY}</p>;
 }

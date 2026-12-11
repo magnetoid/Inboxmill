@@ -497,10 +497,30 @@ export const user = pgTable("user", {
   image: text("image"),
   createdAt: authTs("created_at").notNull().defaultNow(),
   updatedAt: authTs("updated_at").notNull().defaultNow(),
-}, () => [
-  // One account, the owner. The database refuses a second even when two sign-ups arrive at once.
-  uniqueIndex("user_only_one").on(sql`(true)`),
+  /** owner, admin, editor or viewer. See lib/roles.ts. */
+  role: text("role").notNull().default("viewer"),
+}, (t) => [
+  // One owner. The database refuses a second even when two sign-ups arrive at once.
+  uniqueIndex("user_one_owner").on(t.role).where(sql`${t.role} = 'owner'`),
 ]);
+
+/** A link that lets one person make an account with a given role. Only the token's hash is kept. */
+export const invitations = pgTable(
+  "invitations",
+  {
+    id: id(),
+    email: text("email").notNull(),
+    /** admin, editor or viewer */
+    role: text("role").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    invitedBy: text("invited_by").references(() => user.id, { onDelete: "set null" }),
+    expiresAt: ts("expires_at").notNull(),
+    acceptedAt: ts("accepted_at"),
+    revokedAt: ts("revoked_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("invitations_token").on(t.tokenHash), index("invitations_email").on(t.email)],
+);
 
 export const session = pgTable("session", {
   id: text("id").primaryKey(),

@@ -5,7 +5,9 @@ import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import { approveRequest, declineRequest } from "@/lib/campaigns/approval";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { requireOwner } from "@/lib/session";
+import { can } from "@/lib/roles";
+import { listMembers } from "@/lib/team";
+import { requireUser } from "@/lib/session";
 import { createCampaign, deleteCampaign, duplicateCampaign, getCampaign, sendTests, sendTextTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
 import { getTextSettings } from "@/lib/channels/settings";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
@@ -20,7 +22,7 @@ const msg = (e: unknown) =>
   e instanceof z.ZodError ? (e.issues[0]?.message ?? "Check the content.") : e instanceof Error ? e.message : "Something went wrong.";
 
 export async function newCampaignAction(name: string, channel: "email" | "sms" | "whatsapp" = "email"): Promise<{ id: string } | { error: string }> {
-  await requireOwner();
+  await requireUser("edit");
   if (!name.trim()) return { error: "Give the campaign a name." };
   const c = await createCampaign(name, ["sms", "whatsapp"].includes(channel) ? channel : "email");
   revalidatePath("/campaigns");
@@ -30,9 +32,10 @@ export async function newCampaignAction(name: string, channel: "email" | "sms" |
 export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null; coupon?: CouponSettings | null };
 
 export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ ok: true } | { error: string }> {
-  await requireOwner();
+  const me = await requireUser("edit");
   try {
-    await updateCampaign(id, patch as never);
+    // A scheduled campaign goes out as it is: only those who may send can change it.
+    await updateCampaign(id, patch as never, can(me.role, "send") ? {} : { allowed: ["draft"] });
     return { ok: true };
   } catch (e) {
     return { error: msg(e) };
@@ -40,12 +43,19 @@ export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ 
 }
 
 export async function sendTestAction(id: string, to?: string): Promise<{ ok: string } | { error: string }> {
-  const owner = await requireOwner();
+  const owner = await requireUser("edit");
   try {
     const c = await getCampaign(id);
     if (c && c.channel !== "email") {
+      // A text test goes to any number and costs money.
+      await requireUser("send");
       const t = await sendTextTest(id, to ?? "");
       return t.ok ? { ok: `Test sent to ${t.to}.` } : { error: t.error };
+    }
+    // Those who may not send can test only on the team's own addresses.
+    if (!can(owner.role, "send") && to?.trim()) {
+      const team = new Set((await listMembers()).map((m) => m.email.toLowerCase()));
+      if (to.split(/[\s,;]+/).filter(Boolean).some((a) => !team.has(a.toLowerCase()))) return { error: "Editors can send tests only to people on the team." };
     }
     const r = await sendTests(id, to?.trim() ? to : owner.email);
     return r.ok ? { ok: `Test sent to ${r.to.join(", ")}.` } : { error: r.error };
@@ -56,7 +66,7 @@ export async function sendTestAction(id: string, to?: string): Promise<{ ok: str
 
 /** Preview HTML with sample personal fields. Blocks that are not valid yet are left out. */
 export async function previewAction(input: { mode: "blocks" | "html"; blocks: unknown[]; html: string; previewText: string; styles?: ThemePatch | null }): Promise<string> {
-  await requireOwner();
+  await requireUser("edit");
   const blocks = input.blocks.flatMap((b) => {
     try {
       return parseBlocks([b]);
@@ -69,7 +79,7 @@ export async function previewAction(input: { mode: "blocks" | "html"; blocks: un
 }
 
 export async function duplicateAction(id: string): Promise<{ id: string } | { error: string }> {
-  await requireOwner();
+  await requireUser("edit");
   try {
     const c = await duplicateCampaign(id);
     revalidatePath("/campaigns");
@@ -80,7 +90,7 @@ export async function duplicateAction(id: string): Promise<{ id: string } | { er
 }
 
 export async function deleteAction(id: string): Promise<{ ok: true } | { error: string }> {
-  await requireOwner();
+  await requireUser("edit");
   try {
     await deleteCampaign(id);
     revalidatePath("/campaigns");
@@ -92,7 +102,7 @@ export async function deleteAction(id: string): Promise<{ ok: true } | { error: 
 
 /** What the send dialog shows before the owner confirms. */
 export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null; text?: boolean }> {
-  await requireOwner();
+  await requireUser("view");
   const c = await getCampaign(id);
   if (c && c.channel !== "email") {
     const t = await getTextSettings();
@@ -107,7 +117,7 @@ export async function sendInfoAction(id: string): Promise<{ recipients: number; 
 }
 
 export async function startCampaignAction(id: string, at?: string): Promise<{ ok: true; recipients: number; scheduled: boolean } | { error: string }> {
-  await requireOwner();
+  await requireUser("send");
   const when = at ? new Date(at) : undefined;
   if (when && Number.isNaN(when.getTime())) return { error: "Choose a date and time." };
   try {
@@ -121,7 +131,7 @@ export async function startCampaignAction(id: string, at?: string): Promise<{ ok
 }
 
 export async function approveRequestAction(id: string, sendNow: boolean, seen: { requestedAt: string; recipients: number }): Promise<{ ok: true; scheduled: boolean } | { error: string }> {
-  await requireOwner();
+  await requireUser("send");
   try {
     if (!seen || typeof seen.requestedAt !== "string" || !Number.isInteger(seen.recipients) || Number.isNaN(Date.parse(seen.requestedAt))) return { error: "Open the campaign again and approve from there." };
     const r = await approveRequest(id, { sendNow, seen });
@@ -135,7 +145,7 @@ export async function approveRequestAction(id: string, sendNow: boolean, seen: {
 }
 
 export async function declineRequestAction(id: string, reason: string): Promise<{ ok: true } | { error: string }> {
-  await requireOwner();
+  await requireUser("send");
   try {
     const r = await declineRequest(id, reason);
     revalidatePath("/campaigns");
@@ -148,7 +158,7 @@ export async function declineRequestAction(id: string, reason: string): Promise<
 }
 
 export async function campaignControlAction(id: string, what: "pause" | "resume" | "stop" | "cancel" | "resend"): Promise<{ ok: true } | { error: string }> {
-  await requireOwner();
+  await requireUser("send");
   try {
     if (what === "pause") await pauseCampaign(id);
     else if (what === "resume") await resumeCampaign(id);
@@ -164,16 +174,16 @@ export async function campaignControlAction(id: string, what: "pause" | "resume"
 }
 
 export async function findProductsAction(query: string) {
-  await requireOwner();
+  await requireUser("edit");
   return searchProducts(String(query ?? ""));
 }
 
 export async function listTemplatesAction(): Promise<{ own: Template[]; starters: Template[] }> {
-  await requireOwner();
+  await requireUser("edit");
   return { own: await listTemplates(), starters: STARTERS };
 }
 export async function saveTemplateAction(name: string, blocks: unknown[], styles: ThemePatch | null): Promise<{ ok: true } | { error: string }> {
-  await requireOwner();
+  await requireUser("edit");
   try {
     await saveTemplate(String(name), blocks, styles);
     return { ok: true };
@@ -182,6 +192,6 @@ export async function saveTemplateAction(name: string, blocks: unknown[], styles
   }
 }
 export async function deleteTemplateAction(id: string): Promise<void> {
-  await requireOwner();
+  await requireUser("edit");
   if (z.uuid().safeParse(id).success) await deleteTemplate(id);
 }

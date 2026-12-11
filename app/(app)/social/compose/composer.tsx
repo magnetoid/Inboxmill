@@ -1,4 +1,5 @@
 "use client";
+import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
@@ -20,6 +21,7 @@ const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${p
 const area = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13.5px]";
 
 export function Composer({ channels, post, day }: { channels: Channel[]; post: Post | null; day: string | null }) {
+  const canSend = useCan("send");
   const router = useRouter();
   const [text, setText] = useState(post?.text ?? "");
   const [link, setLink] = useState(post?.link ?? "");
@@ -200,7 +202,7 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
           {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
           {saved && <p role="status" className="text-[13px] text-leaf">Saved.</p>}
           <div className="flex flex-wrap gap-2">
-            <button className={primary} disabled={pending || found.length > 0 || (later && !at)} onClick={() => save(true)}>
+            <button className={primary} disabled={pending || found.length > 0 || (later && !at) || !canSend} title={canSend ? undefined : SEND_ONLY} onClick={() => save(true)}>
               {pending ? "Working" : later ? "Schedule" : "Post now"}
             </button>
             <button className={quiet} disabled={pending} onClick={() => save(false)}>

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Download, Search, Upload } from "lucide-react";
 import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { StatusBadge } from "@/components/status-badge";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { audienceCounts, listContacts, listFieldNames } from "@/lib/contacts/service";
 import { getSavedFilter, listSavedFilters } from "@/lib/contacts/saved-filters";
 import { topPredictions, type Risk } from "@/lib/predictions/compute";
@@ -23,7 +23,7 @@ const date = (d: Date) => d.toLocaleDateString("en-IE", { day: "numeric", month:
 type Search = { tab?: string; q?: string; page?: string; filter?: string };
 
 export default async function Audience({ searchParams }: { searchParams: Promise<Search> }) {
-  await requireOwner();
+  await requireUser("view");
   const sp = await searchParams;
   const tab = sp.tab === "filters" ? "filters" : sp.tab === "topics" ? "topics" : "contacts";
   const counts = await audienceCounts();

@@ -1,10 +1,11 @@
-import { getAuth } from "@/lib/auth";
+import { userForRoute } from "@/lib/session";
 import { exportContacts } from "@/lib/contacts/export";
 import { getSavedFilter } from "@/lib/contacts/saved-filters";
 
-/** Downloads contacts as CSV, all of them or those a saved filter keeps (?filter=<id>). Owner only. */
+/** Downloads contacts as CSV, all of them or those a saved filter keeps (?filter=<id>). Owner and admins only. */
 export async function GET(req: Request): Promise<Response> {
-  if (!(await getAuth().api.getSession({ headers: req.headers }))) return new Response("Sign in again.", { status: 401 });
+  const who = await userForRoute(req, "manage");
+  if (who instanceof Response) return who;
   const id = new URL(req.url).searchParams.get("filter");
   let filter = null;
   let name = "contacts";

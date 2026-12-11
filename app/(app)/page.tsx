@@ -10,7 +10,7 @@ import { Funnel } from "@/components/dashboard-charts";
 import { listBoosts } from "@/lib/social/boosts";
 import { suggestedReplies } from "@/lib/social/inbox";
 import { listPosts } from "@/lib/social/posts";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats, overviewStats } from "@/lib/campaigns/stats";
 import { getActiveProviderRow } from "@/lib/providers";
@@ -31,7 +31,7 @@ const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).
 const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IE", { day: "numeric", month: "short", timeZone: "UTC" });
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
-  const owner = await requireOwner();
+  const owner = await requireUser("view");
   const asked = Number((await searchParams).days);
   const days: Range = RANGES.find((d) => d === asked) ?? 30;
   const first = owner.name.split(/\s+/)[0];

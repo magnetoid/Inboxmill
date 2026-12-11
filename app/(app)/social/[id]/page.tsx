@@ -10,14 +10,14 @@ import { adAccounts, boostsOf, GOALS } from "@/lib/social/boosts";
 import { metricsOf } from "@/lib/social/metrics";
 import { fullText, PLATFORMS, platformLabel } from "@/lib/social/platforms";
 import { APPROVAL, getPost, postProblems, snapshot } from "@/lib/social/posts";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { BoostButton } from "../boosts/boost-buttons";
 import { BoostCard } from "../boosts/card";
 import { formatWhen, StatusBadge } from "../shared";
 import { Decision, RetryButton, Unschedule } from "./buttons";
 
 export default async function SocialPost({ params }: { params: Promise<{ id: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const [p, zone] = await Promise.all([getPost(id), quietZone()]);

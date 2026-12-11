@@ -2,7 +2,7 @@ import { getBrand } from "@/lib/email/brand";
 import { BrandPanel } from "./brand-panel";
 import { Badge, PageHeader, Panel } from "@/components/ui";
 import { env } from "@/lib/env";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { getActiveProviderRow } from "@/lib/providers";
 import { listDomains } from "@/lib/domains/service";
 import { DomainsPanel, type DomainRow } from "./domains-panel";
@@ -31,10 +31,53 @@ import { InstallButton } from "../forms/forms-client";
 import { listEndpoints } from "@/lib/events/endpoints";
 import { EVENT_TYPES } from "@/lib/events/emit";
 import { WebhooksPanel, type WebhookRow } from "./webhooks-panel";
+import { TeamPanel, type InvitationRow, type MemberRow } from "./team-panel";
+import { activity, listInvitations, listMembers } from "@/lib/team";
+import { can } from "@/lib/roles";
+
+const at = (d: Date) => d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+async function Team({ meId, canManage }: { meId: string; canManage: boolean }) {
+  const members: MemberRow[] = (await listMembers()).map((m) => ({ id: m.id, name: m.name, email: m.email, role: m.role, you: m.id === meId }));
+  const invitations: InvitationRow[] = canManage ? (await listInvitations()).map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt.toISOString(), invitedBy: i.invitedBy })) : [];
+  return (
+    <Panel id="team" title="Team" aside={<Badge tone="grey">{members.length === 1 ? "1 person" : `${members.length} people`}</Badge>} className="mb-5" flush>
+      <TeamPanel members={members} invitations={invitations} canManage={canManage} />
+    </Panel>
+  );
+}
+
+async function Activity() {
+  const rows = await activity(200);
+  return (
+    <Panel id="activity" title="Activity" aside={<span className="text-xs text-muted">Latest {rows.length}</span>} className="mt-5" flush>
+      {rows.length === 0 ? (
+        <p className="p-5 text-[13.5px] text-muted">Nothing yet. Invitations, role changes, approvals and connections show here.</p>
+      ) : (
+        <ul className="max-h-[420px] divide-y divide-line overflow-y-auto">
+          {rows.map((r) => (
+            <li key={r.id} className="grid grid-cols-[110px_1fr] gap-3 px-5 py-2.5 text-[13px] sm:grid-cols-[110px_180px_1fr]">
+              <span className="num text-muted">{at(r.at)}</span>
+              <span className="truncate font-medium">{r.who}</span>
+              <span className="col-span-2 text-muted sm:col-span-1">{r.summary || r.action}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
 
 
 export default async function Settings() {
-  await requireOwner();
+  const me = await requireUser("view");
+  if (!can(me.role, "manage"))
+    return (
+      <>
+        <PageHeader title="Settings" lead="Only the owner and admins change settings. Here is who is on the team." />
+        <Team meId={me.id} canManage={false} />
+      </>
+    );
   const row = await getActiveProviderRow();
   const saved: SavedProvider = row
     ? {
@@ -75,6 +118,8 @@ export default async function Settings() {
           <RequestsPanel requests={requests} />
         </Panel>
       )}
+
+      <Team meId={me.id} canManage />
 
       <Panel id="mail" title="Mail provider" aside={row ? <Badge tone="leaf">Connected</Badge> : <Badge tone="wheat">Not connected</Badge>} className="mb-5" flush>
         <ProviderPanel saved={saved} webhookUrl={webhookUrl("ses")} hookUrls={Object.fromEntries(HOOK_KINDS.map((k) => [k, mailHookUrl(k)]))} />
@@ -122,6 +167,8 @@ export default async function Settings() {
       <Panel id="connections" title="Connections" flush>
         <ConnectionsPanel rows={connections} />
       </Panel>
+
+      <Activity />
     </>
   );
 }

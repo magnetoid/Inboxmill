@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Mail } from "lucide-react";
 import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats } from "@/lib/campaigns/stats";
 import { NewCampaignButton, RowActions } from "./list-client";
@@ -27,7 +27,7 @@ const statusLabel: Record<CampaignStatus, [string, Tone]> = {
 const when = (d: Date | null) => (d ? d.toLocaleDateString("en-IE", { day: "numeric", month: "short" }) : null);
 
 export default async function Campaigns({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { status } = await searchParams;
   const tab = tabs.find((t) => t.key === status) ?? tabs[0];
   const rows = await listCampaigns(tab.statuses ? [...tab.statuses] : undefined);

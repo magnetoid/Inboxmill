@@ -1,21 +1,21 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { newConversation } from "@/lib/janus/chat";
 import { removeJanus, saveJanusSettings } from "@/lib/janus/settings";
 
 type Result = { ok: true } | { error: string };
 
 export async function newChatAction(): Promise<Result> {
-  await requireOwner();
+  await requireUser("manage");
   await newConversation();
   revalidatePath("/janus");
   return { ok: true };
 }
 
 export async function saveJanusAction(input: { url: string; apiKey: string }): Promise<Result> {
-  await requireOwner();
+  await requireUser("manage");
   const r = await saveJanusSettings({ url: String(input?.url ?? ""), apiKey: String(input?.apiKey ?? "") });
   revalidatePath("/settings");
   revalidatePath("/janus");
@@ -23,7 +23,7 @@ export async function saveJanusAction(input: { url: string; apiKey: string }): P
 }
 
 export async function removeJanusAction(): Promise<Result> {
-  await requireOwner();
+  await requireUser("manage");
   await removeJanus();
   revalidatePath("/settings");
   revalidatePath("/janus");

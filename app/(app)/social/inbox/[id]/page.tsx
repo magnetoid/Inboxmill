@@ -6,7 +6,7 @@ import { fingerprint } from "@/lib/approvals";
 import { quietZone } from "@/lib/channels/settings";
 import { getItem, noReply, readThread, replySnapshot } from "@/lib/social/inbox";
 import { platformLabel } from "@/lib/social/platforms";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { quiet } from "../../../forms/styles";
 import { formatWhen, KIND } from "../../shared";
 import { DoneButton, ReplyBox, SuggestedReply } from "./answer";
@@ -14,7 +14,7 @@ import { DoneButton, ReplyBox, SuggestedReply } from "./answer";
 const REPLY: Record<string, [string, Tone]> = { awaiting_approval: ["Waits for your approval", "wheat"], sending: ["Sending", "blue"], sent: ["Sent", "leaf"], failed: ["Failed", "stamp"], unconfirmed: ["Not confirmed", "wheat"], declined: ["Declined", "grey"] };
 
 export default async function InboxItemPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const item = await getItem(id);

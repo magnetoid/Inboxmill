@@ -14,7 +14,7 @@ import { campaignWords, personalValues } from "@/lib/campaigns/approval";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { campaignHtml, getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
 import { campaignRevenue, money } from "@/lib/shop/stats";
 import { getShop } from "@/lib/shop/connection";
@@ -50,7 +50,7 @@ const dateTime = (d: Date | null) => (d ? d.toLocaleString("en-IE", { day: "nume
 const PAGE = 50;
 
 export default async function CampaignReport({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ outcome?: string; page?: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { id } = await params;
   const sp = await searchParams;
   const c = await getCampaign(id).catch(() => null);

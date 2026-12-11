@@ -2,9 +2,9 @@ import { beforeEach, expect, test, vi } from "vitest";
 
 const auth = vi.hoisted(() => ({ signedIn: true }));
 vi.mock("@/lib/session", () => ({
-  requireOwner: async () => {
+  requireUser: async () => {
     if (!auth.signedIn) throw new Error("NEXT_REDIRECT");
-    return { id: "u1", email: "owner@example.com", name: "Owner" };
+    return { id: "u1", email: "owner@example.com", name: "Owner", role: "owner" };
   },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));

@@ -6,7 +6,7 @@ import { isPlatform, PLATFORMS } from "@/lib/ads/types";
 import { parseFilter } from "@/lib/contacts/filter";
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { AudienceButtons, NewAudience } from "./buttons";
 
 const STATUS: Record<string, [string, Tone]> = { active: ["Syncing nightly", "leaf"], paused: ["Paused", "grey"], awaiting_approval: ["Waits for your approval", "wheat"], declined: ["Not used", "grey"] };
@@ -26,7 +26,7 @@ function networkSays(platform: string, r: Record<string, unknown> | null): strin
 }
 
 export default async function AdAudiences() {
-  await requireOwner();
+  await requireUser("view");
   const [rows, filters, meta, google] = await Promise.all([listAudiences(), listSavedFilters(), adAccount("meta"), adAccount("google")]);
   const networks = [meta && { id: "meta", label: PLATFORMS.meta.label, account: meta.name }, google && { id: "google", label: PLATFORMS.google.label, account: google.name }].filter(Boolean) as { id: string; label: string; account: string }[];
   const changed = await Promise.all(rows.map(newerFilter));

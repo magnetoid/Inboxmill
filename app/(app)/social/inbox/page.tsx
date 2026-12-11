@@ -5,7 +5,7 @@ import { quietZone } from "@/lib/channels/settings";
 import { listInbox } from "@/lib/social/inbox";
 import { platformLabel } from "@/lib/social/platforms";
 import { zernioConnection } from "@/lib/social/zernio";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { quiet } from "../../forms/styles";
 import { CheckButton } from "./[id]/answer";
 import { formatWhen, KIND } from "../shared";
@@ -13,7 +13,7 @@ import { formatWhen, KIND } from "../shared";
 const SIZE = 50;
 
 export default async function SocialInbox({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  await requireOwner();
+  await requireUser("view");
   const q = await searchParams;
   const status = q.status === "done" ? "done" : "open";
   const kind = q.kind && q.kind in KIND ? q.kind : undefined;

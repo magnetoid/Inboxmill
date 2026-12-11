@@ -4,7 +4,7 @@ import { PageHeader, Panel } from "@/components/ui";
 import { quietZone } from "@/lib/channels/settings";
 import { platformLabel } from "@/lib/social/platforms";
 import { listPosts } from "@/lib/social/posts";
-import { requireOwner } from "@/lib/session";
+import { requireUser } from "@/lib/session";
 import { quiet } from "../../forms/styles";
 import { StatusBadge } from "../shared";
 
@@ -13,7 +13,7 @@ const dayIn = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-CA", { 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 export default async function Calendar({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
-  await requireOwner();
+  await requireUser("view");
   const { month } = await searchParams;
   const zone = await quietZone();
   const today = dayIn(new Date(), zone);

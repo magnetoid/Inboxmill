@@ -1,10 +1,14 @@
-import { requireOwner } from "@/lib/session";
+import { PageHeader } from "@/components/ui";
+import { can } from "@/lib/roles";
+import { requireUser } from "@/lib/session";
 import { conversation } from "@/lib/janus/chat";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { Chat } from "./chat";
 
 export default async function JanusPage() {
-  await requireOwner();
+  const me = await requireUser("view");
+  // Janus may hold full control of the server.
+  if (!can(me.role, "manage")) return <PageHeader title="Janus" lead="Only the owner and admins can talk to Janus." />;
   const [{ hasKey }, messages] = await Promise.all([getJanusSettings(), conversation()]);
   return <Chat ready={hasKey} initial={messages.map((m) => ({ id: m.id, role: m.role, text: m.text, error: m.error }))} />;
 }

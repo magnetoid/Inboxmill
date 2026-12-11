@@ -1,4 +1,5 @@
 "use client";
+import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -28,6 +29,7 @@ function LivePreview({ form }: { form: Pick<EditForm, "id" | "kind" | "content">
 }
 
 export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider: boolean }) {
+  const canSend = useCan("send");
   const router = useRouter();
   const [name, setName] = useState(form.name);
   const [content, setContent] = useState(form.content);
@@ -75,9 +77,9 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
           <span className="text-xs text-muted" aria-live="polite">{saved ? "Saved" : "Not saved yet"}</span>
           <button disabled={pending || saved} onClick={() => start(async () => void (await save()))} className={quiet}>Save</button>
           {status === "live" ? (
-            <button disabled={pending} onClick={() => go("paused")} className={quiet}>Pause</button>
+            <button disabled={pending || !canSend} title={canSend ? undefined : SEND_ONLY} onClick={() => go("paused")} className={quiet}>Pause</button>
           ) : (
-            <button disabled={pending} onClick={() => go("live")} className={primary}>Go live</button>
+            <button disabled={pending || !canSend} title={canSend ? undefined : SEND_ONLY} onClick={() => go("live")} className={primary}>Go live</button>
           )}
         </div>
       </div>

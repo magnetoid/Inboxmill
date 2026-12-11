@@ -306,7 +306,7 @@ export const prepareTools = [
     async run(a, key) {
       await mustGetCampaign(a.id);
       if (!allowTest(key.id)) throw new ToolError(`This key has sent ${TESTS_PER_HOUR} test emails in the last hour. Try again later.`);
-      const [owner] = await db.select({ email: user.email }).from(user).orderBy(user.createdAt).limit(1);
+      const [owner] = await db.select({ email: user.email }).from(user).where(eq(user.role, "owner"));
       if (!owner) throw new ToolError("Inboxmill has no owner account yet.");
       const r = await sendTest(a.id, owner.email);
       if (!r.ok) throw new ToolError(r.error === NO_PROVIDER ? NO_PROVIDER : "The mail provider did not accept the test email. The owner can check the provider in Settings.");

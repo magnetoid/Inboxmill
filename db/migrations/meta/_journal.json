@@ -204,6 +204,13 @@
       "when": 1796857610814,
       "tag": "0028_ads_member_state",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796898593644,
+      "tag": "0029_open_naoko",
+      "breakpoints": true
     }
   ]
 }

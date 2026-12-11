@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth-form";
 import { needsSetup, signInAction } from "../actions";
@@ -6,12 +7,18 @@ import { needsSetup, signInAction } from "../actions";
 // and the build fails where no database is reachable (the Docker image).
 export const dynamic = "force-dynamic";
 
-export default async function SignIn() {
+export default async function SignIn({ searchParams }: { searchParams: Promise<{ reset?: string }> }) {
   if (await needsSetup()) redirect("/setup");
+  const { reset } = await searchParams;
   return (
     <>
       <h1 className="font-display text-xl font-semibold">Sign in</h1>
-      <p className="mb-5 mt-1 text-[13px] text-muted">Use the account you created when you set up Inboxmill.</p>
+      <p className="mb-5 mt-1 text-[13px] text-muted">Use your Inboxmill account.</p>
+      {reset === "done" && (
+        <p role="status" className="mb-4 rounded-lg bg-leaf-soft px-3 py-2 text-[13px] text-leaf">
+          Your new password is set. Sign in with it.
+        </p>
+      )}
       <AuthForm
         action={signInAction}
         submit="Sign in"
@@ -20,6 +27,11 @@ export default async function SignIn() {
           { name: "password", label: "Password", type: "password", autoComplete: "current-password" },
         ]}
       />
+      <p className="mt-4 text-center text-[13px]">
+        <Link href="/forgot-password" className="text-blue hover:underline">
+          Forgot your password?
+        </Link>
+      </p>
     </>
   );
 }

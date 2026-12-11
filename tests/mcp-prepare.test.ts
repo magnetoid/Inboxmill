@@ -31,7 +31,7 @@ describe("MCP prepare tools", () => {
     await resetDb();
     resetRateLimit();
     secret = (await createKey({ name: "Janus", access: "prepare" })).secret;
-    await db.insert(user).values({ id: "owner", name: "Owner", email: OWNER });
+    await db.insert(user).values({ id: "owner", name: "Owner", email: OWNER, role: "owner" });
   });
   afterEach(async () => {
     await smtp?.stop();

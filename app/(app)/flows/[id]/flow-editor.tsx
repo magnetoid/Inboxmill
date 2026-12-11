@@ -1,4 +1,5 @@
 "use client";
+import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useState, useTransition } from "react";
 import Link from "next/link";
@@ -167,6 +168,7 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
 }
 
 export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow: FlowView; stats: Record<string, StepStat>; counts: { entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready }) {
+  const canSend = useCan("send");
   const router = useRouter();
   const [name, setName] = useState(flow.name);
   const [trigger, setTrigger] = useState(flow.trigger);
@@ -312,7 +314,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {locked ? (
-            <button type="button" className={quiet} disabled={pending} onClick={() => setStatus("paused")}>
+            <button type="button" className={quiet} disabled={pending || !canSend} title={canSend ? undefined : SEND_ONLY} onClick={() => setStatus("paused")}>
               Pause
             </button>
           ) : (
@@ -331,7 +333,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
               >
                 <Trash2 size={14} /> Delete
               </button>
-              <button type="button" className={primary} disabled={pending} onClick={() => setStatus("live")}>
+              <button type="button" className={primary} disabled={pending || !canSend} title={canSend ? undefined : SEND_ONLY} onClick={() => setStatus("live")}>
                 {flow.status === "paused" ? "Turn on again" : "Turn on"}
               </button>
             </>

@@ -1,4 +1,5 @@
 "use client";
+import { useCan } from "@/components/role";
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -34,7 +35,7 @@ function useControl(id: string) {
   return { pending, error, run };
 }
 
-export function StatusControls({ id, status, flow }: { id: string; status: string; flow: boolean }) {
+function StatusControlsInner({ id, status, flow }: { id: string; status: string; flow: boolean }) {
   const { pending, error, run } = useControl(id);
   const router = useRouter();
   return (
@@ -70,7 +71,7 @@ export function StatusControls({ id, status, flow }: { id: string; status: strin
   );
 }
 
-export function ResendUnconfirmed({ id, count }: { id: string; count: number }) {
+function ResendUnconfirmedInner({ id, count }: { id: string; count: number }) {
   const { pending, error, run } = useControl(id);
   const people = `${count.toLocaleString("en-IE")} ${count === 1 ? "person" : "people"}`;
   return (
@@ -93,4 +94,12 @@ export function ResendUnconfirmed({ id, count }: { id: string; count: number }) 
       </button>
     </div>
   );
+}
+
+export function StatusControls(props: Parameters<typeof StatusControlsInner>[0]) {
+  return useCan("send") ? <StatusControlsInner {...props} /> : null;
+}
+
+export function ResendUnconfirmed(props: Parameters<typeof ResendUnconfirmedInner>[0]) {
+  return useCan("send") ? <ResendUnconfirmedInner {...props} /> : null;
 }
