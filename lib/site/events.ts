@@ -130,11 +130,14 @@ export async function formStats(): Promise<Map<string, { views: number; signups:
   return new Map(r.rows.map((x) => [x.form_id, { views: x.views, signups: x.signups }]));
 }
 
-/** How each version of a form under an A/B test does, since the test began. */
+/** How each version of a form under an A/B test does, since the test began: people who saw it, and how many of them signed up. Page loads do not count. */
 export async function formTestStats(formId: string, since: Date | null): Promise<Record<FormSide, SideNumbers>> {
   const r = await db.execute<{ variant: FormSide; views: number; signups: number }>(
-    sql`select variant, count(*) filter (where kind = 'form_view')::int as views, count(*) filter (where kind = 'form_submit')::int as signups
-        from site_events where form_id = ${formId} and variant is not null and created_at >= ${(since ?? new Date(0)).toISOString()}::timestamptz group by variant`,
+    sql`select variant, count(*)::int as views, count(*) filter (where signed)::int as signups from (
+          select variant, visitor_id, bool_or(kind = 'form_view') as saw, bool_or(kind = 'form_submit') as signed from site_events
+          where form_id = ${formId} and variant is not null and kind in ('form_view', 'form_submit') and created_at >= ${(since ?? new Date(0)).toISOString()}::timestamptz
+          group by variant, visitor_id) v
+        where saw group by variant`,
   );
   const of = (v: FormSide) => r.rows.find((x) => x.variant === v);
   return { a: { views: of("a")?.views ?? 0, signups: of("a")?.signups ?? 0 }, b: { views: of("b")?.views ?? 0, signups: of("b")?.signups ?? 0 } };
