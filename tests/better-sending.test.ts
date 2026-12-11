@@ -72,6 +72,27 @@ describe("better sending", () => {
       }
     });
 
+    it("follows time settings changed after approval, counted from the scheduled moment", async () => {
+      await setQuietZone("UTC");
+      await makeContacts(2);
+      const at = new Date(new Date().setUTCMinutes(0, 0, 0) - 2 * HOUR);
+      const hour = (n: number) => new Date(at.getTime() + n * HOUR).getUTCHours();
+      const times = async (before: object, after: object) => {
+        const c = await draft(before);
+        await startCampaign(c.id, { at: new Date(Date.now() + 24 * HOUR), fixRecipientsNow: true });
+        if (Object.keys(after).length) await updateCampaign(c.id, after);
+        // The moment came two hours ago and the worker is late.
+        await db.update(campaigns).set({ scheduledAt: at }).where(eq(campaigns.id, c.id));
+        await runCampaign(c.id, { sleep: async () => {}, maxBatches: 0 });
+        return (await rowsOf(c.id)).map((r) => r.nextAttemptAt && (r.nextAttemptAt.getTime() - at.getTime()) / HOUR);
+      };
+      expect(await times({}, { sendTime: "zone", sendHour: hour(5) })).toEqual([5, 5]);
+      expect(await times({ sendTime: "zone", sendHour: hour(5) }, { sendHour: hour(7) })).toEqual([7, 7]);
+      expect(await times({ sendTime: "zone", sendHour: hour(5) }, { sendTime: "once" })).toEqual([null, null]);
+      // Being late does not move anyone to the next day.
+      expect(await times({ sendTime: "zone", sendHour: hour(0) }, {})).toEqual([0, 0]);
+    });
+
     it("waits for each person's turn", async () => {
       const [first] = await makeContacts(2);
       const hour = (new Date().getUTCHours() + 5) % 24;
