@@ -77,8 +77,11 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
   }
 }
 
-/** The worker's round: moves everyone in a live flow whose time has come. Safe to run several at once. Returns how many people moved. */
-export async function advanceFlows(now: Date = new Date(), limit = 200): Promise<number> {
+/**
+ * The worker's round: moves everyone in a live flow whose time has come. Safe to run several at once. Returns how many people moved.
+ * The database keeps time finer than a Date does, so "now" is the next whole millisecond: someone who just came in is not left for the next round.
+ */
+export async function advanceFlows(now: Date = new Date(Date.now() + 1), limit = 200): Promise<number> {
   const due = await db.execute<Due>(sql`
     update flow_runs set held_until = ${now.toISOString()}::timestamptz + make_interval(mins => ${HOLD_MINUTES})
     where id in (
