@@ -135,18 +135,23 @@ describe("forms and audience", () => {
   describe("A/B tests of forms", () => {
     it("counts each version since the test began, and follows the rules of the version filled in", async () => {
       const formId = await live({});
-      const visit = (variant?: string) => recordEvent({ visitorId: randomUUID(), kind: "form_view", url: URL_, formId, variant });
+      const visit = (variant?: string, visitorId: string = randomUUID()) => recordEvent({ visitorId, kind: "form_view", url: URL_, formId, variant });
       await visit();
       await updateForm(formId, { contentB: { ...defaultContent(), heading: "B", wheel: { prizes: PRIZES } } });
       const f = (await getForm(formId))!;
       expect(f.testStartedAt).toBeInstanceOf(Date);
       expect(publicForm(f).contentB).toMatchObject({ heading: "B", wheel: { labels: ["10% off", "Nothing"] } });
-      await visit("a");
-      await visit("b");
+      const [ann, bob] = [randomUUID(), randomUUID()];
+      // A form on the page is shown again with every page they open: that is still one person.
+      for (let i = 0; i < 3; i++) await visit("a", ann);
+      for (let i = 0; i < 3; i++) await visit("b", bob);
       await visit("b");
       await visit("z");
-      expect((await ok({ formId, email: "a@example.com", side: "a", visitorId: randomUUID(), url: URL_ })).prize).toBeUndefined();
-      expect((await ok({ formId, email: "b@example.com", side: "b", visitorId: randomUUID(), url: URL_ })).prize).toBeDefined();
+      expect((await ok({ formId, email: "a@example.com", side: "a", visitorId: ann, url: URL_ })).prize).toBeUndefined();
+      expect((await ok({ formId, email: "b@example.com", side: "b", visitorId: bob, url: URL_ })).prize).toBeDefined();
+      // Signing up twice is one signup, and someone who never saw the version is not part of the test.
+      await ok({ formId, email: "b2@example.com", side: "b", visitorId: bob, url: URL_ });
+      await ok({ formId, email: "c@example.com", side: "a", visitorId: randomUUID(), url: URL_ });
       expect(await formTestStats(formId, f.testStartedAt)).toEqual({ a: { views: 1, signups: 1 }, b: { views: 2, signups: 1 } });
       // Saving again keeps the numbers. A new test starts from nothing.
       await updateForm(formId, { contentB: { ...defaultContent(), heading: "B2" } });
@@ -168,8 +173,9 @@ describe("forms and audience", () => {
 
   it("the public address answers with the prize and takes the second step", async () => {
     const formId = await live({ wheel: { prizes: PRIZES }, askFirstName: true, steps: true });
+    // An address of its own: the limit on tries is shared with the other test files.
     const post = async (body: object) => {
-      const r = await POST(new Request("https://mail.example.com/api/site/subscribe", { method: "POST", body: JSON.stringify(body) }));
+      const r = await POST(new Request("https://mail.example.com/api/site/subscribe", { method: "POST", headers: { "x-forwarded-for": "203.0.113.77" }, body: JSON.stringify(body) }));
       return { status: r.status, body: await r.json() };
     };
     const one = await post({ form: formId, email: "a@example.com" });
