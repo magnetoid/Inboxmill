@@ -4,19 +4,20 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Dialog } from "../forms/forms-client";
 import { field, primary, quiet } from "../forms/styles";
-import { useT } from "@/components/i18n";
-import { LOCALE_NAMES, LOCALES, type Locale } from "@/lib/i18n/locales";
+import { useLocale, useT } from "@/components/i18n";
+import { languageName, LOCALE_NAMES, LOCALES, type Locale } from "@/lib/i18n/locales";
 import { saveLanguagesAction } from "./language-actions";
 
 /** `mine` null: the browser's language. `customer` null: this person may not change it. */
 export function LanguagePanel({ mine, customer }: { mine: Locale | null; customer: Locale | null }) {
   const t = useT();
+  const reader = useLocale();
   const [open, setOpen] = useState(false);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 p-5">
       <div className="max-w-[60ch] space-y-1 text-[13.5px] text-muted">
-        <p>{mine ? t("You read Inboxmill in {language}.", { language: LOCALE_NAMES[mine] }) : t("You read Inboxmill in your browser's language.")}</p>
-        {customer && <p>{t("Your customers see pages, popups and email footers in {language}.", { language: LOCALE_NAMES[customer] })}</p>}
+        <p>{mine ? t("You read Inboxmill in {language}.", { language: languageName(mine, reader) }) : t("You read Inboxmill in your browser's language.")}</p>
+        {customer && <p>{t("Your customers see pages, popups and email footers in {language}.", { language: languageName(customer, reader) })}</p>}
       </div>
       <button type="button" className={quiet} onClick={() => setOpen(true)}>
         {t("Change")}
@@ -34,7 +35,7 @@ function LanguageDialog({ mine, customer, onClose }: { mine: Locale | null; cust
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   return (
-    <Dialog label={t("Settings")} title={t("Language")} onClose={onClose}>
+    <Dialog label={t("Language")} title={t("Language")} onClose={onClose}>
       <form
         className="space-y-4"
         onSubmit={(e) => {

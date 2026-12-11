@@ -10,6 +10,15 @@ export const LOCALE_NAMES: Record<Locale, string> = { en: "English", sr: "Srpski
 /** What dates and numbers follow. English keeps the formats Inboxmill always had. */
 export const INTL_LOCALE: Record<Locale, string> = { en: "en-IE", sr: "sr-Latn-RS", de: "de-DE" };
 
+/** A language's name in the reader's language, for sentences ("auf Serbisch"). The pickers show each in its own (LOCALE_NAMES). */
+export function languageName(of: Locale, reader: Locale): string {
+  try {
+    return new Intl.DisplayNames([INTL_LOCALE[reader]], { type: "language" }).of(of) ?? LOCALE_NAMES[of];
+  } catch {
+    return LOCALE_NAMES[of];
+  }
+}
+
 /** The best match for a browser's Accept-Language header, or English. Serbian in Cyrillic, Croatian and Bosnian read the Latin Serbian best. */
 export function fromAcceptLanguage(header: string | null | undefined): Locale {
   const wanted = (header ?? "")

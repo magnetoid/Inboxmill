@@ -26,7 +26,7 @@ export default async function EditCampaign({ params, searchParams }: { params: P
     <>
       {c.declineReason && (
         <p role="status" className="mb-4 rounded-xl bg-wheat-soft px-4 py-3 text-[13px]">
-          <span className="font-semibold">{t("You declined a send request for this campaign.")}</span> {c.declineReason}
+          <span className="font-semibold">{t("You declined a send request for this campaign.")}</span> {t(c.declineReason)}
         </p>
       )}
     <Editor

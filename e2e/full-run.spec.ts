@@ -1539,7 +1539,10 @@ test("the owner reads the app in German, and the shop's customers get Serbian", 
   const other = await visitor.newPage();
   await other.goto(new URL("/sign-in", page.url()).toString());
   await expect(other.locator("html")).toHaveAttribute("lang", "sr");
-  // CUSTOMER_CHECK
+  // The shop's site script speaks the customer language, whatever the owner reads.
+  const js = await (await other.request.get(new URL("/s.js", page.url()).toString())).text();
+  expect(js).toContain('"Subscribe":"Prijavite se"');
+  expect(js).toContain('"Thank you.":"Hvala."');
   await visitor.close();
 
   // Back as it was, for the tests that run after.

@@ -1,4 +1,5 @@
 import { m } from "@/lib/i18n/translate";
+import { customerLocale, customerT } from "@/lib/i18n/server";
 import { baseUrl } from "@/lib/workspace/context";
 import { and, eq, inArray, isNull, sql, lte } from "drizzle-orm";
 import { db, type Tx } from "@/db";
@@ -433,7 +434,9 @@ async function sendLoop(
     return v === "b" && testing(c) ? { subject: c.abTest.subjectB, previewText: c.abTest.previewTextB.trim() ? c.abTest.previewTextB : c.previewText, blocks: otherBlocks ?? c.blocks } : { subject: c.subject, previewText: c.previewText, blocks: c.blocks };
   };
   const personal = c.mode === "blocks" && isPersonal([...c.blocks, ...(otherBlocks ?? [])]);
-  const finder = productFinder();
+  // The words Inboxmill adds to each email (the footer, prices) are in the customer language, read once for the run.
+  const [locale, footer] = [await customerLocale(), await customerT()];
+  const finder = productFinder(new Date(), locale);
   /** Emails already rendered: the same blocks and words give the same HTML. */
   const rendered = new Map<string, string>();
   const htmlOf = async ({ previewText, blocks: own }: { previewText: string; blocks: Campaign["blocks"] }, who: Who): Promise<string> => {
@@ -441,7 +444,7 @@ async function sendLoop(
     const key = personal || otherBlocks ? JSON.stringify([previewText, blocks]) : previewText;
     const hit = rendered.get(key);
     if (hit !== undefined) return hit;
-    const html = await campaignHtml({ ...c, previewText }, { blocks });
+    const html = await campaignHtml({ ...c, previewText }, { blocks, locale });
     if (rendered.size >= 200) rendered.clear();
     rendered.set(key, html);
     return html;
@@ -514,6 +517,7 @@ async function sendLoop(
         if (personal || changed) await addLinks(id, html, linkIds);
         email = prepareForRecipient({
           base: await baseUrl(),
+          t: footer,
           subject: v.subject,
           html,
           contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product },
@@ -632,7 +636,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
   const zone = await quietZone();
   const consent = c.channel === "sms" ? contacts.smsConsentAt : contacts.whatsappConsentAt;
   const started = Date.now();
-  const finder = productFinder();
+  const finder = productFinder(new Date(), await customerLocale());
   const aboutProduct = usesProduct(c.text);
   let failuresInARow = 0;
 

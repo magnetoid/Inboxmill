@@ -3,6 +3,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import type { ProductSource } from "@/lib/email/blocks";
 import { money } from "@/lib/money";
+import type { Locale } from "@/lib/i18n/locales";
 import { getShop } from "./connection";
 import { COUNTED } from "./link";
 
@@ -59,7 +60,8 @@ type Row = { id: string; external_id: string; name: string; price_cents: string 
 const COLUMNS = sql`p.id, p.external_id, p.name, p.price_cents, p.image, p.url`;
 
 /** Looks products up for people, one run at a time: what is the same for everyone is read once. */
-export function productFinder(now: Date = new Date()) {
+/** `locale`: the customer language, for prices. */
+export function productFinder(now: Date = new Date(), locale: Locale = "en") {
   let currency: Promise<string> | null = null;
   const shared = new Map<string, Promise<Shown[]>>();
   const show = async (query: SQL): Promise<Shown[]> => {
@@ -69,7 +71,7 @@ export function productFinder(now: Date = new Date()) {
       currency = null;
       throw e;
     });
-    return rows.map((r) => ({ id: r.id, externalId: r.external_id, name: r.name, price: r.price_cents === null ? "" : money(Number(r.price_cents), cur), image: r.image, url: r.url }));
+    return rows.map((r) => ({ id: r.id, externalId: r.external_id, name: r.name, price: r.price_cents === null ? "" : money(Number(r.price_cents), cur, locale), image: r.image, url: r.url }));
   };
   const once = (key: string, query: SQL) => {
     const known = shared.get(key);

@@ -52,7 +52,7 @@ export function ContactChannels({ contact }: { contact: View }) {
               e.preventDefault();
               start(async () => {
                 const r = await saveChannels({ id: contact.id, phone, sms, whatsapp });
-                if (r && "error" in r) return setError(r.error);
+                if (r && "error" in r) return setError(t(r.error));
                 router.refresh();
                 setOpen(false);
               });

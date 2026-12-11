@@ -167,7 +167,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
               </>
             )}
             <dt className="text-muted">{t("Who")}</dt>
-            <dd className="font-medium">{c.resendOf ? await resendWho(c.resendOf, c.filter ? describeFilter(filter) : null) : describeFilter(filter)}</dd>
+            <dd className="font-medium">{c.resendOf ? await resendWho(c.resendOf, c.filter ? describeFilter(filter, t) : null) : describeFilter(filter, t)}</dd>
             <dt className="text-muted">{t("When")}</dt>
             <dd className="font-medium">{c.requestedSendAt ? dateTime(c.requestedSendAt) : t("As soon as you approve")}</dd>
             {c.sendTime !== "once" && (
@@ -224,7 +224,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
               <p className="font-semibold">{t("Parts of this email differ from person to person")}</p>
               <p className="mt-1">{t("The preview shows every part, with examples from your shop.")}</p>
               <ul className="mt-2 list-disc space-y-1 pl-4">
-                {[...describePersonal(c.blocks), ...(other ? describePersonal(other).map((x) => t("Version B: {part}", { part: x })) : [])].map((x, i) => (
+                {[...describePersonal(c.blocks, t), ...(other ? describePersonal(other, t).map((x) => t("Version B: {part}", { part: x })) : [])].map((x, i) => (
                   <li key={i}>{x}</li>
                 ))}
               </ul>

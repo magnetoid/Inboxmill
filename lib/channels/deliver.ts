@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { customerLocale } from "@/lib/i18n/server";
 import { db } from "@/db";
 import { contacts, messages } from "@/db/schema";
 import { applyMerge, usesProduct } from "@/lib/email/merge";
@@ -22,7 +23,7 @@ export async function deliverStep(input: { runId: string; contactId: string; ste
   if (!c) return "skipped";
   // A spam complaint ends every channel, and someone who has not confirmed their signup is not a contact yet.
   if (c.status === "complained" || c.status === "pending") return "skipped";
-  const person = { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(step.text, step.type === "push" ? step.title : "") ? await productFinder(input.now).subject({ contactId: c.id, entryKey: input.entryKey ?? "" }) : null };
+  const person = { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(step.text, step.type === "push" ? step.title : "") ? await productFinder(input.now, await customerLocale()).subject({ contactId: c.id, entryKey: input.entryKey ?? "" }) : null };
 
   if (step.type === "push") {
     // A notification has no consent switch of its own in Inboxmill, so it follows the email status.

@@ -79,11 +79,11 @@ function Switcher({ workspaces }: { workspaces: WorkspaceLink[] }) {
   const t = useT();
   const current = workspaces.find((w) => w.current);
   if (!current) return null;
-  if (workspaces.length < 2) return <p className="truncate px-3 pb-4 text-[12.5px] font-medium text-white/60">{current.name}</p>;
+  if (workspaces.length < 2) return <p className="truncate px-3 pb-4 text-[12.5px] font-medium text-white/60">{t(current.name)}</p>;
   return (
     <details className="relative px-1 pb-4">
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-white/80 hover:bg-white/8 hover:text-white">
-        <span className="truncate">{current.name}</span>
+        <span className="truncate">{t(current.name)}</span>
         <ChevronsUpDown size={14} className="ml-auto shrink-0 text-white/50" aria-hidden="true" />
         <span className="sr-only">{t("Switch workspace")}</span>
       </summary>
@@ -95,7 +95,7 @@ function Switcher({ workspaces }: { workspaces: WorkspaceLink[] }) {
             aria-current={w.current ? "true" : undefined}
             className={`block truncate rounded-md px-3 py-2 text-[13px] ${w.current ? "bg-mist font-semibold text-ink" : "text-ink hover:bg-mist"}`}
           >
-            {w.name}
+            {t(w.name)}
           </a>
         ))}
       </div>

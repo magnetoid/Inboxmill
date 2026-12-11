@@ -27,7 +27,7 @@ const ENGLISH = makeT("en", {});
 export function describePersonal(blocks: Block[], t: T = ENGLISH): string[] {
   return every(blocks).flatMap((b) => [
     ...(b.type === "products" ? [t("Up to {n, plural, one {# product} other {# products}}, different for each person: {source}.", { n: b.max, source: t(SOURCE_WORDS[b.source]) })] : []),
-    ...(b.showTo ? [t("One {type} block goes only to “{name}”. {filter}.", { type: b.type, name: b.showTo.name, filter: describeFilter(b.showTo.filter) })] : []),
+    ...(b.showTo ? [t("One {type} block goes only to “{name}”. {filter}.", { type: b.type, name: b.showTo.name, filter: describeFilter(b.showTo.filter, t) })] : []),
   ]);
 }
 

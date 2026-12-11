@@ -1,4 +1,6 @@
 import { m } from "@/lib/i18n/translate";
+import { customerLocale, customerT } from "@/lib/i18n/server";
+import type { Locale } from "@/lib/i18n/locales";
 import { baseUrl } from "@/lib/workspace/context";
 import { isNull, and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -212,10 +214,12 @@ export async function listCampaigns(status?: CampaignStatus | CampaignStatus[]):
  * The campaign's HTML before personal fields and tracking are added. Blocks that differ per person show samples;
  * `blocks: "shared"` leaves them out, and `blocks` as a list is what one person gets.
  */
-export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & { styles?: ThemePatch | null }, opts: { blocks?: Block[] | "shared" } = {}): Promise<string> {
+/** `locale`: the customer language, read once by a caller that renders many emails. */
+export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & { styles?: ThemePatch | null }, opts: { blocks?: Block[] | "shared"; locale?: Locale } = {}): Promise<string> {
   if (c.mode === "html") return c.html;
-  const blocks = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder());
-  return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand() });
+  const locale = opts.locale ?? (await customerLocale());
+  const blocks = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder(new Date(), locale));
+  return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand(), locale });
 }
 
 /** Sends one copy to `to` with sample personal fields, and one of each version of an A/B test. Writes nothing to the database. */
@@ -234,6 +238,7 @@ export const versionB = (c: Campaign): Campaign => ({ ...c, subject: c.abTest?.s
 async function sendSample(active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>, c: Campaign, to: string, label: string): Promise<SendResult> {
   const email = prepareForRecipient({
     base: await baseUrl(),
+    t: await customerT(),
     html: await campaignHtml(c),
     subject: c.subject || c.name,
     contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT },
