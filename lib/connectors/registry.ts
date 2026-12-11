@@ -13,7 +13,10 @@ export const CONNECTORS: ConnectorDef[] = [
   { id: "resend", kind: "mail", label: "Resend", group: "Email sending", detail: "Simple API, reports bounces", panel: "mail" },
   { id: "mailgun", kind: "mail", label: "Mailgun", group: "Email sending", detail: "US or EU, reports bounces", panel: "mail" },
   { id: "sendgrid", kind: "mail", label: "SendGrid", group: "Email sending", detail: "Twilio SendGrid, reports bounces", panel: "mail" },
-  { id: "woocommerce", kind: "shop", label: "WooCommerce", group: "Shop", detail: "Orders and products", panel: "shop" },
+  { id: "woocommerce", kind: "shop", label: "WooCommerce", group: "Shop", detail: "Orders and products, reported as they change", panel: "shop" },
+  { id: "shopify", kind: "shop", label: "Shopify", group: "Shop", detail: "Orders and products, reported as they change", panel: "shop" },
+  { id: "vendure", kind: "shop", label: "Vendure", group: "Shop", detail: "Orders and products, every 15 minutes", panel: "shop" },
+  { id: "medusa", kind: "shop", label: "Medusa", group: "Shop", detail: "Orders and products, every 15 minutes", panel: "shop" },
   { id: "twilio", kind: "text", label: "Twilio", group: "SMS and WhatsApp", detail: "Text messages in flows", panel: "text" },
   zernio,
 ];

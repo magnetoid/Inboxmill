@@ -1,29 +1,31 @@
-import { shopWebhookSecret } from "@/lib/shop/connection";
-import { removeOrder, removeProduct, storeOrder, storeProduct } from "@/lib/shop/sync";
-import { verifyWebhook } from "@/lib/shop/woo";
+import { getShop, shopKeys, shopWebhookSecret } from "@/lib/shop/connection";
+import { shopConnector } from "@/lib/shop/connectors";
+import { deleteOrder, deleteProduct, saveOrder, saveProduct } from "@/lib/shop/sync";
 
 const MAX = 1_000_000;
 const answer = (status: number) => new Response(null, { status });
 
-/** WooCommerce calls this when an order or a product is made or changed. Only a correctly signed call is believed. */
+/** The connected shop calls this when an order or a product is made or changed. Only a correctly signed call is believed. */
 export async function POST(req: Request): Promise<Response> {
   if (Number(req.headers.get("content-length") ?? 0) > MAX) return answer(413);
   const raw = await req.text();
   if (raw.length > MAX) return answer(413);
+  const shop = await getShop();
+  const hooks = shop ? shopConnector(shop.kind).webhooks : undefined;
   const secret = await shopWebhookSecret();
-  if (!secret || !verifyWebhook(raw, req.headers.get("x-wc-webhook-signature"), secret)) return answer(401);
+  if (!shop || !hooks || !secret || !hooks.verify(raw, req.headers, secret)) return answer(401);
   let body: unknown;
   try {
     body = JSON.parse(raw);
   } catch {
-    return answer(200); // the shop's first hello is not JSON
+    return answer(200); // WooCommerce's first hello is not JSON
   }
-  const topic = req.headers.get("x-wc-webhook-topic") ?? "";
   try {
-    if (topic === "order.deleted") await removeOrder(body);
-    else if (topic === "product.deleted") await removeProduct(body);
-    else if (topic.startsWith("order.")) await storeOrder(body);
-    else if (topic.startsWith("product.")) await storeProduct(body);
+    const change = hooks.parse(req.headers, body, await shopKeys(shop));
+    if (!change) return answer(200);
+    if ("remove" in change) await (change.kind === "order" ? deleteOrder(change.remove) : deleteProduct(change.remove));
+    else if (change.kind === "order") await saveOrder(change.item);
+    else await saveProduct(change.item);
   } catch (e) {
     console.error("[shop] webhook failed", e instanceof Error ? e.message : e);
     return answer(500); // the shop tries again later

@@ -8,9 +8,10 @@ import { enqueue, JOBS } from "@/lib/queue";
 
 type Result = { ok: true; note?: string } | { error: string };
 
-export async function connectShopAction(input: { url: string; key: string; secret: string }): Promise<Result> {
+export async function connectShopAction(input: { platform?: string; url: string; key?: string; secret: string; storefront?: string }): Promise<Result> {
   await requireOwner();
-  const r = await connectShop({ url: String(input?.url ?? ""), key: String(input?.key ?? ""), secret: String(input?.secret ?? "") });
+  const s = (v: unknown) => String(v ?? "").slice(0, 2000);
+  const r = await connectShop({ platform: s(input?.platform), url: s(input?.url), key: s(input?.key), secret: s(input?.secret), storefront: s(input?.storefront) });
   revalidatePath("/settings");
   return r.ok ? { ok: true } : { error: r.error };
 }
