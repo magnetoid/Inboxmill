@@ -9,7 +9,9 @@ import { byChance, findStep, firstOf, stepAfter, waitMinutes, type Step, type Tr
 import { bare, cartEmptied, productOf } from "@/lib/shop/personal";
 import type { Filter } from "@/lib/contacts/filter-types";
 
-type Due = { id: string; flow_id: string; contact_id: string; step: number; step_id: string | null; entry_key: string };
+type Due = { id: string; flow_id: string; contact_id: string; step: number; step_id: string | null; entry_key: string; entered_at: string };
+type FlowNow = { steps: Step[]; trigger: Trigger; holdoutPercent: number; holdoutSince: Date | null };
+export const HELD_BACK = "Held back, to measure what this flow adds.";
 const HOLD_MINUTES = 10;
 const REMOVED = "The step they were waiting at was removed.";
 
@@ -35,12 +37,16 @@ async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
 }
 
 /** Moves one person as far as they can go right now: up to the next wait, or to the end. */
-async function advanceRun(run: Due, { steps, trigger }: { steps: Step[]; trigger: Trigger }, now: Date): Promise<void> {
+async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
+  const { steps, trigger } = flow;
   let passed = run.step;
   // A run from before branches knows its place only as a number: the step at that place in the top list.
   let id: string = run.step_id ?? steps[run.step]?.id ?? "";
   const save = (set: Partial<typeof flowRuns.$inferInsert>) => db.update(flowRuns).set({ heldUntil: null, ...set }).where(eq(flowRuns.id, run.id));
   const matches = async (filter: Filter) => (await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.id, run.contact_id), filterToSql(filter)))).length > 0;
+  // Someone who just came in may belong to the share that gets nothing. It is the same people each time, or a second cart would mix the groups.
+  if (run.step === 0 && run.step_id === null && flow.holdoutPercent && flow.holdoutSince && new Date(run.entered_at) >= flow.holdoutSince && byChance(run.contact_id, `holdout:${run.flow_id}`, flow.holdoutPercent))
+    return void (await save({ status: "left", reason: HELD_BACK, heldOut: true }));
   for (;;) {
     if (id === "") return void (await save({ step: passed, stepId: "", status: "done" }));
     const step = findStep(steps, id);
@@ -79,12 +85,12 @@ export async function advanceFlows(now: Date = new Date(), limit = 200): Promise
       select r.id from flow_runs r join flows f on f.id = r.flow_id
       where f.status = 'live' and r.status = 'waiting' and r.next_at <= ${now.toISOString()}::timestamptz and (r.held_until is null or r.held_until <= ${now.toISOString()}::timestamptz)
       order by r.next_at for update of r skip locked limit ${limit})
-    returning id, flow_id, contact_id, step, step_id, entry_key`);
-  const flowOf = new Map<string, { steps: Step[]; trigger: Trigger }>();
+    returning id, flow_id, contact_id, step, step_id, entry_key, entered_at`);
+  const flowOf = new Map<string, FlowNow>();
   for (const run of due.rows) {
     if (!flowOf.has(run.flow_id)) {
-      const [f] = await db.select({ steps: flows.steps, trigger: flows.trigger }).from(flows).where(eq(flows.id, run.flow_id));
-      flowOf.set(run.flow_id, { steps: (f?.steps ?? []) as Step[], trigger: (f?.trigger ?? { type: "subscribed" }) as Trigger });
+      const [f] = await db.select({ steps: flows.steps, trigger: flows.trigger, holdoutPercent: flows.holdoutPercent, holdoutSince: flows.holdoutSince }).from(flows).where(eq(flows.id, run.flow_id));
+      flowOf.set(run.flow_id, { steps: (f?.steps ?? []) as Step[], trigger: (f?.trigger ?? { type: "subscribed" }) as Trigger, holdoutPercent: f?.holdoutPercent ?? 0, holdoutSince: f?.holdoutSince ?? null });
     }
     try {
       await advanceRun(run, flowOf.get(run.flow_id)!, now);

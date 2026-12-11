@@ -22,7 +22,8 @@ import { countRecipients, parseFilter, type Filter } from "@/lib/contacts/filter
 import { audienceCounts, getContact, listContacts, listFieldNames, listTagNames } from "@/lib/contacts/service";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
 import { versionB, campaignHtml, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
-import { campaignStats, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
+import { campaignHoldout } from "@/lib/campaigns/holdout";
+import { campaignStats, funnel, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
 import { applyMerge } from "@/lib/email/merge";
 import { listTemplates, STARTERS } from "@/lib/email/templates";
 import { htmlToText } from "@/lib/email/render";
@@ -80,6 +81,7 @@ export const campaignOut = (c: Campaign) => ({
   ab_test: c.abTest ? { subject_b: c.abTest.subjectB, preview_text_b: c.abTest.previewTextB, test_percent: c.abTest.testPercent, wait_hours: c.abTest.waitHours, metric: c.abTest.metric, blocks_b: c.abTest.blocksB ?? null, winner: c.abWinner ?? null } : null,
   send_time: describeSendTime(c.sendTime, c.sendHour),
   ignores_message_limit: c.ignoreLimit,
+  held_back_percent: c.holdoutPercent,
   again_for_non_openers_of: c.resendOf,
   audience: c.resendOf ? "People who got an earlier campaign and did not open it" : c.filter == null ? "Everyone subscribed" : "A filter",
   filter: c.filter ?? null,
@@ -265,10 +267,18 @@ export const readTools = [
     summary: (a) => `campaign ${a.id}${a.outcome ? `, ${a.outcome}` : ""}`,
     async run(a) {
       const c = await mustGetCampaign(a.id);
-      const [numbers, links, recipients] = await Promise.all([campaignStats(c.id), linkStats(c.id), listRecipients(c.id, a.outcome ?? "all", a.page ?? 1, PAGE_SIZE)]);
+      const [numbers, links, recipients, steps, held] = await Promise.all([campaignStats(c.id), linkStats(c.id), listRecipients(c.id, a.outcome ?? "all", a.page ?? 1, PAGE_SIZE), funnel({ campaignId: c.id }), campaignHoldout(c.id)]);
       return {
         campaign: { id: c.id, name: c.name, status: c.status },
         numbers,
+        people_who_ordered_after_a_click: steps.ordered,
+        // People who got nothing, to compare with: what both groups spent in the 14 days after the start.
+        holdout: held && {
+          got: { people: held.got.people, ordered: held.got.buyers, spent: held.got.revenueCents / 100 },
+          held_back: { people: held.held.people, ordered: held.held.buyers, spent: held.held.revenueCents / 100 },
+          extra_sales: held.verdict === "real" ? held.extraCents / 100 : null,
+          verdict: { early: "Too early to say.", chance: "No proof of a difference: what there is could be luck.", real: "The difference is larger than luck explains." }[held.verdict],
+        },
         links,
         recipients: {
           total: recipients.total,

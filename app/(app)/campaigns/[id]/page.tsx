@@ -21,7 +21,12 @@ import { blocksOfB, campaignHtml, getCampaign, type CampaignStatus } from "@/lib
 import { campaignRevenue, money } from "@/lib/shop/stats";
 import { getShop } from "@/lib/shop/connection";
 import { describeCoupon } from "@/lib/campaigns/coupons";
-import { campaignStats, linkStats, listRecipients, OUTCOMES, type Outcome } from "@/lib/campaigns/stats";
+import { campaignStats, clicksBySide, funnel, linkStats, listRecipients, OUTCOMES, type Outcome } from "@/lib/campaigns/stats";
+import { MillStream } from "@/components/charts";
+import { HoldoutPanel } from "@/components/holdout";
+import { campaignHoldout } from "@/lib/campaigns/holdout";
+import { heldOf } from "@/lib/campaigns/holdout-types";
+import { clickMap } from "@/lib/campaigns/click-map";
 import { AutoRefresh, ResendUnconfirmed, StatusControls } from "./report-controls";
 
 const statusLabel: Record<CampaignStatus, [string, Tone]> = {
@@ -72,7 +77,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
     const values = await personalValues(c, personal.used.filter((f) => f !== "email"));
     const short = (v: string) => (v.length > 160 ? `${v.slice(0, 160)}…` : v);
     const asker = keys.find((k) => k.id === c.requestedByKeyId)?.name ?? "An agent";
-    const people = `${int(now)} ${now === 1 ? "person" : "people"}`;
+    const held = heldOf(now, c.holdoutPercent);
+    const people = `${int(now - held)} ${now - held === 1 ? "person" : "people"}`;
     const timePassed = !!c.requestedSendAt && c.requestedSendAt.getTime() <= Date.now();
     return (
       <>
@@ -128,8 +134,16 @@ export default async function CampaignReport({ params, searchParams }: { params:
             <dt className="text-muted">To</dt>
             <dd className="font-medium">
               {people} right now
-              {c.requestedRecipients != null && c.requestedRecipients !== now ? `. It was ${int(c.requestedRecipients)} when the agent asked.` : ""}
+              {c.requestedRecipients != null && c.requestedRecipients !== now ? `. ${int(now)} match now; it was ${int(c.requestedRecipients)} when the agent asked.` : ""}
             </dd>
+            {c.holdoutPercent > 0 && (
+              <>
+                <dt className="text-muted">Held back</dt>
+                <dd className="font-medium">
+                  {int(held)} more, picked at random, get nothing, to measure what the campaign adds ({c.holdoutPercent}%)
+                </dd>
+              </>
+            )}
             <dt className="text-muted">Who</dt>
             <dd className="font-medium">{c.resendOf ? `People who got “${(await getCampaign(c.resendOf))?.name ?? "a deleted campaign"}” and did not open it${c.filter ? `, and match: ${describeFilter(filter)}` : ""}` : describeFilter(filter)}</dd>
             <dt className="text-muted">When</dt>
@@ -218,12 +232,16 @@ export default async function CampaignReport({ params, searchParams }: { params:
 
   const outcome = (OUTCOMES as readonly string[]).includes(sp.outcome ?? "") ? (sp.outcome as Outcome) : "all";
   const page = Math.max(1, Number(sp.page) || 1);
-  const [s, linksClicked, recipients, earned, shop, ab] = await Promise.all([campaignStats(id), linkStats(id), listRecipients(id, outcome, page, PAGE), campaignRevenue([id]), getShop(), abResults(id)]);
+  const [s, linksClicked, recipients, earned, shop, ab, holdout] = await Promise.all([campaignStats(id), linkStats(id), listRecipients(id, outcome, page, PAGE), campaignRevenue([id]), getShop(), abResults(id), campaignHoldout(id)]);
   const warmup = c.status === "sending" && !c.flowId && c.channel === "email" ? await warmupToday() : null;
+  const live = c.status === "sending";
+  // While a campaign goes out its numbers change by the second and say little.
+  const email = c.channel === "email" && (!live || !!c.flowId);
+  const steps = email && s.sent > 0 ? await funnel({ campaignId: id }) : null;
+  const maps = email && s.sent > 0 && linksClicked.length > 0 ? await clickMaps(c, linksClicked.map((l) => l.url)) : [];
   const revenue = earned.get(id) ?? { orders: 0, revenueCents: 0 };
   const [label, tone] = statusLabel[c.status];
   const done = s.recipients - s.queued;
-  const live = c.status === "sending";
   const pages = Math.max(1, Math.ceil(recipients.total / PAGE));
   const href = (o: Outcome, p = 1) => `/campaigns/${id}?outcome=${o}${p > 1 ? `&page=${p}` : ""}`;
 
@@ -293,6 +311,30 @@ export default async function CampaignReport({ params, searchParams }: { params:
             )}
             <p className="mt-5 border-t border-line pt-3 text-xs text-muted">Opens include automatic opens by some mail apps.</p>
           </Panel>
+
+          {steps && (
+            <Panel title={shop ? "From sent to ordered" : "From sent to clicked"} className="mb-5">
+              <MillStream
+                steps={[
+                  { label: "Sent", value: steps.sent, display: int(steps.sent) },
+                  { label: "Delivered", value: steps.delivered, display: int(steps.delivered) },
+                  { label: "Opened", value: steps.opened, display: int(steps.opened) },
+                  { label: "Clicked", value: steps.clicked, display: int(steps.clicked) },
+                  ...(shop ? [{ label: "Ordered", value: steps.ordered, display: int(steps.ordered) }] : []),
+                ]}
+              />
+              <p className="mt-3 text-xs text-muted">A click counts as an open here too, because some mail apps hide opens.</p>
+            </Panel>
+          )}
+
+          {holdout && <HoldoutPanel r={holdout} what="campaign" className="mb-5" />}
+
+          {maps.map((m) => (
+            <Panel key={m.title} title={m.title} className="mb-5">
+              <p className="mb-4 text-[13px] text-muted">Each label shows how many of the people who got this email clicked there. A link that stands in it twice shows the same number in both places. Links made for one person, such as their own products, have no label.</p>
+              <Preview mode={c.mode} blocks={m.blocks} html="" previewText={c.previewText} styles={c.styles} subject={m.subject} exact={m.html} />
+            </Panel>
+          ))}
 
           <Panel title="Clicked links" className="mb-5" flush>
             {linksClicked.length === 0 ? (
@@ -391,6 +433,23 @@ export default async function CampaignReport({ params, searchParams }: { params:
       )}
     </>
   );
+}
+
+/** The email as it was sent, with the clicks on it; one for each version when B has its own content. */
+async function clickMaps(c: NonNullable<Awaited<ReturnType<typeof getCampaign>>>, urls: string[]) {
+  const tracked = new Set(urls);
+  const by = await clicksBySide(c.id);
+  const other = blocksOfB(c);
+  const draw = async (of: typeof c, side: { delivered: number; people: Map<string, number> }) => sampleHtml(clickMap(await campaignHtml(of), side.people, side.delivered, tracked));
+  if (!other) {
+    // Two subjects, one content: everyone's clicks together.
+    const people = new Map(urls.map((u) => [u, (by.a.people.get(u) ?? 0) + (by.b.people.get(u) ?? 0)]));
+    return [{ title: "Click map", subject: c.subject, blocks: c.blocks, html: await draw(c, { delivered: by.a.delivered + by.b.delivered, people }) }];
+  }
+  return [
+    { title: "Click map, version A", subject: c.subject, blocks: c.blocks, html: await draw(c, by.a) },
+    { title: "Click map, version B", subject: c.abTest?.subjectB ?? "", blocks: other, html: await draw({ ...c, blocks: other }, by.b) },
+  ];
 }
 
 function AbPanel({ ab }: { ab: NonNullable<Awaited<ReturnType<typeof abResults>>> }) {

@@ -9,9 +9,10 @@ import { NO_PROVIDER } from "@/lib/campaigns/service";
 import { getActiveProvider } from "@/lib/providers";
 import { allSteps, MAX_DEPTH, type FlowStatus, type Step, type Trigger } from "./types";
 import { ensureCoupon } from "@/lib/campaigns/coupons";
+import { HOLDOUT_INVALID, isHoldout } from "@/lib/campaigns/holdout";
 
 export type { FlowStatus, Step, Trigger } from "./types";
-export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date; agentNote: string | null };
+export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date; agentNote: string | null; holdoutPercent: number };
 /** A step as the editor sends it: new steps have no id yet, a new email step has no campaign yet. */
 export type StepInput =
   | { id?: string; type: "wait"; amount: number; unit: "minutes" | "hours" | "days" }
@@ -46,7 +47,7 @@ const stepSchema: z.ZodType<StepInput> = z.lazy(() => z.union([
   z.object({ id: stepId, type: z.literal("split"), filter: z.unknown(), percent: z.number().int().min(1).max(99).optional(), yes: z.array(stepSchema).max(30), no: z.array(stepSchema).max(30) }).strict(),
 ]));
 
-const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt, agentNote: r.agentNote ?? null });
+const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt, agentNote: r.agentNote ?? null, holdoutPercent: r.holdoutPercent });
 const isId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 export async function getFlow(id: string): Promise<Flow | null> {
@@ -61,13 +62,23 @@ export async function createFlow(input: { name: string; trigger: Trigger }): Pro
 }
 
 /** Changes a flow that is not live. New email steps get their own email (a campaign that belongs to the flow). */
-export async function updateFlow(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[] }): Promise<Flow> {
+export async function updateFlow(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number }): Promise<Flow> {
   const f = await getFlow(id);
   if (!f) throw new Error(GONE);
   if (f.status === "live") throw new Error(LIVE_LOCKED);
   const set: Partial<typeof flows.$inferInsert> = {};
   if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 200) || "Untitled flow";
   if (patch.trigger !== undefined) set.trigger = triggerSchema.parse(patch.trigger);
+  // Who asks to hear about a product gets that email, always.
+  const asked = (patch.trigger ?? f.trigger).type === "back_in_stock";
+  if (asked && patch.holdoutPercent) throw new Error("People asked for this message, so nobody is held back from it.");
+  if (asked && f.holdoutPercent) Object.assign(set, { holdoutPercent: 0, holdoutSince: null });
+  if (patch.holdoutPercent !== undefined && patch.holdoutPercent !== f.holdoutPercent) {
+    if (!isHoldout(patch.holdoutPercent)) throw new Error(HOLDOUT_INVALID);
+    set.holdoutPercent = patch.holdoutPercent;
+    // Another share is another pair of groups: the comparison starts over.
+    set.holdoutSince = patch.holdoutPercent ? new Date() : null;
+  }
   if (patch.steps !== undefined) {
     const parsed = z.array(stepSchema).max(30).parse(patch.steps);
     const depth = (l: StepInput[]): number => Math.max(0, ...l.map((x) => (x.type === "split" ? 1 + Math.max(depth(x.yes), depth(x.no)) : 0)));
@@ -161,14 +172,14 @@ export async function deleteFlow(id: string): Promise<void> {
   if (isId(id)) await db.delete(flows).where(eq(flows.id, id));
 }
 
-export type FlowRow = Flow & { entered: number; waiting: number; done: number; left: number };
+export type FlowRow = Flow & { entered: number; /** Held back to compare with; not in the other numbers. */ held: number; waiting: number; done: number; left: number };
 export async function listFlows(): Promise<FlowRow[]> {
   const rows = (await db.select().from(flows).orderBy(flows.createdAt)).map(toFlow);
-  const counts = await db.execute<{ flow_id: string; entered: number; waiting: number; done: number; left: number }>(
-    sql`select flow_id, count(*)::int as entered, count(*) filter (where status = 'waiting')::int as waiting, count(*) filter (where status = 'done')::int as done, count(*) filter (where status = 'left')::int as left from flow_runs group by flow_id`,
+  const counts = await db.execute<{ flow_id: string; entered: number; held: number; waiting: number; done: number; left: number }>(
+    sql`select flow_id, count(*) filter (where not held_out)::int as entered, count(*) filter (where held_out)::int as held, count(*) filter (where status = 'waiting')::int as waiting, count(*) filter (where status = 'done')::int as done, count(*) filter (where status = 'left' and not held_out)::int as left from flow_runs group by flow_id`,
   );
   const by = new Map(counts.rows.map((c) => [c.flow_id, c]));
-  return rows.map((f) => ({ ...f, entered: by.get(f.id)?.entered ?? 0, waiting: by.get(f.id)?.waiting ?? 0, done: by.get(f.id)?.done ?? 0, left: by.get(f.id)?.left ?? 0 }));
+  return rows.map((f) => ({ ...f, held: by.get(f.id)?.held ?? 0, entered: by.get(f.id)?.entered ?? 0, waiting: by.get(f.id)?.waiting ?? 0, done: by.get(f.id)?.done ?? 0, left: by.get(f.id)?.left ?? 0 }));
 }
 
 export type StepStat = { subject?: string; sent: number; failed: number };
@@ -198,12 +209,12 @@ export async function flowStepStats(id: string): Promise<Record<string, StepStat
 }
 
 /** The flows one person entered, newest first. */
-export async function contactFlows(contactId: string): Promise<{ flowId: string; name: string; status: string; reason: string | null; enteredAt: Date }[]> {
+export async function contactFlows(contactId: string): Promise<{ flowId: string; name: string; status: string; reason: string | null; heldOut: boolean; enteredAt: Date }[]> {
   if (!isId(contactId)) return [];
-  const r = await db.execute<{ flow_id: string; name: string; status: string; reason: string | null; entered_at: string }>(
-    sql`select r.flow_id, f.name, r.status, r.reason, r.entered_at from flow_runs r join flows f on f.id = r.flow_id where r.contact_id = ${contactId} order by r.entered_at desc limit 50`,
+  const r = await db.execute<{ flow_id: string; name: string; status: string; reason: string | null; held_out: boolean; entered_at: string }>(
+    sql`select r.flow_id, f.name, r.status, r.reason, r.held_out, r.entered_at from flow_runs r join flows f on f.id = r.flow_id where r.contact_id = ${contactId} order by r.entered_at desc limit 50`,
   );
-  return r.rows.map((x) => ({ flowId: x.flow_id, name: x.name, status: x.status, reason: x.reason, enteredAt: new Date(x.entered_at) }));
+  return r.rows.map((x) => ({ flowId: x.flow_id, name: x.name, status: x.status, reason: x.reason, heldOut: x.held_out, enteredAt: new Date(x.entered_at) }));
 }
 
 /** Marks a flow as made or changed by an agent, so the owner is told to read it before turning it on. */

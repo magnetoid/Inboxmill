@@ -28,7 +28,7 @@ export default async function EditCampaign({ params, searchParams }: { params: P
         </p>
       )}
     <Editor
-      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: (c.filter as never) ?? null, topicId: c.topicId, channel: (c.channel as "email" | "sms" | "whatsapp"), text: c.text, abTest: c.abTest, coupon: c.coupon ?? null, couponCode: c.couponCode ?? null, sendTime: c.sendTime as SendTime, sendHour: c.sendHour, ignoreLimit: c.ignoreLimit, resendOf: c.resendOf, side: "a" }}
+      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: (c.filter as never) ?? null, topicId: c.topicId, channel: (c.channel as "email" | "sms" | "whatsapp"), text: c.text, abTest: c.abTest, coupon: c.coupon ?? null, couponCode: c.couponCode ?? null, sendTime: c.sendTime as SendTime, sendHour: c.sendHour, ignoreLimit: c.ignoreLimit, resendOf: c.resendOf, holdoutPercent: c.holdoutPercent, side: "a" }}
       resendName={c.resendOf ? ((await getCampaign(c.resendOf))?.name ?? "a deleted campaign") : null}
       limitHours={rules.limitHours}
       savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
