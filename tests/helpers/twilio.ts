@@ -5,7 +5,7 @@ export const TWILIO_SID = "ACtest00000000000000000000000000";
 export const TWILIO_TOKEN = "test-auth-token";
 
 /** A stand-in for Twilio's message API. */
-export async function startFakeTwilio() {
+export async function startFakeTwilio(port = 0) {
   const state = { messages: [] as Record<string, string>[], fail: null as null | { status: number; code: number; message: string } };
   const server = createServer((req, res) => {
     let raw = "";
@@ -24,6 +24,6 @@ export async function startFakeTwilio() {
       json(201, { sid: `SM${String(state.messages.length).padStart(32, "0")}`, status: "queued" });
     });
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => server.listen(port, "127.0.0.1", r));
   return { state, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, stop: () => new Promise<void>((r) => server.close(() => r())) };
 }

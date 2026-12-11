@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { env } from "@/lib/env";
 import type { TextChannel } from "./consent";
 
-export type TextResult = { ok: true; id: string } | { ok: false; error: string; code?: number };
+export type TextResult = { ok: true; id: string } | { ok: false; error: string; code?: number; status?: number };
 export const twilioHookUrl = () => `${env.APP_URL}/api/webhooks/twilio`;
 /** Twilio's code for "this person replied STOP". */
 export const STOPPED = 21610;
@@ -26,7 +26,7 @@ export async function sendText(creds: { accountSid: string; authToken: string; s
   const data = (await res.json().catch(() => ({}))) as { sid?: string; code?: number; message?: string };
   if (res.ok && data.sid) return { ok: true, id: data.sid };
   if (res.status === 401) return { ok: false, error: "Twilio refused the Account SID or auth token." };
-  return { ok: false, error: String(data.message ?? `Twilio answered with an error (${res.status}).`).slice(0, 300), code: data.code };
+  return { ok: false, error: String(data.message ?? `Twilio answered with an error (${res.status}).`).slice(0, 300), code: data.code, status: res.status };
 }
 
 /** Twilio signs each call: base64 HMAC-SHA1 of the address followed by every field name and value, sorted by name. */

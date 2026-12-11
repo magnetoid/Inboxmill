@@ -1,32 +1,33 @@
 "use server";
+import type { AbTest } from "@/db/schema";
+import { countCampaignRecipients } from "@/lib/campaigns/audience";
 
 import { approveRequest, declineRequest } from "@/lib/campaigns/approval";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireOwner } from "@/lib/session";
-import { createCampaign, deleteCampaign, duplicateCampaign, sendTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
+import { createCampaign, deleteCampaign, duplicateCampaign, getCampaign, sendTests, sendTextTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
+import { getTextSettings } from "@/lib/channels/settings";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { deleteTemplate, listTemplates, saveTemplate, STARTERS, type Template } from "@/lib/email/templates";
 import type { ThemePatch } from "@/lib/email/theme";
 import { searchProducts } from "@/lib/shop/products";
 import { sampleHtml } from "@/lib/email/merge";
 import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign, stopCampaign } from "@/lib/campaigns/send";
-import { getCampaign } from "@/lib/campaigns/service";
-import { countRecipients, parseFilter } from "@/lib/contacts/filter";
 import { getActiveProviderRow } from "@/lib/providers";
 
 const msg = (e: unknown) =>
   e instanceof z.ZodError ? (e.issues[0]?.message ?? "Check the content.") : e instanceof Error ? e.message : "Something went wrong.";
 
-export async function newCampaignAction(name: string): Promise<{ id: string } | { error: string }> {
+export async function newCampaignAction(name: string, channel: "email" | "sms" | "whatsapp" = "email"): Promise<{ id: string } | { error: string }> {
   await requireOwner();
   if (!name.trim()) return { error: "Give the campaign a name." };
-  const c = await createCampaign(name);
+  const c = await createCampaign(name, ["sms", "whatsapp"].includes(channel) ? channel : "email");
   revalidatePath("/campaigns");
   return { id: c.id };
 }
 
-export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown };
+export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null };
 
 export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ ok: true } | { error: string }> {
   await requireOwner();
@@ -38,11 +39,16 @@ export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ 
   }
 }
 
-export async function sendTestAction(id: string): Promise<{ ok: string } | { error: string }> {
+export async function sendTestAction(id: string, to?: string): Promise<{ ok: string } | { error: string }> {
   const owner = await requireOwner();
   try {
-    const r = await sendTest(id, owner.email);
-    return r.ok ? { ok: `Test sent to ${owner.email}.` } : { error: r.error };
+    const c = await getCampaign(id);
+    if (c && c.channel !== "email") {
+      const t = await sendTextTest(id, to ?? "");
+      return t.ok ? { ok: `Test sent to ${t.to}.` } : { error: t.error };
+    }
+    const r = await sendTests(id, to?.trim() ? to : owner.email);
+    return r.ok ? { ok: `Test sent to ${r.to.join(", ")}.` } : { error: r.error };
   } catch (e) {
     return { error: msg(e) };
   }
@@ -85,12 +91,17 @@ export async function deleteAction(id: string): Promise<{ ok: true } | { error: 
 }
 
 /** What the send dialog shows before the owner confirms. */
-export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null }> {
+export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null; text?: boolean }> {
   await requireOwner();
   const c = await getCampaign(id);
+  if (c && c.channel !== "email") {
+    const t = await getTextSettings();
+    const number = c.channel === "sms" ? t?.smsFrom : t?.whatsappFrom;
+    return { recipients: await countCampaignRecipients(c), from: number || null, text: true };
+  }
   const p = await getActiveProviderRow();
   return {
-    recipients: c ? await countRecipients(c.filter == null ? null : parseFilter(c.filter)) : 0,
+    recipients: c ? await countCampaignRecipients(c) : 0,
     from: p ? `${p.fromName} <${p.fromEmail}>` : null,
   };
 }

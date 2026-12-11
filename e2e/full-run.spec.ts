@@ -823,3 +823,85 @@ test("the owner adds a webhook, and a key works with the REST API", async ({ pag
     receiver.close();
   }
 });
+
+test("the owner adds a topic, exports contacts, and sends an SMS campaign", async ({ page }) => {
+  const { startFakeTwilio, TWILIO_SID, TWILIO_TOKEN } = await import("../tests/helpers/twilio");
+  const twilio = await startFakeTwilio(Number(new URL(E2E.env.TWILIO_API_BASE).port));
+  const shots = process.env.E2E_SHOTS;
+  try {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+
+    // A topic people can say no to
+    await page.goto("/audience?tab=topics");
+    await page.getByRole("button", { name: "New topic" }).click();
+    const topic = page.getByRole("dialog", { name: "New topic" });
+    await topic.getByLabel("Name").fill("Offers");
+    await topic.getByLabel("What it is about").fill("Sales, about twice a month");
+    await topic.getByRole("button", { name: "Add topic" }).click();
+    await expect(topic).toHaveCount(0);
+    await expect(page.getByText("Offers", { exact: true })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/audience-topics.png`, fullPage: true });
+
+    // Every contact as a CSV file
+    await page.goto("/audience");
+    const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Export CSV" }).click()]);
+    expect(file.suggestedFilename()).toMatch(/^contacts-\d{4}-\d\d-\d\d\.csv$/);
+    const { readFile } = await import("node:fs/promises");
+    const csv = await readFile((await file.path())!, "utf8");
+    expect(csv.split("\r\n")[0]).toMatch(/^email,first_name,last_name,status,phone,sms_consent,whatsapp_consent,tags,created_at/);
+    expect(csv).toContain("visitor@example.com");
+
+    // Twilio, and a time zone where it is daytime now, so the text is not held for the morning
+    const zone = ["Europe/Dublin", "America/New_York", "America/Los_Angeles", "Asia/Tokyo", "Pacific/Auckland", "Asia/Kolkata"].find((z) => {
+      const h = Number(new Intl.DateTimeFormat("en-GB", { timeZone: z, hour: "2-digit", hourCycle: "h23" }).format(new Date()));
+      return h >= 9 && h < 20;
+    })!;
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Connect Twilio" }).click();
+    const tw = page.getByRole("dialog", { name: "Text messages" });
+    await tw.getByLabel("Account SID").fill(TWILIO_SID);
+    await tw.getByLabel("Auth token").fill(TWILIO_TOKEN);
+    await tw.getByLabel("SMS sender number").fill("+15005550006");
+    await tw.getByRole("button", { name: "Save" }).click();
+    await expect(tw).toHaveCount(0);
+    await page.getByRole("button", { name: "Change time zone" }).click();
+    const quiet = page.getByRole("dialog", { name: "Quiet hours" });
+    await quiet.getByLabel("Time zone").selectOption(zone);
+    await quiet.getByRole("button", { name: "Save" }).click();
+    await expect(quiet).toHaveCount(0);
+
+    // An SMS campaign: setup, message, review, test, send
+    await page.goto("/campaigns");
+    await page.getByRole("button", { name: "New campaign" }).first().click();
+    const create = page.getByRole("dialog", { name: "New campaign" });
+    await create.getByPlaceholder("Winter tea letter").fill("Flash sale text");
+    await create.getByLabel("SMS").check();
+    await create.getByRole("button", { name: "Create and edit" }).click();
+    await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+    await expect(page.getByRole("textbox", { name: "Subject", exact: true })).toHaveCount(0);
+    await expect(page.getByText("1 person will get this")).toBeVisible();
+    await page.getByRole("button", { name: "Next: message" }).click();
+    await page.getByRole("textbox", { name: "Message" }).fill("Hi {{first_name|there}}, 20% off teas today. Reply STOP to opt out.");
+    await expect(page.getByText(/sent as 1 part/)).toBeVisible();
+    await page.getByRole("button", { name: "Next: review and send" }).click();
+    await expect(page.getByText("Hi Alex, 20% off teas today.", { exact: false })).toBeVisible();
+    await page.getByLabel("Send a test to").fill("+353 86 999 9999");
+    await page.getByRole("button", { name: "Send a test" }).click();
+    await expect(page.getByText("Test sent to +353869999999.")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/campaign-sms-review.png`, fullPage: true });
+    const send = page.getByRole("region", { name: "Send" }).getByRole("button", { name: "Send to 1 person" });
+    await expect(send).toBeEnabled();
+    await send.click();
+    await page.waitForURL(/\/campaigns\/[^/]+$/);
+    await expect.poll(() => twilio.state.messages.map((m) => m.To), { timeout: 3 * 60_000, intervals: [2000] }).toContain("+353861234567");
+    const sent = twilio.state.messages.find((m) => m.To === "+353861234567")!;
+    expect(sent.Body).toMatch(/^Hi .+, 20% off teas today\. Reply STOP to opt out\.$/);
+    expect(sent.Body).not.toContain("{{");
+  } finally {
+    await twilio.stop();
+  }
+});

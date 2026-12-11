@@ -10,6 +10,8 @@ export const E2E = {
     APP_SECRET: "e2e-secret-e2e-secret-e2e-secret-0123456789",
     // Where the stand-in for Zernio listens during the run.
     ZERNIO_API_BASE: "http://127.0.0.1:3996",
+    // And the stand-in for Twilio.
+    TWILIO_API_BASE: "http://127.0.0.1:3995",
     MEDIA_DIR: process.env.E2E_MEDIA_DIR ?? `${tmpdir()}/inboxmill-e2e-media`,
     // The webhook receiver in the run listens on this machine.
     WEBHOOK_ALLOW_PRIVATE: "1",

@@ -7,7 +7,7 @@ Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI
 **What an agent can do**
 
 - Read: contacts, tags, saved filters, flows, campaigns, previews and reports, and from a connected shop its numbers, products and orders (never the shop's keys, and never the address of a buyer who is not a contact).
-- Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, cancel a schedule, and build or change flows and signup forms that are not live (it can pause them, only you turn them on).
+- Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns (email, SMS or WhatsApp, with a topic or an A/B test of the subject), send a test email to you, pause a campaign that is sending, cancel a schedule, and build or change flows and signup forms that are not live (it can pause them, only you turn them on).
 - Ask for a connection change (mail provider, Twilio, shop). It waits in Settings until you approve or decline it; at most three requests per key wait at a time.
 - Ask for a send. The campaign then waits under **Campaigns → Waiting for approval** and cannot be changed by anyone until you answer.
 

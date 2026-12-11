@@ -13,6 +13,7 @@ import {
   getCampaign,
   listCampaigns,
   sendTest,
+  sendTests,
   updateCampaign,
 } from "@/lib/campaigns/service";
 
@@ -75,6 +76,17 @@ describe("campaigns", () => {
     expect(got.to).toBe("owner@example.com");
     expect(got.subject).toBe("[Test] Hi Alex");
     expect(got.html).toContain("Dear Alex");
+    expect(await db.select().from(sends)).toHaveLength(0);
+  });
+
+  it("sends a test to the addresses the owner types, and checks each one", async () => {
+    await connect();
+    const c = await updateCampaign((await createCampaign("A")).id, { subject: "Hi" });
+    expect(await sendTests(c.id, " Pat@Example.com, sam@example.com ;sam@example.com")).toEqual({ ok: true, to: ["pat@example.com", "sam@example.com"] });
+    expect(smtp.messages.slice(-2).map((m) => m.to).sort()).toEqual(["pat@example.com", "sam@example.com"]);
+    expect(await sendTests(c.id, "pat@example.com, not-an-address")).toEqual({ ok: false, error: "This is not an email address: not-an-address" });
+    expect(await sendTests(c.id, "  ")).toEqual({ ok: false, error: "Enter an email address." });
+    expect(await sendTests(c.id, "a@x.io,b@x.io,c@x.io,d@x.io,e@x.io,f@x.io")).toEqual({ ok: false, error: "Send a test to at most 5 addresses at a time." });
     expect(await db.select().from(sends)).toHaveLength(0);
   });
 

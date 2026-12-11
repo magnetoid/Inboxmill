@@ -176,6 +176,13 @@
       "when": 1796817209257,
       "tag": "0024_api_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796832097843,
+      "tag": "0025_campaign_extras",
+      "breakpoints": true
     }
   ]
 }

@@ -6,15 +6,16 @@ import { listFieldNames } from "@/lib/contacts/service";
 import { getBrand } from "@/lib/email/brand";
 import { getFlow } from "@/lib/flows/service";
 import { Editor } from "./editor";
+import { listTopics } from "@/lib/contacts/topics";
 
 export default async function EditCampaign({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ step?: string }> }) {
-  await requireOwner();
+  const owner = await requireOwner();
   const { id } = await params;
   const { step } = await searchParams;
   const c = await getCampaign(id).catch(() => null);
   if (!c) notFound();
   if (c.status !== "draft" && c.status !== "scheduled") redirect(`/campaigns/${c.id}`);
-  const [saved, fields, brand] = await Promise.all([listSavedFilters(), listFieldNames(), getBrand()]);
+  const [saved, fields, brand, topics] = await Promise.all([listSavedFilters(), listFieldNames(), getBrand(), listTopics()]);
   const flow = c.flowId ? await getFlow(c.flowId) : null;
   return (
     <>
@@ -24,11 +25,13 @@ export default async function EditCampaign({ params, searchParams }: { params: P
         </p>
       )}
     <Editor
-      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: (c.filter as never) ?? null }}
+      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: (c.filter as never) ?? null, topicId: c.topicId, channel: (c.channel as "email" | "sms" | "whatsapp"), text: c.text, abTest: c.abTest }}
       savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
       fields={fields}
       brand={brand}
       flow={flow ? { id: flow.id, name: flow.name } : null}
+      ownerEmail={owner.email}
+      topics={topics.map((t) => ({ id: t.id, name: t.name }))}
       initialStep={typeof step === "string" ? step : undefined}
     />
     </>

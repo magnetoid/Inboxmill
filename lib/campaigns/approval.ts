@@ -2,8 +2,9 @@ import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, contacts } from "@/db/schema";
 import { recipientsWhere, type Filter } from "@/lib/contacts/filter";
+import { campaignRecipientsWhere } from "./audience";
 import { checkReady, startCampaign } from "./send";
-import { getCampaign, WAITING } from "./service";
+import { campaignHtml, getCampaign, WAITING, type Campaign } from "./service";
 
 export { WAITING };
 
@@ -77,13 +78,15 @@ export type FieldValues = { field: string; different: number; empty: number; com
  * What the personal fields of an email hold for the people who would get it: how many different values,
  * the most common ones and the longest ones. The preview shows a sample person; this shows the real words.
  */
-export async function personalValues(filter: Filter | null, fields: string[]): Promise<FieldValues[]> {
+/** `audience` is a campaign, or a bare filter (everyone subscribed it keeps). */
+export async function personalValues(audience: Filter | null | { filter: unknown; topicId?: string | null; channel?: string }, fields: string[]): Promise<FieldValues[]> {
+  const who = audience && "filter" in audience ? campaignRecipientsWhere(audience) : recipientsWhere(audience as Filter | null);
   const out: FieldValues[] = [];
   for (const field of fields.slice(0, 20)) {
     const col: SQL | null =
       field === "first_name" ? sql`${contacts.firstName}` : field === "last_name" ? sql`${contacts.lastName}` : field === "email" ? sql`${contacts.email}::text` : field.startsWith("fields.") ? sql`${contacts.fields}->>${field.slice(7)}` : null;
     if (!col) continue;
-    const people = sql`(select nullif(btrim(${col}), '') as v from ${contacts} where ${recipientsWhere(filter)}) t`;
+    const people = sql`(select nullif(btrim(${col}), '') as v from ${contacts} where ${who}) t`;
     const [totals, common, longest] = await Promise.all([
       db.execute<{ different: number; empty: number }>(sql`select count(distinct v)::int as different, (count(*) - count(v))::int as empty from ${people}`),
       db.execute<{ v: string; n: number }>(sql`select v, count(*)::int as n from ${people} where v is not null group by v order by n desc, v limit 5`),
@@ -98,4 +101,16 @@ export async function personalValues(filter: Filter | null, fields: string[]): P
     });
   }
   return out;
+}
+
+/**
+ * Everything of a campaign that reaches people, for the approval page and for the checks that hold
+ * personal fields still. `subject` and `html` feed personalFields: for a text campaign they carry its message,
+ * for an A/B test also subject B and preview text B.
+ */
+export async function campaignWords(c: Campaign): Promise<{ subject: string; html: string; text: string | null; subjectB: string | null; previewTextB: string | null }> {
+  if (c.channel === "sms" || c.channel === "whatsapp") return { subject: c.text, html: "", text: c.text, subjectB: null, previewTextB: null };
+  const html = await campaignHtml(c);
+  const b = c.abTest;
+  return { subject: [c.subject, b?.subjectB ?? "", b?.previewTextB ?? ""].join(" "), html, text: null, subjectB: b?.subjectB ?? null, previewTextB: b?.previewTextB || null };
 }

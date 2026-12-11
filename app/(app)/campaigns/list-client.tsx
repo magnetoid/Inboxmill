@@ -32,9 +32,11 @@ export function NewCampaignButton() {
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
-              const name = String(new FormData(e.currentTarget).get("name") ?? "");
+              const form = new FormData(e.currentTarget);
+              const name = String(form.get("name") ?? "");
+              const channel = String(form.get("channel") ?? "email") as "email" | "sms" | "whatsapp";
               start(async () => {
-                const r = await newCampaignAction(name);
+                const r = await newCampaignAction(name, channel);
                 if ("error" in r) setError(r.error);
                 else router.push(`/campaigns/${r.id}/edit`);
               });
@@ -52,6 +54,24 @@ export function NewCampaignButton() {
               <input name="name" required autoFocus placeholder="Winter tea letter" className="h-9 w-full rounded-lg border border-line px-3" />
               <span className="mt-1 block text-xs text-muted">Only you see this name.</span>
             </label>
+            <fieldset>
+              <legend className="mb-1 block text-[13px] font-medium">Send as</legend>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    ["email", "Email"],
+                    ["sms", "SMS"],
+                    ["whatsapp", "WhatsApp"],
+                  ] as const
+                ).map(([v, l]) => (
+                  <label key={v} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line px-3 py-2 text-[13px] font-medium has-[:checked]:border-blue has-[:checked]:bg-blue-soft">
+                    <input type="radio" name="channel" value={v} defaultChecked={v === "email"} className="accent-blue" />
+                    {l}
+                  </label>
+                ))}
+              </div>
+              <span className="mt-1 block text-xs text-muted">SMS and WhatsApp go through Twilio, to people who agreed to that channel.</span>
+            </fieldset>
             {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
             <button disabled={pending} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50">
               {pending ? "Creating" : "Create and edit"}

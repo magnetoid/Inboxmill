@@ -1,10 +1,11 @@
+import { listTopics } from "@/lib/contacts/topics";
 import { z } from "zod";
 import { getFlow, listFlows } from "@/lib/flows/service";
 import { describeTrigger } from "@/lib/flows/types";
 import { describeFilter } from "@/lib/contacts/filter-types";
-import { count, desc, eq, ilike, or } from "drizzle-orm";
+import { count, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { orders, products } from "@/db/schema";
+import { orders, products, topicOptouts } from "@/db/schema";
 import { contactOrders, shopOverview } from "@/lib/shop/stats";
 import { COUNTED } from "@/lib/shop/link";
 import { countRecipients, parseFilter, type Filter } from "@/lib/contacts/filter";
@@ -61,6 +62,10 @@ export const campaignOut = (c: Campaign) => ({
   subject: c.subject,
   preview_text: c.previewText,
   mode: c.mode,
+  channel: c.channel,
+  text: c.channel === "email" ? undefined : c.text,
+  topic_id: c.topicId ?? null,
+  ab_test: c.abTest ? { subject_b: c.abTest.subjectB, preview_text_b: c.abTest.previewTextB, test_percent: c.abTest.testPercent, wait_hours: c.abTest.waitHours, metric: c.abTest.metric, winner: c.abWinner ?? null } : null,
   audience: c.filter == null ? "Everyone subscribed" : "A filter",
   filter: c.filter ?? null,
   scheduled_at: iso(c.scheduledAt),
@@ -180,6 +185,19 @@ export const readTools = [
     input: { filter: filterArg },
     summary: () => "a filter",
     run: async (a) => ({ people: await countRecipients(readFilter(a.filter)) }),
+  }),
+  tool({
+    name: "list_topics",
+    title: "List topics",
+    description: "The topics campaigns can be about, and how many people said no to each. Give a campaign a topic with update_campaign's topic_id.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      const [all, out] = await Promise.all([listTopics(), db.select({ id: topicOptouts.topicId, n: sql<number>`count(*)::int` }).from(topicOptouts).groupBy(topicOptouts.topicId)]);
+      const no = new Map(out.map((o) => [o.id, o.n]));
+      return { topics: all.map((t) => ({ id: t.id, name: t.name, description: t.description, said_no: no.get(t.id) ?? 0 })) };
+    },
   }),
   tool({
     name: "list_campaigns",

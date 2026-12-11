@@ -6,6 +6,7 @@ import { db } from "@/db";
 import { products } from "@/db/schema";
 import { requireOwner } from "@/lib/session";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
+import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import { deleteSavedFilter, upsertSavedFilter } from "@/lib/contacts/saved-filters";
 import {
   deleteContact,
@@ -86,8 +87,11 @@ export async function removeFilter(id: string) {
   revalidatePath("/audience");
 }
 
-export async function previewCount(filter: unknown): Promise<number> {
+/** How many people a filter keeps. With a campaign's topic or channel, counted the way that campaign will send. */
+export async function previewCount(filter: unknown, campaign?: { topicId?: string | null; channel?: string }): Promise<number> {
   await requireOwner();
+  if (campaign && (campaign.topicId || (campaign.channel && campaign.channel !== "email")))
+    return countCampaignRecipients({ filter: filter === null ? null : parseFilter(filter), topicId: campaign.topicId ?? null, channel: campaign.channel });
   return countRecipients(filter === null ? null : parseFilter(filter));
 }
 

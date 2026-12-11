@@ -107,6 +107,29 @@ export const contactTags = pgTable(
   (t) => [primaryKey({ columns: [t.contactId, t.tagId] })],
 );
 
+/** What a campaign is about, so people can keep some kinds of email and drop others. */
+export const topics = pgTable("topics", {
+  id: id(),
+  name: text("name").notNull().unique(),
+  description: text("description").notNull().default(""),
+  position: integer("position").notNull().default(0),
+  createdAt: createdAt(),
+});
+
+/** A person who said no to one topic. Everyone else subscribed gets it. */
+export const topicOptouts = pgTable(
+  "topic_optouts",
+  {
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    topicId: uuid("topic_id").notNull().references(() => topics.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.contactId, t.topicId] }), index("topic_optouts_topic").on(t.topicId)],
+);
+
+/** An A/B test of the subject line. A goes with the campaign's own subject. */
+export type AbTest = { subjectB: string; previewTextB: string; testPercent: number; waitHours: number; metric: "opens" | "clicks" };
+
 /** A flow sends by itself when something happens. Trigger and steps are described in lib/flows/types.ts. */
 export const flows = pgTable("flows", {
   id: id(),
@@ -148,6 +171,15 @@ export const campaigns = pgTable("campaigns", {
   recipientsFixedAt: ts("recipients_fixed_at"),
   /** Set for an email that is a step of a flow. It is sent by the flow, one person at a time, and never shows in the campaign list. */
   flowId: uuid("flow_id").references(() => flows.id, { onDelete: "cascade" }),
+  /** email, sms or whatsapp. */
+  channel: text("channel").notNull().default("email"),
+  /** The message of an SMS or WhatsApp campaign. */
+  text: text("text").notNull().default(""),
+  topicId: uuid("topic_id").references(() => topics.id, { onDelete: "set null" }),
+  abTest: jsonb("ab_test").$type<AbTest>(),
+  /** "a" or "b", once the test group has decided. */
+  abWinner: text("ab_winner"),
+  abDecidedAt: ts("ab_decided_at"),
   createdAt: createdAt(),
 });
 
@@ -220,6 +252,10 @@ export const sends = pgTable(
     error: text("error"),
     firstOpenedAt: ts("first_opened_at"),
     firstClickedAt: ts("first_clicked_at"),
+    /** "a" or "b" for the test group of an A/B test. */
+    variant: text("variant"),
+    /** Where an SMS or WhatsApp campaign goes. */
+    phone: text("phone"),
     createdAt: createdAt(),
   },
   (t) => [
