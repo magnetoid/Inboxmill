@@ -1,7 +1,8 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts, contactTags, stockAlerts, tags, visitors } from "@/db/schema";
+import { contacts, contactTags, formPrizes, stockAlerts, tags, visitors, type FormContent } from "@/db/schema";
+import type { FormSide } from "./form-content";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
 import { matchProduct } from "@/lib/shop/personal";
 import { signToken, verifyToken } from "@/lib/crypto";
@@ -83,18 +84,23 @@ export async function prunePending(days = 30): Promise<number> {
   return r.rowCount ?? 0;
 }
 
+export type Prize = { index: number; label: string; code: string | null };
+export type SignupResult = { ok: true; prize?: Prize; ticket?: string } | { ok: false; error: string };
+
 /**
  * A signup from a form on the shop's website. The answer is the same whoever the address belongs to,
  * so the form cannot be used to find out who is a contact.
  */
-export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string; phone?: string; /** The sold-out product of a back-in-stock form, as the page names it. */ product?: unknown; timeZone?: unknown }): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string; phone?: string; /** The sold-out product of a back-in-stock form, as the page names it. */ product?: unknown; timeZone?: unknown; /** Which version of a form under an A/B test was filled in. */ side?: unknown }): Promise<SignupResult> {
   const email = normalizeEmail(input.email);
   if (!email) return { ok: false, error: INVALID_EMAIL };
   const form = UUID.test(input.formId) ? await getForm(input.formId) : null;
   if (!form || form.status !== "live") return { ok: false, error: NOT_AVAILABLE };
 
-  const phone = form.content.askPhone && input.phone?.trim() ? normalizePhone(input.phone) : null;
-  if (form.content.askPhone && input.phone?.trim() && !phone) return { ok: false, error: INVALID_PHONE };
+  const side: FormSide = input.side === "b" && form.contentB ? "b" : "a";
+  const content = side === "b" ? form.contentB! : form.content;
+  const phone = content.askPhone && input.phone?.trim() ? normalizePhone(input.phone) : null;
+  if (content.askPhone && input.phone?.trim() && !phone) return { ok: false, error: INVALID_PHONE };
 
   const [before] = await db.select().from(contacts).where(eq(contacts.email, email));
   const firstName = input.firstName?.trim().slice(0, 200) || undefined;
@@ -116,10 +122,7 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   // whoever merely types an address must not be able to send its texts elsewhere. The answer says nothing of this.
   const theirs = !before || (await isTheirs(input.visitorId, contact.id));
   if (theirs) await keepZone(contact.id, input.timeZone);
-  if (phone && theirs) {
-    const saved = await setPhone(contact.id, phone);
-    if (saved.ok) for (const channel of form.content.phoneChannels ?? []) await setChannelConsent(contact.id, channel, true);
-  }
+  if (phone && theirs) await keepPhone(contact.id, phone, content);
   if (form.kind === "stock") {
     const productId = await matchProduct(cleanProduct(input.product));
     if (productId) {
@@ -131,12 +134,55 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   }
 
   if (input.visitorId) {
-    const tracked = await recordEvent({ visitorId: input.visitorId, kind: "form_submit", url: input.url ?? "", formId: form.id });
+    const tracked = await recordEvent({ visitorId: input.visitorId, kind: "form_submit", url: input.url ?? "", formId: form.id, variant: form.contentB ? side : undefined });
     // A visitor is joined to the contact only when the signup itself made or confirmed them, not for an address that merely exists.
     if (tracked && !before) await identify(input.visitorId, contact.id);
   }
   await emitContact("form.submitted", contact.id, { form: { id: form.id, name: form.name }, new_contact: !before, must_confirm: form.confirm && (contact.status === "pending" || contact.status === "unsubscribed") });
+  const prize = content.wheel ? await drawPrize(form.id, contact.id, content.wheel.prizes, theirs) : undefined;
+  // The ticket for the second step works only for whoever may change this contact. Others get one that looks the same and does nothing.
+  const ticket = content.steps ? signToken({ k: "f", s: theirs ? contact.id : randomUUID(), l: `${form.id}.${Date.now().toString(36)}.${side}` }) : undefined;
+  return { ok: true, ...(prize ? { prize } : {}), ...(ticket ? { ticket } : {}) };
+}
+
+async function keepPhone(contactId: string, phone: string, content: FormContent): Promise<void> {
+  const saved = await setPhone(contactId, phone);
+  if (saved.ok) for (const channel of content.phoneChannels ?? []) await setChannelConsent(contactId, channel, true);
+}
+
+const TICKET_MS = 3_600_000;
+/** The second step of a form: the name and phone of the person who just signed up. Says nothing about whether the ticket was a real one. */
+export async function completeSignup(input: { ticket: string; firstName?: string; phone?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
+  const t = verifyToken(input.ticket);
+  const [formId, at, side] = (t?.k === "f" ? (t.l ?? "") : "").split(".");
+  if (!t || !UUID.test(formId ?? "") || !(Date.now() - parseInt(at, 36) < TICKET_MS)) return { ok: false, error: "That took too long. Reload the page to sign up again." };
+  const form = await getForm(formId);
+  if (!form || form.status !== "live") return { ok: false, error: NOT_AVAILABLE };
+  const content = (side === "b" ? form.contentB : null) ?? form.content;
+  const phone = content.askPhone && input.phone?.trim() ? normalizePhone(input.phone) : null;
+  if (content.askPhone && input.phone?.trim() && !phone) return { ok: false, error: INVALID_PHONE };
+  const [contact] = await db.select().from(contacts).where(eq(contacts.id, t.s));
+  if (!contact) return { ok: true };
+  const firstName = content.askFirstName ? input.firstName?.trim().slice(0, 200) : undefined;
+  if (firstName) await upsertContact({ email: contact.email, firstName });
+  if (phone) await keepPhone(contact.id, phone, content);
   return { ok: true };
+}
+
+/**
+ * One prize for each person and form, drawn here and kept: signing up again shows the same one. An address that was already known
+ * gets an answer like any other, so the wheel does not tell who is a contact.
+ */
+async function drawPrize(formId: string, contactId: string, prizes: NonNullable<FormContent["wheel"]>["prizes"], theirs: boolean): Promise<Prize> {
+  const all = prizes.reduce((n, p) => n + p.weight, 0);
+  let left = randomInt(all);
+  const hit = prizes.find((p) => (left -= p.weight) < 0)!;
+  const made = await db.insert(formPrizes).values({ formId, contactId, label: hit.label, code: hit.code || null }).onConflictDoNothing().returning();
+  const won = made[0] ?? (await db.select().from(formPrizes).where(and(eq(formPrizes.formId, formId), eq(formPrizes.contactId, contactId))))[0];
+  // For emails: {{fields.wheel_prize}} and {{fields.wheel_code}}. Only for the person's own signup, like their name; a later one of their own catches up.
+  if (theirs) await db.update(contacts).set({ fields: sql`${contacts.fields} || ${JSON.stringify({ wheel_prize: won.label, wheel_code: won.code ?? "" })}::jsonb` }).where(eq(contacts.id, contactId));
+  // The owner may have changed the prizes since: the wheel then stops anywhere, and the words are what was won.
+  return { index: Math.max(0, prizes.findIndex((p) => p.label === won.label && (p.code || null) === won.code)), label: won.label, code: won.code };
 }
 
 const MAX_ALERTS = 50;

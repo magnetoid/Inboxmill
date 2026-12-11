@@ -51,7 +51,7 @@ export default async function Forms() {
                     <tr key={f.id} className="hover:bg-mist/50">
                       <td className={td}>
                         <Link href={`/forms/${f.id}`} className="font-medium hover:text-blue">{f.name}</Link>
-                        <p className="text-xs text-muted">{KIND_LABEL[f.kind]}{f.confirm ? ", confirms by email" : ""}</p>
+                        <p className="text-xs text-muted">{KIND_LABEL[f.kind]}{f.confirm ? ", confirms by email" : ""}{f.contentB ? ", A/B test running" : ""}</p>
                       </td>
                       <td className={td}><Badge tone={statusTone[f.status]}>{statusLabel[f.status]}</Badge></td>
                       <td className={`${td} num text-right`}>{s.views ? int(s.views) : "–"}</td>

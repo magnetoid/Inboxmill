@@ -197,9 +197,9 @@ const BODY = String.raw`
   var CSS =
     ":host{all:initial}" +
     "*{box-sizing:border-box;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
-    ".veil{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:16px;background:rgba(12,18,34,.55)}" +
+    ".veil{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:16px;overflow-y:auto;background:rgba(12,18,34,.55)}" +
     ".card{position:relative;width:100%;max-width:420px;padding:28px;border-radius:16px;background:var(--bg);color:var(--ink);box-shadow:0 18px 50px rgba(12,18,34,.28)}" +
-    ".slide{position:fixed;right:16px;bottom:16px;z-index:2147483000;width:calc(100% - 32px);max-width:360px}" +
+    ".slide{position:fixed;right:16px;bottom:16px;z-index:2147483000;width:calc(100% - 32px);max-width:360px;max-height:calc(100% - 32px);overflow-y:auto}" +
     ".bar{position:fixed;left:0;right:0;bottom:0;z-index:2147483000;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px 16px;padding:12px 52px 12px 16px;background:var(--bg);color:var(--ink);box-shadow:0 -6px 24px rgba(12,18,34,.16)}" +
     ".inline{max-width:480px;padding:24px;border-radius:16px;background:var(--bg);color:var(--ink);border:1px solid rgba(12,18,34,.12)}" +
     "h2{margin:0 0 8px;font-size:22px;line-height:1.2;font-weight:700;color:inherit}" +
@@ -223,6 +223,13 @@ const BODY = String.raw`
     ".note{margin:-4px 0 0;font-size:12px;line-height:1.4}" +
     ".bar .note{flex-basis:100%;text-align:center;font-size:12px}" +
     ".ok{margin:0;font-size:16px;font-weight:600;opacity:1}" +
+    ".skip{height:36px;font-size:14px;color:inherit;background:transparent;border:0;border-radius:8px;cursor:pointer;text-decoration:underline}" +
+    ".wheelbox{position:relative;width:240px;height:240px;margin:4px auto 20px}" +
+    ".wheel{position:absolute;inset:0;border-radius:50%;border:4px solid var(--ink);overflow:hidden}" +
+    ".slice{position:absolute;left:50%;top:50%;width:104px;height:16px;margin-top:-8px;padding-right:8px;font-size:11px;line-height:16px;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform-origin:0 50%}" +
+    ".pin{position:absolute;left:50%;top:-8px;margin-left:-10px;border:10px solid transparent;border-top:18px solid var(--ink);border-bottom:0;z-index:1}" +
+    ".won{margin:0 0 8px;font-size:20px;font-weight:700;opacity:1}" +
+    ".code{display:inline-block;margin:0 0 12px;padding:8px 14px;font-size:18px;font-weight:700;letter-spacing:.04em;border:2px dashed var(--accent);border-radius:10px;user-select:all}" +
     "@media (prefers-reduced-motion:no-preference){.card,.slide{animation:in .25s ease-out}.bar{animation:up .25s ease-out}}" +
     "@keyframes in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}" +
     "@keyframes up{from{transform:translateY(100%)}to{transform:none}}";
@@ -237,9 +244,59 @@ const BODY = String.raw`
     return /^#[0-9a-fA-F]{6}$/.test(v) ? v : fallback;
   }
 
+  // Which version of a form under an A/B test this browser sees. Steady for a visitor we may remember; otherwise drawn each time.
+  function sideOf(form) {
+    var v = visitor();
+    if (!v) return Math.random() < 0.5 ? "a" : "b";
+    var h = 0;
+    var text = v + form.id;
+    for (var i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
+    return (h >>> 7) % 2 ? "b" : "a";
+  }
+  var still = false;
+  try {
+    still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch (e) {}
+  function makeWheel(labels, c) {
+    var n = labels.length;
+    var part = 360 / n;
+    // The last of an odd number would sit next to the first in the same colour, so it gets a third one.
+    var paint = [
+      [colour(c.accent, "#1f44d6"), "#ffffff"],
+      ["#ffffff", "#14213d"],
+      ["#dfe4ee", "#14213d"]
+    ];
+    var stops = [];
+    var outer = el("div", "wheelbox");
+    outer.setAttribute("aria-hidden", "true");
+    var disc = el("div", "wheel");
+    for (var i = 0; i < n; i++) {
+      var tone = paint[i === n - 1 && n % 2 ? 2 : i % 2];
+      stops.push(tone[0] + " " + i * part + "deg " + (i + 1) * part + "deg");
+      var s = el("div", "slice", labels[i]);
+      s.style.color = tone[1];
+      s.style.transform = "rotate(" + ((i + 0.5) * part - 90) + "deg)";
+      disc.appendChild(s);
+    }
+    disc.style.background = "conic-gradient(" + stops.join(",") + ")";
+    outer.appendChild(el("div", "pin"));
+    outer.appendChild(disc);
+    return {
+      node: outer,
+      spin: function (index, after) {
+        var turn = 360 * 5 - ((index % n) + 0.5) * part;
+        disc.style.transition = still ? "none" : "transform 4s cubic-bezier(.15,.75,.2,1)";
+        disc.style.transform = "rotate(" + turn + "deg)";
+        setTimeout(after, still ? 0 : 4200);
+      }
+    };
+  }
+
   // Builds one form. opts.preview: nothing is sent and nothing is remembered.
   function render(form, mount, opts) {
-    var c = form.content || {};
+    var side = form.contentB ? sideOf(form) : undefined;
+    var c = (side === "b" ? form.contentB : form.content) || {};
+    var wheel = c.wheel && c.wheel.labels && c.wheel.labels.length > 1 ? makeWheel(c.wheel.labels, c) : null;
     var kind = form.kind;
     var placed = kind === "embedded" || kind === "stock";
     var host = el("div");
@@ -257,13 +314,15 @@ const BODY = String.raw`
     var returnTo = doc.activeElement;
 
     var closed = false;
+    // Whoever signed up never sees this form again, however they close it.
+    var signedUp = false;
     function close(submitted) {
       if (closed) return;
       closed = true;
       if (host.parentNode) host.parentNode.removeChild(host);
       doc.removeEventListener("keydown", onKey);
       showing = false;
-      if (!opts.preview) store("im_f_" + form.id, submitted ? "done" : String(Date.now()));
+      if (!opts.preview) store("im_f_" + form.id, submitted || signedUp ? "done" : String(Date.now()));
       try {
         if (kind === "popup" && returnTo && returnTo.focus) returnTo.focus();
       } catch (e) {}
@@ -301,6 +360,7 @@ const BODY = String.raw`
       doc.addEventListener("keydown", onKey);
     }
 
+    if (wheel) box.appendChild(wheel.node);
     var words = el("div");
     var h = el("h2", "", c.heading || "");
     h.id = headingId;
@@ -310,6 +370,9 @@ const BODY = String.raw`
 
     var f = el("form");
     f.noValidate = true;
+    // With two steps, everything but the email waits in a form of its own until the email is safe.
+    var more = c.steps && (c.askFirstName || c.askPhone) ? el("form") : null;
+    if (more) more.noValidate = true;
     var name = null;
     if (c.askFirstName) {
       var nl = el("label", "", "First name");
@@ -320,8 +383,8 @@ const BODY = String.raw`
       name.autocomplete = "given-name";
       name.maxLength = 100;
       nl.htmlFor = name.id;
-      f.appendChild(nl);
-      f.appendChild(name);
+      (more || f).appendChild(nl);
+      (more || f).appendChild(name);
     }
     var ml = el("label", "", "Email address");
     var mail = el("input");
@@ -344,13 +407,13 @@ const BODY = String.raw`
       tel.autocomplete = "tel";
       tel.maxLength = 40;
       tl.htmlFor = tel.id;
-      f.appendChild(tl);
-      f.appendChild(tel);
+      (more || f).appendChild(tl);
+      (more || f).appendChild(tel);
       if (c.phoneNote) {
         var note = el("p", "note", c.phoneNote);
         note.id = "im-tn-" + form.id;
         tel.setAttribute("aria-describedby", note.id);
-        f.appendChild(note);
+        (more || f).appendChild(note);
       }
     }
     var trap = el("input", "trap");
@@ -368,23 +431,98 @@ const BODY = String.raw`
     err.hidden = true;
     f.appendChild(err);
     box.appendChild(f);
+    var prize = null;
+    var button = go;
+    var current = f;
 
     function fail(text) {
       err.textContent = text;
       err.hidden = false;
-      go.disabled = false;
+      button.disabled = false;
+    }
+    function finish() {
+      if (!wheel || !prize) return thanks();
+      button.disabled = true;
+      err.hidden = true;
+      wheel.spin(prize.index, thanks);
+    }
+    // The email is in. The rest is asked for on a second step, which may be skipped.
+    function stepTwo(ticket) {
+      store1();
+      box.removeChild(f);
+      current = more;
+      h.textContent = c.stepHeading || "One more thing";
+      while (words.lastChild !== h) words.removeChild(words.lastChild);
+      button = el("button", "go", "Finish");
+      button.type = "submit";
+      var skip = el("button", "skip", "Skip");
+      skip.type = "button";
+      skip.onclick = function () {
+        skip.disabled = true;
+        finish();
+      };
+      more.appendChild(button);
+      more.appendChild(skip);
+      more.appendChild(err);
+      more.onsubmit = function (e) {
+        e.preventDefault();
+        err.hidden = true;
+        var n = name && name.value.trim();
+        var p = tel && tel.value.trim();
+        if (opts.preview || (!n && !p)) return finish();
+        button.disabled = true;
+        post({ form: form.id, ticket: ticket, first_name: n || undefined, phone: p || undefined }, finish);
+      };
+      box.appendChild(more);
+      try {
+        (name || tel).focus();
+      } catch (e) {}
+    }
+    function store1() {
+      signedUp = true;
+      if (!opts.preview) store("im_f_" + form.id, "done");
+    }
+    function post(body, then) {
+      fetch(BASE + "/subscribe", { method: "POST", body: JSON.stringify(body), mode: "cors", credentials: "omit" })
+        .then(function (res) {
+          return res
+            .json()
+            .catch(function () {
+              return {};
+            })
+            .then(function (j) {
+              if (res.ok) then(j || {});
+              else fail((j && j.error) || "Something went wrong. Try again.");
+            });
+        })
+        .catch(function () {
+          fail("Something went wrong. Try again.");
+        });
     }
     function thanks() {
-      box.removeChild(f);
+      if (closed) return;
+      box.removeChild(current);
       words.textContent = "";
       // The heading that named the dialog is gone, so name it directly.
       box.removeAttribute("aria-labelledby");
       box.setAttribute("aria-label", c.heading || "Signup");
       var ok = el("p", "ok", c.success || "Thank you.");
       ok.setAttribute("role", "status");
+      if (wheel && prize) {
+        var won = el("div");
+        won.setAttribute("role", "status");
+        won.appendChild(el("p", "won", (prize.code ? "You won: " : "Your spin: ") + prize.label));
+        if (prize.code) {
+          won.appendChild(el("p", "code", prize.code));
+          won.appendChild(el("p", "", "Use this code at the checkout. Copy it now: it is not shown again."));
+        }
+        words.appendChild(won);
+        ok.removeAttribute("role");
+      }
       words.appendChild(ok);
-      if (!opts.preview) store("im_f_" + form.id, "done");
-      if (!placed && !opts.preview)
+      store1();
+      // What someone won stays until they close it: they may still have to read or copy it.
+      if (!placed && !opts.preview && !prize)
         setTimeout(function () {
           close(true);
         }, 4000);
@@ -395,23 +533,16 @@ const BODY = String.raw`
       var email = (mail.value || "").trim();
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Enter a valid email address.");
       go.disabled = true;
-      if (opts.preview) return thanks();
-      var body = JSON.stringify({ form: form.id, email: email, first_name: name ? name.value : undefined, v: visitor() || undefined, url: location.href, tz: zone, hp: trap.value, phone: tel && tel.value ? tel.value : undefined, product: kind === "stock" ? opts.product || undefined : undefined });
-      fetch(BASE + "/subscribe", { method: "POST", body: body, mode: "cors", credentials: "omit" })
-        .then(function (res) {
-          if (res.ok) return thanks();
-          return res
-            .json()
-            .catch(function () {
-              return {};
-            })
-            .then(function (j) {
-              fail((j && j.error) || "Something went wrong. Try again.");
-            });
-        })
-        .catch(function () {
-          fail("Something went wrong. Try again.");
-        });
+      if (opts.preview) {
+        var pick = wheel ? Math.floor(Math.random() * c.wheel.labels.length) : 0;
+        if (wheel) prize = { index: pick, label: c.wheel.labels[pick], code: "SAMPLE-CODE" };
+        return more ? stepTwo("") : finish();
+      }
+      post({ form: form.id, side: side, email: email, first_name: name && !more ? name.value : undefined, v: visitor() || undefined, url: location.href, tz: zone, hp: trap.value, phone: tel && !more && tel.value ? tel.value : undefined, product: kind === "stock" ? opts.product || undefined : undefined }, function (j) {
+        prize = j.prize || null;
+        if (more) stepTwo(j.ticket || "");
+        else finish();
+      });
     };
 
     if (kind === "popup") {
@@ -429,7 +560,7 @@ const BODY = String.raw`
       try {
         mail.focus();
       } catch (e) {}
-    if (!opts.preview) send({ kind: "form_view", url: location.href, form: form.id });
+    if (!opts.preview) send({ kind: "form_view", url: location.href, form: form.id, side: side });
   }
 
   function pageMatches(pattern) {

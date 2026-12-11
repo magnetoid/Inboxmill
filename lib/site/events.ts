@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { contacts, siteEvents, visitors, type SiteProduct } from "@/db/schema";
 import { signToken, verifyToken } from "@/lib/crypto";
 import { isOwnSite, listSites } from "./sites";
+import type { FormSide, SideNumbers } from "./form-content";
 import { cleanZone } from "@/lib/campaigns/timing";
 
 export const SITE_EVENT_KINDS = ["page_view", "product_view", "form_view", "form_submit", "add_to_cart", "checkout", "remove_from_cart"] as const;
@@ -32,7 +33,7 @@ export function cleanProduct(p: unknown): SiteProduct | null {
 }
 
 /** Stores one thing a visitor did. Returns false, storing nothing, for anything malformed. */
-export async function recordEvent(input: { visitorId: string; kind: SiteEventKind; url: string; title?: string; product?: unknown; formId?: string; timeZone?: unknown }): Promise<boolean> {
+export async function recordEvent(input: { visitorId: string; kind: SiteEventKind; url: string; title?: string; product?: unknown; formId?: string; variant?: unknown; timeZone?: unknown }): Promise<boolean> {
   if (!UUID.test(String(input.visitorId)) || !(SITE_EVENT_KINDS as readonly string[]).includes(input.kind)) return false;
   const url = cleanUrl(input.url);
   // Anyone can call the endpoint. Only what happened on the owner's own sites is kept.
@@ -48,7 +49,7 @@ export async function recordEvent(input: { visitorId: string; kind: SiteEventKin
       .values({ id: input.visitorId })
       .onConflictDoUpdate({ target: visitors.id, set: { lastSeenAt: new Date() } })
       .returning({ contactId: visitors.contactId });
-    await db.insert(siteEvents).values({ visitorId: input.visitorId, contactId: v.contactId, kind: input.kind, url, title: cut(input.title, 300) ?? null, product, formId });
+    await db.insert(siteEvents).values({ visitorId: input.visitorId, contactId: v.contactId, kind: input.kind, url, title: cut(input.title, 300) ?? null, product, formId, variant: formId && (input.variant === "a" || input.variant === "b") ? input.variant : null });
     if (v.contactId) await keepZone(v.contactId, input.timeZone);
     return true;
   } catch {
@@ -127,6 +128,16 @@ export async function formStats(): Promise<Map<string, { views: number; signups:
     sql`select form_id, count(*) filter (where kind = 'form_view')::int as views, count(*) filter (where kind = 'form_submit')::int as signups from site_events where form_id is not null group by form_id`,
   );
   return new Map(r.rows.map((x) => [x.form_id, { views: x.views, signups: x.signups }]));
+}
+
+/** How each version of a form under an A/B test does, since the test began. */
+export async function formTestStats(formId: string, since: Date | null): Promise<Record<FormSide, SideNumbers>> {
+  const r = await db.execute<{ variant: FormSide; views: number; signups: number }>(
+    sql`select variant, count(*) filter (where kind = 'form_view')::int as views, count(*) filter (where kind = 'form_submit')::int as signups
+        from site_events where form_id = ${formId} and variant is not null and created_at >= ${(since ?? new Date(0)).toISOString()}::timestamptz group by variant`,
+  );
+  const of = (v: FormSide) => r.rows.find((x) => x.variant === v);
+  return { a: { views: of("a")?.views ?? 0, signups: of("a")?.signups ?? 0 }, b: { views: of("b")?.views ?? 0, signups: of("b")?.signups ?? 0 } };
 }
 
 export async function contactActivity(contactId: string, limit = 50) {

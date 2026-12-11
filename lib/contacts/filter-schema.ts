@@ -1,5 +1,6 @@
 // Checks an audience filter. No database imports, so blocks can use it in browser code too.
 import { z } from "zod";
+import { CUSTOMER_GROUPS } from "@/lib/predictions/groups";
 import type { Filter } from "./filter-types";
 
 const MAX_DEPTH = 3;
@@ -20,6 +21,7 @@ const conditionSchema = z.union([
   z.object({ type: z.literal("email"), op: z.enum(["opened", "clicked", "not_opened"]), days: daysArg }).strict(),
   z.object({ type: z.literal("added"), op: z.enum(["within", "before"]), days: daysArg }).strict(),
   z.object({ type: z.literal("churn_risk"), risk: z.enum(["low", "medium", "high"]) }).strict(),
+  z.object({ type: z.literal("customer_group"), group: z.enum(CUSTOMER_GROUPS) }).strict(),
   z.object({ type: z.literal("next_order"), days: daysArg }).strict(),
   z.object({ type: z.literal("expected_spend"), min: z.number().min(0).max(1_000_000_000_000) }).strict(),
 ]);

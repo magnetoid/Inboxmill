@@ -188,7 +188,7 @@ export const buildTools = [
   tool({
     name: "update_form",
     title: "Change a signup form that is not live",
-    description: "Changes the texts, the tags new people get, and whether they must confirm by email. Only what you pass is changed. A form that is live on the site must be paused first.",
+    description: "Changes the texts, the tags new people get, and whether they must confirm by email. A prize wheel and an A/B test are the owner's to set up; with a test, this changes version A. Only what you pass is changed. A form that is live on the site must be paused first.",
     access: "prepare",
     input: {
       id: idArg("form"),
@@ -201,6 +201,7 @@ export const buildTools = [
       ask_phone: z.boolean().optional().describe("Ask for a phone number too. The visitor may leave it empty. Needs phone_note and phone_channels."),
       phone_note: z.string().trim().max(300).optional().describe("The words people agree to by giving their number. Shown under the field; the owner answers for them."),
       phone_channels: z.array(z.enum(["sms", "whatsapp"])).max(2).optional(),
+      two_steps: z.boolean().optional().describe("Ask for the email first, and for the name and phone on a second step."),
       tags: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
       confirm: z.boolean().optional().describe("true: new people must click a link in an email before they are subscribed."),
     },
@@ -209,7 +210,7 @@ export const buildTools = [
       const f = await getForm(a.id);
       if (!f) throw new ToolError(NO_FORM);
       if (f.status === "live") throw new ToolError(FORM_LIVE);
-      const texts = { heading: a.heading, text: a.text, button: a.button, success: a.success, askFirstName: a.ask_first_name, askPhone: a.ask_phone, phoneNote: a.phone_note, phoneChannels: a.phone_channels };
+      const texts = { heading: a.heading, text: a.text, button: a.button, success: a.success, askFirstName: a.ask_first_name, askPhone: a.ask_phone, phoneNote: a.phone_note, phoneChannels: a.phone_channels, steps: a.two_steps };
       const changed = Object.fromEntries(Object.entries(texts).filter(([, v]) => v !== undefined));
       const content = Object.keys(changed).length ? { ...f.content, ...changed } : undefined;
       return formOut(await plain(() => updateForm(a.id, { name: a.name, content, tags: a.tags?.map((t) => t.toLowerCase()), confirm: a.confirm })));

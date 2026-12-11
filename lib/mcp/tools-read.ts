@@ -38,7 +38,7 @@ const FILTER_HELP =
   'About what people did ("days" means in the last N days; optional where marked ?): { "type": "orders", "op": "at_least" | "at_most" | "exactly", "count": 2, "days"?: 90 }, ' +
   '{ "type": "spent", "op": "at_least" | "at_most", "amount": 100, "days"?: 365 } in the shop\'s currency, { "type": "bought", "op": "has" | "has_not", "product": "<product id from list_products>", "days"?: 30 }, ' +
   '{ "type": "visited", "op": "has" | "has_not", "days": 30 }, { "type": "viewed_product", "op": "has" | "has_not", "text": "sencha", "days": 30 }, ' +
-  '{ "type": "email", "op": "opened" | "clicked" | "not_opened", "days": 30 }, { "type": "added", "op": "within" | "before", "days": 7 }. Only paid orders count.';
+  '{ "type": "email", "op": "opened" | "clicked" | "not_opened", "days": 30 }, { "type": "added", "op": "within" | "before", "days": 7 }, { "type": "customer_group", "group": "champions" | "loyal" | "promising" | "new" | "at_risk" | "lost" } (worked out each night from how recently, how often and for how much people bought). Only paid orders count.';
 export const filterArg = z.unknown().describe(FILTER_HELP);
 
 export function readFilter(raw: unknown): Filter {
@@ -161,7 +161,7 @@ export const readTools = [
       const c = await getContact(a.id);
       if (!c) throw new ToolError("No contact with that id.");
       const [bought, p] = await Promise.all([contactOrders(c.id, 1), getPrediction(c.id)]);
-      const prediction = p && { next_order_expected: p.nextOrderAt.toISOString(), days_between_orders: Math.round(p.gapDays), risk_of_losing: p.risk, expected_spend_next_12_months: p.expectedCents / 100, based_on_orders: p.orders };
+      const prediction = p && { next_order_expected: p.nextOrderAt.toISOString(), days_between_orders: Math.round(p.gapDays), risk_of_losing: p.risk, customer_group: p.group, expected_spend_next_12_months: p.expectedCents / 100, based_on_orders: p.orders };
       return { ...contactOut(c), orders: bought.count, spent: bought.spentCents / 100, currency: bought.currency, prediction };
     },
   }),
