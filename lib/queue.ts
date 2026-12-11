@@ -10,6 +10,7 @@ export const JOBS = {
   socialPublish: "social.publish",
   socialRead: "social.read",
   webhookDeliver: "webhook.deliver",
+  adsSync: "ads.sync",
 } as const;
 export type JobName = (typeof JOBS)[keyof typeof JOBS];
 
@@ -27,6 +28,7 @@ async function create(): Promise<PgBoss> {
   await boss.createQueue(JOBS.socialPublish, { policy: "stately" }).catch(() => {});
   await boss.createQueue(JOBS.socialRead, { policy: "stately" }).catch(() => {});
   await boss.createQueue(JOBS.webhookDeliver, { policy: "stately" }).catch(() => {});
+  await boss.createQueue(JOBS.adsSync, { policy: "stately" }).catch(() => {});
   await boss.createQueue(JOBS.recover, { policy: "singleton" }).catch(() => {});
   return boss;
 }
@@ -41,7 +43,7 @@ export function getBoss(): Promise<PgBoss> {
 }
 
 /** How long a job may run before the queue calls it lost and starts it again. A big import takes a while. */
-const EXPIRE_SECONDS: Partial<Record<JobName, number>> = { [JOBS.importContacts]: 2 * 3600 };
+const EXPIRE_SECONDS: Partial<Record<JobName, number>> = { [JOBS.importContacts]: 2 * 3600, [JOBS.adsSync]: 2 * 3600 };
 
 export async function enqueue(name: JobName, data: object, opts: { startAfter?: Date | number; singletonKey?: string } = {}) {
   const boss = await getBoss();

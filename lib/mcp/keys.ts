@@ -3,6 +3,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { declineAllFrom } from "@/lib/approvals";
 import { boostsOfRevokedKey } from "@/lib/social/boosts";
+import { audiencesOfRevokedKey } from "@/lib/ads/service";
 import { repliesOfRevokedKey } from "@/lib/social/inbox";
 import { draftsOfRevokedKey } from "@/lib/social/posts";
 import { agentKeys, campaigns, connectionRequests } from "@/db/schema";
@@ -45,6 +46,7 @@ export async function revokeKey(id: string): Promise<void> {
     await draftsOfRevokedKey(id, tx);
     await repliesOfRevokedKey(id, tx);
     await boostsOfRevokedKey(id, tx);
+    await audiencesOfRevokedKey(id, tx);
     await declineAllFrom(id, tx);
     await tx
       .update(campaigns)

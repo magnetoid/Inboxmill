@@ -5,6 +5,8 @@ import { recordAudit, type Actor } from "@/lib/audit";
 import { getConnection, removeConnection, saveConnection, secretOf } from "./store";
 import type { ConnectorDef, VerifyResult } from "./types";
 import { zernio } from "./zernio";
+import { googleAds } from "@/lib/ads/google";
+import { metaAds } from "@/lib/ads/meta";
 
 export const CONNECTORS: ConnectorDef[] = [
   { id: "smtp", kind: "mail", label: "Any SMTP server", group: "Email sending", detail: "Bring your own mail server", panel: "mail" },
@@ -19,6 +21,8 @@ export const CONNECTORS: ConnectorDef[] = [
   { id: "medusa", kind: "shop", label: "Medusa", group: "Shop", detail: "Orders and products, every 15 minutes", panel: "shop" },
   { id: "twilio", kind: "text", label: "Twilio", group: "SMS and WhatsApp", detail: "Text messages in flows", panel: "text" },
   zernio,
+  metaAds,
+  googleAds,
 ];
 
 export const findConnector = (id: string): ConnectorDef | undefined => CONNECTORS.find((c) => c.id === id);
