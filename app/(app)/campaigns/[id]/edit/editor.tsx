@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowLeft, ArrowRight, Braces, Check, ChevronRight, LayoutTemplate, Redo2, Undo2 } from "lucide-react";
+import { HOLDOUT_CHOICES, heldOf } from "@/lib/campaigns/holdout-types";
 import type { Block } from "@/lib/email/blocks";
 import type { Filter } from "@/lib/contacts/filter-types";
 import { emptyFilter } from "@/lib/contacts/filter-types";
@@ -41,6 +42,7 @@ type Draft = {
   sendHour: number;
   ignoreLimit: boolean;
   resendOf: string | null;
+  holdoutPercent: number;
   /** Which version's blocks are in `blocks`. While it is B, A's wait in abTest.blocksB; only the design step shows B. */
   side: "a" | "b";
 };
@@ -66,6 +68,7 @@ const patchOf = (shown: Draft, withBlocks = true): DraftPatch => {
   sendTime: d.sendTime,
   sendHour: d.sendHour,
   ignoreLimit: d.ignoreLimit,
+  holdoutPercent: d.holdoutPercent,
   ...(withBlocks ? { blocks: d.blocks, abTest: d.abTest } : {}),
   };
 };
@@ -533,7 +536,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                 </Link>
               </section>
             ) : (
-              <SendPanel id={d.id} save={save} timing={isText ? null : <TimingFields d={d} limitHours={limitHours} onChange={(p) => setD((x) => ({ ...x, ...p }))} />} limitHours={isText || d.ignoreLimit ? null : limitHours} problem={isText ? contentProblem : !d.subject.trim() ? "Add a subject first." : d.abTest && !d.abTest.subjectB.trim() ? "Write the second subject line for the A/B test." : contentProblem} />
+              <SendPanel id={d.id} save={save} holdout={d.holdoutPercent} timing={<>{!isText && <TimingFields d={d} limitHours={limitHours} onChange={(p) => setD((x) => ({ ...x, ...p }))} />}<HoldoutField value={d.holdoutPercent} onChange={(holdoutPercent) => setD((x) => ({ ...x, holdoutPercent }))} /></>} limitHours={isText || d.ignoreLimit ? null : limitHours} problem={isText ? contentProblem : !d.subject.trim() ? "Add a subject first." : d.abTest && !d.abTest.subjectB.trim() ? "Write the second subject line for the A/B test." : contentProblem} />
             )}
             <button type="button" onClick={() => go(2)} className={quietButton}>
               <ArrowLeft size={15} /> Back: design
@@ -818,12 +821,29 @@ function TimingFields({ d, limitHours, onChange }: { d: Draft; limitHours: numbe
   );
 }
 
-type SendPanelProps = { id: string; save: () => Promise<string | null>; problem: string | null; timing: React.ReactNode; limitHours: number | null };
+/** A share of people who get nothing, so the report can show what the campaign really added. */
+function HoldoutField({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <label className="block border-t border-line pt-4">
+      <span className="mb-1 block text-[13px] font-medium">Hold back</span>
+      <select value={value} onChange={(e) => onChange(Number(e.target.value))} className={input}>
+        {[...new Set([...HOLDOUT_CHOICES, value])].sort((a, b) => a - b).map((p) => (
+          <option key={p} value={p}>
+            {p ? `${p}% of people, picked at random` : "Nobody"}
+          </option>
+        ))}
+      </select>
+      <span className="mt-1 block text-xs text-muted">They get nothing. The report then compares what both groups spent, which shows what this campaign really added.</span>
+    </label>
+  );
+}
+
+type SendPanelProps = { id: string; save: () => Promise<string | null>; problem: string | null; timing: React.ReactNode; limitHours: number | null; /** Percent of people who get nothing. */ holdout: number };
 function SendPanel(props: SendPanelProps) {
   return useCan("send") ? <SendPanelInner {...props} /> : <p className="text-[13px] text-muted">{SEND_ONLY} Your draft is saved; they can send it from here.</p>;
 }
 
-function SendPanelInner({ id, save, problem, timing, limitHours }: SendPanelProps) {
+function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: SendPanelProps) {
   const router = useRouter();
   const [info, setInfo] = useState<{ recipients: number; from: string | null; text?: boolean; limited?: number } | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");
@@ -847,7 +867,9 @@ function SendPanelInner({ id, save, problem, timing, limitHours }: SendPanelProp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const n = info?.recipients ?? 0;
+  const matched = info?.recipients ?? 0;
+  const held = heldOf(matched, holdout);
+  const n = matched - held;
   const people = `${n.toLocaleString("en-IE")} ${n === 1 ? "person" : "people"}`;
   const blocked = !info ? null : !info.from ? (info.text ? "Connect Twilio with a sender number in Settings first." : "Connect a mail provider in Settings first.") : n === 0 ? "Nobody matches. Choose who gets this campaign." : problem;
 
@@ -861,6 +883,7 @@ function SendPanelInner({ id, save, problem, timing, limitHours }: SendPanelProp
           <dt className="text-muted">To</dt>
           <dd className="num font-semibold">
             {people}
+            {held > 0 && <span className="block font-normal text-muted">{held.toLocaleString("en-IE")} more are held back to compare with</span>}
             {limitHours !== null && !!info.limited && <span className="block font-normal text-muted">{info.limited.toLocaleString("en-IE")} of them had another email lately and would be skipped</span>}
           </dd>
           <dt className="text-muted">From</dt>

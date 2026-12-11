@@ -1,8 +1,9 @@
 import Link from "next/link";
+import { Suspense } from "react";
 import { PageHeader, Panel, Stat, td, th } from "@/components/ui";
-import { Legend, LineChart } from "@/components/charts";
+import { Legend, LineChart, MillStream } from "@/components/charts";
 import { requireUser } from "@/lib/session";
-import { report } from "@/lib/reports";
+import { cohorts, report } from "@/lib/reports";
 import { platformLabel } from "@/lib/social/platforms";
 import { socialReport } from "@/lib/social/metrics";
 import { zernioConnection } from "@/lib/social/zernio";
@@ -65,6 +66,21 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         )}
       </Panel>
 
+      {r.funnel.sent > 0 && (
+        <Panel title={shop ? "From sent to ordered" : "From sent to clicked"} className="mb-5">
+          <MillStream
+            steps={[
+              { label: "Sent", value: r.funnel.sent, display: int(r.funnel.sent) },
+              { label: "Delivered", value: r.funnel.delivered, display: int(r.funnel.delivered) },
+              { label: "Opened", value: r.funnel.opened, display: int(r.funnel.opened) },
+              { label: "Clicked", value: r.funnel.clicked, display: int(r.funnel.clicked) },
+              ...(shop ? [{ label: "Ordered", value: r.funnel.ordered, display: int(r.funnel.ordered) }] : []),
+            ]}
+          />
+          <p className="mt-3 text-[13px] text-muted">The emails that went out in these {days} days, and what happened to them since. A click counts as an open too, because some mail apps hide opens.</p>
+        </Panel>
+      )}
+
       <div className="mb-5 grid gap-5 lg:grid-cols-2">
         <Panel title="Sales from email">
           {shop ? (
@@ -87,9 +103,15 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
             <Stat label="WhatsApp" value={int(r.texts.whatsapp)} />
             <Stat label="Browser notifications" value={int(r.texts.push)} />
           </div>
-          <p className="mt-4 text-[13px] text-muted">Messages sent by your flows.</p>
+          <p className="mt-4 text-[13px] text-muted">Messages sent by your flows and campaigns.</p>
         </Panel>
       </div>
+
+      {shop && (
+        <Suspense fallback={null}>
+          <Cohorts />
+        </Suspense>
+      )}
 
       {predicted > 0 && (
         <Panel title="Customers at risk" className="mb-5">
@@ -182,5 +204,55 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         )}
       </Panel>
     </>
+  );
+}
+
+const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-IE", { month: "short", year: "numeric", timeZone: "UTC" });
+
+/** New customers by month, and the share of them who ordered in each month after. The darker, the more came back. */
+async function Cohorts() {
+  const months = await cohorts();
+  if (!months.length) return null;
+  const most = Math.max(0, ...months.flatMap((c) => c.later.map((n) => n / c.buyers)));
+  const columns = Math.max(0, ...months.map((c) => c.later.length));
+  return (
+    <Panel title="Do new customers come back?" className="mb-5" flush>
+      <div className="mt-2 overflow-x-auto" tabIndex={0} role="region" aria-label="New customers by month">
+        <table className="w-full text-[13px]">
+          <thead>
+            <tr className="border-y border-line bg-mist/50">
+              <th scope="col" className={th}>First order in</th>
+              <th scope="col" className={`${th} text-right`}>New customers</th>
+              <th scope="col" className={`${th} text-right`}>Came back</th>
+              {Array.from({ length: columns }, (_, i) => (
+                <th key={i} scope="col" className="whitespace-nowrap px-2 py-2.5 text-center text-xs font-medium text-muted">
+                  <span className="sr-only">Ordered in month </span>+{i + 1}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {months.map((c) => (
+              <tr key={c.month}>
+                <th scope="row" className={`${td} whitespace-nowrap text-left font-medium`}>{monthName(c.month)}</th>
+                <td className={`${td} num text-right`}>{int(c.buyers)}</td>
+                <td className={`${td} num text-right font-semibold`}>{pct(c.again, c.buyers)}</td>
+                {Array.from({ length: columns }, (_, i) => {
+                  const n = c.later[i];
+                  if (n === undefined) return <td key={i} />;
+                  const strength = most ? n / c.buyers / most : 0;
+                  return (
+                    <td key={i} title={`${int(n)} of ${int(c.buyers)}`} className="num px-2 py-3 text-center" style={{ background: n ? `rgb(35 71 230 / ${(0.08 + strength * 0.77).toFixed(2)})` : undefined, color: strength > 0.55 ? "#fff" : undefined }}>
+                      {n ? `${Math.round((n / c.buyers) * 100)}%` : <span className="text-muted">0%</span>}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="px-5 py-4 text-[13px] text-muted">“+1” is the month after the first order. “Came back” is everyone who ordered a second time, at any moment since. The current month is not over yet. A first order is the first one in the orders Inboxmill has from your shop.</p>
+    </Panel>
   );
 }

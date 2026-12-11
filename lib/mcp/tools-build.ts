@@ -77,6 +77,7 @@ const flowOut = (f: Flow) => ({
   status: f.status,
   trigger: describeTrigger(f.trigger),
   steps: f.steps.map(stepOut),
+  held_back_percent: f.holdoutPercent,
   note: f.status === "live" ? undefined : OWNER_TURNS_ON,
 });
 

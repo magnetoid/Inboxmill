@@ -12,6 +12,8 @@ import { applyMerge, fillProductLink, usesProduct } from "@/lib/email/merge";
 import { blocksFor, isPersonal } from "@/lib/email/personal";
 import { productFinder, type Who } from "@/lib/shop/personal";
 import { ensureCoupon } from "./coupons";
+import { dropHoldouts, holdBack } from "./holdout";
+import { heldOf } from "./holdout-types";
 import { hadEmailLately, limitReason, momentFor, sendingRules, warmupToday } from "./timing";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider } from "@/lib/providers";
@@ -100,15 +102,19 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
   // On schedule, people's own times count from the scheduled moment, so a worker that is late does not move anyone to the next day.
   const start = byOwner ? new Date() : (c.scheduledAt ?? new Date());
   if (c.recipientsFixedAt) {
-    // The owner may have added an A/B test to the approved schedule: pick its test group now.
-    const [picked] = await tx.select({ id: sends.id }).from(sends).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`)).limit(1);
-    if (!picked) await assignVariants(tx, c);
-    // The owner may have changed when people get it since, or starts it earlier: everyone's time is worked out again.
+    // The owner may have changed the share held back or the A/B test since. Nothing has gone out yet, so the test group is drawn
+    // again from whoever is on the list now.
+    await tx.update(sends).set({ variant: null }).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`));
+    await holdBack(tx, c);
+    await assignVariants(tx, c);
+    // The owner may have changed when people get it since, or starts it earlier, and some may be back on the list because fewer are
+    // held back now: everyone's time is worked out again.
     await retime(tx, c, start);
     const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(sends).where(eq(sends.campaignId, c.id));
     return n.n;
   }
-  return checkPeople(await fixRecipients(tx, c, start), seen);
+  const { matched, held } = await fixRecipients(tx, c, start);
+  return checkPeople(matched, seen) - held;
 }
 
 /** A text, and an A/B test, goes to everyone at the same moment. */
@@ -123,8 +129,11 @@ async function retime(tx: Tx, c: Campaign, start: Date): Promise<void> {
   );
 }
 
-/** Writes the recipient list and the tracked links. After this, nobody new joins the campaign. `start` is when sending begins. */
-async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<number> {
+/**
+ * Writes the recipient list and the tracked links. After this, nobody new joins the campaign. `start` is when sending begins.
+ * `held` of those who matched get nothing, to compare with.
+ */
+async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<{ matched: number; held: number }> {
   if (!isText(c)) {
     const other = blocksOfB(c);
     const urls = [...new Set([...extractLinks(await campaignHtml(c, { blocks: "shared" })), ...(other ? extractLinks(await campaignHtml({ ...c, blocks: other }, { blocks: "shared" })) : [])])];
@@ -146,8 +155,9 @@ async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<number> 
             where ${campaignRecipientsWhere(c)}
             on conflict do nothing`,
       );
+  const held = await holdBack(tx, c);
   await assignVariants(tx, c);
-  return res.rowCount ?? 0;
+  return { matched: res.rowCount ?? 0, held };
 }
 
 /** Everything that must be true before a campaign can go out. Returns the recipient count, or why not. */
@@ -169,7 +179,7 @@ export async function checkReady(c: Campaign | null, from: From, at?: Date): Pro
   if (testing(c)) {
     if (c.sendTime !== "once") return { ok: false, error: "An A/B test compares people who get the email at the same time. Turn the test off, or send to everyone at once." };
     if (!c.abTest.subjectB.trim()) return { ok: false, error: "Write the second subject line for the A/B test." };
-    if (recipients < AB_MIN_RECIPIENTS) return { ok: false, error: `An A/B test needs at least ${AB_MIN_RECIPIENTS} people. Turn the test off, or choose more people.` };
+    if (recipients - heldOf(recipients, c.holdoutPercent) < AB_MIN_RECIPIENTS) return { ok: false, error: `An A/B test needs at least ${AB_MIN_RECIPIENTS} people. Turn the test off, or choose more people.` };
   }
   if (at && at.getTime() <= Date.now()) return { ok: false, error: "Choose a time in the future." };
   return { ok: true, recipients };
@@ -221,9 +231,14 @@ async function claimAndQueue(
         .returning({ id: campaigns.id });
       if (!claimed) return null;
       // A list and times fixed for an earlier date do not fit the new one.
-      if (c.recipientsFixedAt) await tx.delete(sends).where(eq(sends.campaignId, id));
+      if (c.recipientsFixedAt) {
+        await tx.delete(sends).where(eq(sends.campaignId, id));
+        await dropHoldouts(tx, id);
+      }
       // Without fixRecipientsNow, recipients are fixed when the job fires, so people who join before then are included.
-      return opts.fixRecipientsNow ? checkPeople(await fixRecipients(tx, c, at), seen) : counted;
+      if (!opts.fixRecipientsNow) return counted - heldOf(counted, c.holdoutPercent);
+      const { matched, held } = await fixRecipients(tx, c, at);
+      return checkPeople(matched, seen) - held;
     });
     if (recipients === null) return { ok: false, error: lost };
     await enqueueSend(id, at);
@@ -266,7 +281,10 @@ export async function cancelCampaign(id: string): Promise<void> {
       .where(and(eq(campaigns.id, id), eq(campaigns.status, "scheduled")))
       .returning({ id: campaigns.id });
     // A recipient list fixed at approval belongs to that approval; a later send starts fresh.
-    if (row) await tx.delete(sends).where(eq(sends.campaignId, id));
+    if (row) {
+      await tx.delete(sends).where(eq(sends.campaignId, id));
+      await dropHoldouts(tx, id);
+    }
   });
   await dropWaiting(JOBS.sendCampaign, id).catch((e) => console.error("[send] could not remove the scheduled job", id, e));
 }

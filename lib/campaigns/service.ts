@@ -19,11 +19,12 @@ import { sendText } from "@/lib/channels/twilio";
 import { applyMerge, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
 import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
 import { productFinder } from "@/lib/shop/personal";
+import { HOLDOUT_INVALID, isHoldout } from "./holdout";
 import { SEND_TIMES } from "./timing-types";
 
 export type CampaignStatus = (typeof campaigns.$inferSelect)["status"];
 export type Campaign = Omit<typeof campaigns.$inferSelect, "blocks" | "styles"> & { blocks: Block[]; styles: ThemePatch | null };
-type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter" | "topicId" | "text" | "abTest" | "coupon" | "sendTime" | "sendHour" | "ignoreLimit">> & { styles?: ThemePatch | null };
+type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" | "blocks" | "html" | "filter" | "topicId" | "text" | "abTest" | "coupon" | "sendTime" | "sendHour" | "ignoreLimit" | "holdoutPercent">> & { styles?: ThemePatch | null };
 export const SCHEDULED_NO_COUPON = "This campaign is scheduled without a discount code. Cancel the schedule, add the code, and schedule it again: the code is made then.";
 export const COUPON_INVALID = "The discount code settings are not valid: up to 100% off, valid 1 to 365 days.";
 export const COUPON_MADE = "The discount code was already made in your shop, so it stays as it is. Make a copy of the email to use another one.";
@@ -130,6 +131,11 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
     set.sendHour = patch.sendHour;
   }
   if (patch.ignoreLimit !== undefined) set.ignoreLimit = !!patch.ignoreLimit;
+  if (patch.holdoutPercent !== undefined) {
+    if (!isHoldout(patch.holdoutPercent)) throw new Error(HOLDOUT_INVALID);
+    if (c.flowId && patch.holdoutPercent) throw new Error("Hold people back in the flow, not in one of its emails.");
+    set.holdoutPercent = patch.holdoutPercent;
+  }
   if (patch.topicId !== undefined) {
     if (patch.topicId !== null && !(await topicExists(patch.topicId))) throw new Error("That topic no longer exists.");
     set.topicId = patch.topicId;
@@ -151,7 +157,7 @@ export async function duplicateCampaign(id: string): Promise<Campaign> {
   const c = await mustGet(id);
   const [row] = await db
     .insert(campaigns)
-    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter, topicId: c.topicId, channel: c.channel, text: c.text, abTest: c.abTest, coupon: c.coupon, sendTime: c.sendTime, sendHour: c.sendHour, ignoreLimit: c.ignoreLimit, resendOf: c.resendOf })
+    .values({ name: `${c.name} (copy)`.slice(0, 200), subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: c.filter, topicId: c.topicId, channel: c.channel, text: c.text, abTest: c.abTest, coupon: c.coupon, sendTime: c.sendTime, sendHour: c.sendHour, ignoreLimit: c.ignoreLimit, resendOf: c.resendOf, holdoutPercent: c.holdoutPercent })
     .returning();
   return toCampaign(row);
 }

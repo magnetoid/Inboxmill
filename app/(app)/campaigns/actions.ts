@@ -30,7 +30,7 @@ export async function newCampaignAction(name: string, channel: "email" | "sms" |
   return { id: c.id };
 }
 
-export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null; coupon?: CouponSettings | null; sendTime?: string; sendHour?: number; ignoreLimit?: boolean };
+export type DraftPatch = { name?: string; subject?: string; previewText?: string; mode?: "blocks" | "html"; blocks?: Block[]; html?: string; styles?: ThemePatch | null; filter?: unknown; topicId?: string | null; text?: string; abTest?: AbTest | null; coupon?: CouponSettings | null; sendTime?: string; sendHour?: number; ignoreLimit?: boolean; holdoutPercent?: number };
 
 export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ ok: true } | { error: string }> {
   const me = await requireUser("edit");

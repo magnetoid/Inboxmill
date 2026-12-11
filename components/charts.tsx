@@ -65,7 +65,7 @@ export function MillStream({ steps }: { steps: { label: string; value: number; d
   const w = 1000;
   const h = 150;
   const mid = h / 2;
-  const max = steps[0].value;
+  const max = Math.max(1, steps[0].value);
   // square-root scale so the small end stays visible
   const half = (v: number) => Math.max(5, (Math.sqrt(v / max) * (h - 16)) / 2);
   const seg = w / steps.length;
@@ -103,7 +103,7 @@ export function MillStream({ steps }: { steps: { label: string; value: number; d
             <p className="text-xs text-muted">{s.label}</p>
             <p className="num font-display text-lg font-semibold">{s.display}</p>
             {i > 0 && (
-              <p className="num text-xs text-muted">{((s.value / steps[i - 1].value) * 100).toFixed(1)}% of previous</p>
+              <p className="num text-xs text-muted">{steps[i - 1].value ? `${((s.value / steps[i - 1].value) * 100).toFixed(1)}% of previous` : "–"}</p>
             )}
           </div>
         ))}

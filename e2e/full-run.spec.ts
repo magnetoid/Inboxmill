@@ -1257,6 +1257,62 @@ test("a visitor wins on the wheel of a two-step form, and the owner tests a seco
   await expect(page.getByText("Paused", { exact: true })).toBeVisible();
 });
 
+test("the owner holds people back from a campaign and a flow, and reads what came of a campaign", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  test.setTimeout(4 * 60_000);
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  // The first campaign was opened and clicked by one reader: the email shows where
+  await page.goto("/campaigns");
+  await page.getByRole("link", { name: "Winter tea letter", exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "Click map" })).toBeVisible();
+  const email = page.frameLocator('iframe[title="Email preview"]');
+  await expect(email.locator('a:has-text("%")').first()).toContainText("0.1%");
+  await expect(page.getByRole("heading", { name: /^From sent to/ })).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/click-map.png`, fullPage: true });
+
+  // A campaign with a tenth held back
+  await page.goto("/campaigns");
+  await page.getByRole("button", { name: "New campaign" }).first().click();
+  await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill("Held back letter");
+  await page.getByRole("button", { name: "Create and edit" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  await page.getByRole("textbox", { name: "Subject", exact: true }).fill("A letter for most of you");
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await page.goto(`${page.url().split("?")[0]}?step=review`);
+  const send = page.getByRole("region", { name: "Send" });
+  const all = Number((await send.getByRole("button", { name: /^Send to [1-9]/ }).innerText()).replace(/\D/g, ""));
+  await send.getByLabel("Hold back").selectOption("10");
+  const held = Math.floor(all / 10);
+  await expect(send.getByText(`${held.toLocaleString("en-IE")} more are held back to compare with`)).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/holdout-send.png`, fullPage: true });
+  await send.getByRole("button", { name: `Send to ${(all - held).toLocaleString("en-IE")} people` }).click();
+  await page.waitForURL(/\/campaigns\/[0-9a-f-]{36}$/);
+  await expect(page.getByRole("heading", { name: "What this campaign added" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/^Too early to say\./)).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/holdout-report.png`, fullPage: true });
+
+  // And a flow
+  await page.goto("/flows");
+  await page.getByRole("button", { name: "New flow" }).first().click();
+  const create = page.getByRole("dialog", { name: "New flow" });
+  await create.getByLabel("Name").fill("Measured");
+  await create.getByRole("button", { name: "Create flow" }).click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  await page.getByLabel("Hold back").selectOption("20");
+  await expect(page.getByRole("heading", { name: "What this flow added" })).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/holdout-flow.png`, fullPage: true });
+
+  await page.goto("/reports");
+  await expect(page.getByRole("heading", { name: /^From sent to/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Do new customers come back?" })).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/reports-cohorts.png`, fullPage: true });
+});
+
 test("the owner connects Meta ads and sends a saved filter as an ad audience", async ({ page }) => {
   const { startFakeMeta, META_TOKEN } = await import("../tests/helpers/ads");
   const meta = await startFakeMeta(Number(new URL(E2E.env.META_API_BASE).port));

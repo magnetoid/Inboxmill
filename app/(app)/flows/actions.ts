@@ -19,7 +19,7 @@ export async function newFlowAction(input: { name: string; trigger: Trigger }): 
   }
 }
 
-export async function saveFlowAction(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[] }): Promise<{ steps: Step[]; trigger: Trigger; name: string } | { error: string }> {
+export async function saveFlowAction(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number }): Promise<{ steps: Step[]; trigger: Trigger; name: string } | { error: string }> {
   await requireUser("edit");
   try {
     const f = await updateFlow(id, patch);

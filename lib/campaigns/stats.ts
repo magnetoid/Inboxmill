@@ -1,5 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
+import { getShop } from "@/lib/shop/connection";
+import { ATTRIBUTION_DAYS, COUNTED } from "@/lib/shop/link";
 
 export type CampaignStats = {
   recipients: number;
@@ -60,7 +62,7 @@ export async function linkStats(id: string): Promise<{ url: string; clicks: numb
   return rows.rows.map((r) => ({ url: r.url, clicks: Number(r.clicks), people: Number(r.people) }));
 }
 
-/** Email activity for the last `days` days (UTC), today included. Days with nothing are zero. */
+/** Email activity (texts are not in it) for the last `days` days (UTC), today included. Days with nothing are zero. */
 export async function overviewStats(days: number): Promise<{ sent: number; delivered: number; opened: number; clicked: number; byDay: { day: string; sent: number; opened: number; clicked: number }[] }> {
   const n = Math.max(1, Math.min(366, Math.floor(days)));
   const rows = await db.execute<{ day: string; sent: string; delivered: string; opened: string; clicked: string }>(
@@ -68,10 +70,10 @@ export async function overviewStats(days: number): Promise<{ sent: number; deliv
           select generate_series((now() at time zone 'utc')::date - ${n - 1}::int, (now() at time zone 'utc')::date, interval '1 day')::date as day
         )
         select to_char(d.day, 'YYYY-MM-DD') as day,
-          (select count(*) from sends s where s.status in ('sent', 'bounced', 'complained') and (s.sent_at at time zone 'utc')::date = d.day) as sent,
-          (select count(*) from sends s where s.status in ('sent', 'complained') and (s.sent_at at time zone 'utc')::date = d.day) as delivered,
-          (select count(*) from sends s where (s.first_opened_at at time zone 'utc')::date = d.day) as opened,
-          (select count(*) from sends s where (s.first_clicked_at at time zone 'utc')::date = d.day) as clicked
+          (select count(*) from sends s where s.phone is null and s.status in ('sent', 'bounced', 'complained') and (s.sent_at at time zone 'utc')::date = d.day) as sent,
+          (select count(*) from sends s where s.phone is null and s.status in ('sent', 'complained') and (s.sent_at at time zone 'utc')::date = d.day) as delivered,
+          (select count(*) from sends s where s.phone is null and (s.first_opened_at at time zone 'utc')::date = d.day) as opened,
+          (select count(*) from sends s where s.phone is null and (s.first_clicked_at at time zone 'utc')::date = d.day) as clicked
         from d order by d.day`,
   );
   const byDay = rows.rows.map((r) => ({ day: r.day, sent: Number(r.sent), opened: Number(r.opened), clicked: Number(r.clicked) }));
@@ -108,4 +110,41 @@ export async function listRecipients(id: string, outcome: Outcome, page: number,
     total: Number(total.rows[0].n),
     rows: rows.rows.map((r) => ({ id: r.id, email: r.email, contactId: r.contact_id, status: r.status, error: r.error, sentAt: r.sent_at ? new Date(r.sent_at) : null, opened: r.opened, clicked: r.clicked })),
   };
+}
+
+export type Funnel = { sent: number; delivered: number; opened: number; clicked: number; ordered: number };
+/**
+ * The same emails followed from sent to ordered, for one campaign or for everything sent in the last `days` days.
+ * A click counts as an open too: many mail apps hide opens. Ordered: an order is this email's when its click was the last one before it,
+ * at most 5 days earlier, as in `attribute`. A flow can write the same person twice, and only one of the two led to the order.
+ */
+export async function funnel(of: { campaignId: string } | { days: number }): Promise<Funnel> {
+  const currency = (await getShop())?.currency ?? "EUR";
+  const where = "campaignId" in of ? sql`s.campaign_id = ${of.campaignId}` : sql`s.sent_at > now() - make_interval(days => ${of.days}) and s.phone is null`;
+  const r = await db.execute<Record<keyof Funnel, number>>(sql`
+    select count(*)::int as sent,
+      count(*) filter (where s.status <> 'bounced')::int as delivered,
+      count(*) filter (where s.status <> 'bounced' and (s.first_opened_at is not null or s.first_clicked_at is not null))::int as opened,
+      count(*) filter (where s.status <> 'bounced' and s.first_clicked_at is not null)::int as clicked,
+      count(*) filter (where s.status <> 'bounced' and s.first_clicked_at is not null and exists (
+        select 1 from orders o where o.contact_id = s.contact_id and o.campaign_id = s.campaign_id
+          and s.id = (select e.send_id from events e join sends x on x.id = e.send_id where x.contact_id = o.contact_id and e.campaign_id = o.campaign_id and e.kind = 'click'
+            and e.created_at <= o.placed_at and e.created_at > o.placed_at - make_interval(days => ${ATTRIBUTION_DAYS}) order by e.created_at desc limit 1)
+          and o.currency = ${currency} and o.status in (${sql.join(COUNTED.map((x) => sql`${x}`), sql`, `)})))::int as ordered
+    from sends s where s.status in ('sent', 'bounced', 'complained') and ${where}`);
+  return r.rows[0];
+}
+
+/** For each version of a campaign: how many got it, and how many of them clicked each link. Who got the winner counts with it. */
+export async function clicksBySide(id: string): Promise<Record<"a" | "b", { delivered: number; people: Map<string, number> }>> {
+  const side = sql`coalesce(s.variant, c.ab_winner, 'a')`;
+  const [got, clicked] = await Promise.all([
+    db.execute<{ side: "a" | "b"; n: number }>(sql`select ${side} as side, count(*)::int as n from sends s join campaigns c on c.id = s.campaign_id where s.campaign_id = ${id} and s.status in ('sent', 'complained') group by 1`),
+    db.execute<{ side: "a" | "b"; url: string; n: number }>(sql`
+      select ${side} as side, l.url, count(distinct e.send_id)::int as n from events e
+      join sends s on s.id = e.send_id join campaigns c on c.id = s.campaign_id join links l on l.id = e.link_id
+      where e.campaign_id = ${id} and e.kind = 'click' group by 1, 2`),
+  ]);
+  const of = (v: "a" | "b") => ({ delivered: got.rows.find((x) => x.side === v)?.n ?? 0, people: new Map(clicked.rows.filter((x) => x.side === v).map((x) => [x.url, x.n])) });
+  return { a: of("a"), b: of("b") };
 }

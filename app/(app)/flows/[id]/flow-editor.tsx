@@ -12,9 +12,10 @@ import { describeTrigger, MAX_DEPTH, type FlowStatus, type Step, type Trigger } 
 import type { StepInput, StepStat } from "@/lib/flows/service";
 import { Dialog, field, primary, quiet } from "../../forms/forms-client";
 import { onceOrAgain, TriggerFields } from "../flows-client";
+import { HOLDOUT_CHOICES } from "@/lib/campaigns/holdout-types";
 import { deleteFlowAction, flowStatusAction, saveFlowAction } from "../actions";
 
-type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null };
+type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null; holdoutPercent: number };
 type Kind = Step["type"];
 type Ready = { email: boolean; sms: boolean; whatsapp: boolean };
 
@@ -190,7 +191,7 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
   );
 }
 
-export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow: FlowView; stats: Record<string, StepStat>; counts: { entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready }) {
+export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow: FlowView; stats: Record<string, StepStat>; counts: { held: number; entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready }) {
   const canSend = useCan("send");
   const router = useRouter();
   const [name, setName] = useState(flow.name);
@@ -393,6 +394,29 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
           </div>
         ))}
       </dl>
+
+      {trigger.type !== "back_in_stock" && <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]">
+        <label className="flex items-center gap-2 font-medium">
+          Hold back
+          <select
+            value={flow.holdoutPercent}
+            disabled={locked || pending}
+            onChange={(e) => {
+              const p = Number(e.target.value);
+              if (flow.holdoutPercent && counts.held + counts.entered && !confirm("Change how many are held back? The comparison below starts over.")) return;
+              save({ holdoutPercent: p });
+            }}
+            className="h-8 rounded-lg border border-line bg-surface px-2 disabled:opacity-60"
+          >
+            {[...new Set([...HOLDOUT_CHOICES, flow.holdoutPercent])].sort((a, b) => a - b).map((p) => (
+              <option key={p} value={p}>
+                {p ? `${p}% of people` : "Nobody"}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="text-muted">{flow.holdoutPercent ? `They get nothing, always the same people${counts.held ? `: ${int(counts.held)} so far` : ""}. Below you see what both groups spent.` : "Let a share of people get nothing, to see what this flow really adds."}</span>
+      </div>}
 
       <div className="canvas-dots overflow-x-auto rounded-2xl border border-line px-4 py-8">
         <ol className="mx-auto flex w-max min-w-full flex-col items-center" aria-label="Steps of the flow">

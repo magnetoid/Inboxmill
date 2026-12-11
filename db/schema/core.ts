@@ -143,6 +143,10 @@ export const flows = pgTable("flows", {
   steps: jsonb("steps").$type<unknown[]>().notNull().default([]),
   /** Set when an agent made or changed the flow or one of its emails; cleared when the owner turns the flow on. */
   agentNote: text("agent_note"),
+  /** This share of the people who enter gets nothing, always the same people, so the flow's page can show what the flow really adds. */
+  holdoutPercent: integer("holdout_percent").notNull().default(0),
+  /** Who entered since then is compared. A new share starts a new comparison. */
+  holdoutSince: ts("holdout_since"),
   createdAt: createdAt(),
 });
 
@@ -194,8 +198,20 @@ export const campaigns = pgTable("campaigns", {
   ignoreLimit: boolean("ignore_limit").notNull().default(false),
   /** The campaign this one is sent again for: only people who got that one and did not open it. No foreign key on purpose: were it gone, nobody matches. */
   resendOf: uuid("resend_of"),
+  /** This share of the people, picked at random, gets nothing, so the report can show what the campaign really added. */
+  holdoutPercent: integer("holdout_percent").notNull().default(0),
   createdAt: createdAt(),
 });
+
+/** People who were meant to get a campaign and were held back to compare with. */
+export const campaignHoldouts = pgTable(
+  "campaign_holdouts",
+  {
+    campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.campaignId, t.contactId] }), index("campaign_holdouts_contact").on(t.contactId)],
+);
 
 /** One person's way through one flow. A person goes through a flow once for each occasion (entry key). */
 export const flowRuns = pgTable(
@@ -216,6 +232,8 @@ export const flowRuns = pgTable(
     nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),
     /** A worker is on it until then. If the worker dies, the hold runs out and another takes over. */
     heldUntil: ts("held_until"),
+    /** Held back to compare with (flows.holdout_percent). */
+    heldOut: boolean("held_out").notNull().default(false),
     enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("flow_runs_entry").on(t.flowId, t.contactId, t.entryKey),
