@@ -45,6 +45,8 @@ function activitySql(c: Exclude<Condition, { type: "field" } | { type: "tag" }>)
     }
     case "churn_risk":
       return sql`exists (select 1 from predictions p where p.contact_id = ${contacts.id} and p.risk = ${c.risk})`;
+    case "customer_group":
+      return sql`exists (select 1 from predictions p where p.contact_id = ${contacts.id} and p.customer_group = ${c.group})`;
     case "next_order":
       return sql`exists (select 1 from predictions p where p.contact_id = ${contacts.id} and p.next_order_at <= now() + make_interval(days => ${c.days}))`;
     case "expected_spend":

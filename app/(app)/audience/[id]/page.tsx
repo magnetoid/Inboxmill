@@ -12,6 +12,7 @@ import { ContactEditor } from "./contact-editor";
 import { ContactChannels } from "./channels";
 import { contactFlows } from "@/lib/flows/service";
 import { contactBrowsers } from "@/lib/channels/push";
+import { GROUP_LABEL } from "@/lib/predictions/groups";
 import { getPrediction } from "@/lib/predictions/compute";
 
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
@@ -73,7 +74,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
         </Panel>
       )}
       {expect && (
-        <Panel title="What we expect" aside={<span className="text-xs text-muted">From {expect.orders === 1 ? "1 order" : `${expect.orders} orders`}</span>} className="mt-5">
+        <Panel title="What we expect" aside={<span className="text-xs text-muted">{expect.group ? `${GROUP_LABEL[expect.group]}. ` : ""}From {expect.orders === 1 ? "1 order" : `${expect.orders} orders`}</span>} className="mt-5">
           <dl className="grid gap-4 sm:grid-cols-3">
             <div>
               <dt className="text-xs text-muted">Next order</dt>

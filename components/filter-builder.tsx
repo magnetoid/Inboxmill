@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { Condition, Filter } from "@/lib/contacts/filter-types";
+import { CUSTOMER_GROUPS, GROUP_LABEL } from "@/lib/predictions/groups";
 import { previewCount, productOptions } from "@/app/(app)/audience/actions";
 
 const FIELD_OPS = [
@@ -27,6 +28,7 @@ const KINDS: [Condition["type"], string, () => Condition][] = [
   ["email", "Email activity", () => ({ type: "email", op: "opened", days: 30 })],
   ["added", "Added", () => ({ type: "added", op: "within", days: 30 })],
   ["churn_risk", "Risk of losing them", () => ({ type: "churn_risk", risk: "high" })],
+  ["customer_group", "Customer group", () => ({ type: "customer_group", group: "champions" })],
   ["next_order", "Next order expected", () => ({ type: "next_order", days: 14 })],
   ["expected_spend", "Expected spend", () => ({ type: "expected_spend", min: 100 })],
 ];
@@ -170,6 +172,7 @@ function ConditionRow({ c, onChange, onRemove, fields, products }: { c: Conditio
         </>
       )}
       {c.type === "churn_risk" && pick("Risk", c.risk, [["high", "is high"], ["medium", "is medium"], ["low", "is low"]], (risk) => onChange({ ...c, risk }))}
+      {c.type === "customer_group" && pick("Group", c.group, CUSTOMER_GROUPS.map((g) => [g, GROUP_LABEL[g]]), (group) => onChange({ ...c, group }))}
       {c.type === "next_order" && (
         <>
           <span className="text-[13px] text-muted">within</span>

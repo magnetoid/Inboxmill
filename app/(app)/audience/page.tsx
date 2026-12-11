@@ -5,7 +5,10 @@ import { StatusBadge } from "@/components/status-badge";
 import { requireUser } from "@/lib/session";
 import { audienceCounts, listContacts, listFieldNames } from "@/lib/contacts/service";
 import { getSavedFilter, listSavedFilters } from "@/lib/contacts/saved-filters";
-import { topPredictions, type Risk } from "@/lib/predictions/compute";
+import { CUSTOMER_GROUPS, GROUP_HINT, GROUP_LABEL } from "@/lib/predictions/groups";
+import type { Filter } from "@/lib/contacts/filter-types";
+import { getShop } from "@/lib/shop/connection";
+import { groupCounts, topPredictions, type Risk } from "@/lib/predictions/compute";
 import { money } from "@/lib/money";
 import { AddContactButton } from "./contact-dialog";
 import { SavedFilterEditor } from "./saved-filter-editor";
@@ -20,7 +23,7 @@ const fmt = (n: number) => n.toLocaleString("en-IE");
 const RISK: Record<Risk, [string, Tone]> = { low: ["Ordering as usual", "leaf"], medium: ["Later than usual", "wheat"], high: ["Probably lost", "stamp"] };
 const date = (d: Date) => d.toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric" });
 
-type Search = { tab?: string; q?: string; page?: string; filter?: string };
+type Search = { tab?: string; group?: string; q?: string; page?: string; filter?: string };
 
 export default async function Audience({ searchParams }: { searchParams: Promise<Search> }) {
   await requireUser("view");
@@ -73,9 +76,11 @@ export default async function Audience({ searchParams }: { searchParams: Promise
 async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
   const page = Math.max(1, Number(sp.page) || 1);
   const saved = sp.filter ? await getSavedFilter(sp.filter) : null;
-  const [{ rows, total }, top] = await Promise.all([listContacts({ search: sp.q, filter: saved?.filter ?? null, page, pageSize: PAGE_SIZE }), topPredictions(5)]);
+  const group = CUSTOMER_GROUPS.find((g) => g === sp.group) ?? null;
+  const groupFilter: Filter | null = group ? { version: 1, match: "all", conditions: [{ type: "customer_group", group }] } : null;
+  const [{ rows, total }, top, groups, shop] = await Promise.all([listContacts({ search: sp.q, filter: saved?.filter ?? groupFilter, page, pageSize: PAGE_SIZE }), topPredictions(5), groupCounts(), getShop()]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const qs = (p: number) => `/audience?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.filter ? { filter: sp.filter } : {}), page: String(p) })}`;
+  const qs = (p: number) => `/audience?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.filter ? { filter: sp.filter } : group ? { group } : {}), page: String(p) })}`;
 
   if (empty)
     return (
@@ -106,6 +111,15 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
             <input name="q" defaultValue={sp.q} placeholder="Search by name or email" className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px]" />
           </label>
           {sp.filter && <input type="hidden" name="filter" value={sp.filter} />}
+          {!sp.filter && group && <input type="hidden" name="group" value={group} />}
+          {!saved && group && (
+            <span className="flex items-center gap-2 text-[13px]">
+              <Badge tone="blue">Group: {GROUP_LABEL[group]}</Badge>
+              <Link href={sp.q ? `/audience?q=${encodeURIComponent(sp.q)}` : "/audience"} className="text-muted hover:text-ink">
+                Clear
+              </Link>
+            </span>
+          )}
           {saved && (
             <span className="flex items-center gap-2 text-[13px]">
               <Badge tone="blue">Filter: {saved.name}</Badge>
@@ -178,6 +192,23 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
           </div>
         )}
       </Panel>
+
+      {CUSTOMER_GROUPS.some((g) => groups[g].people > 0) && (
+        <Panel title="Customer groups" className="mt-5" flush>
+          <p className="px-5 pt-1 text-[13px] text-muted">Everyone who bought is in one group, from how recently, how often and for how much. Worked out each night. To write to a group, choose “Customer group” in a filter.</p>
+          <ul className="mt-3 grid gap-px border-t border-line bg-line sm:grid-cols-2 lg:grid-cols-3">
+            {CUSTOMER_GROUPS.map((g) => (
+              <li key={g} className="bg-surface px-5 py-4">
+                <Link href={`/audience?group=${g}`} className="flex items-baseline justify-between gap-3 font-medium hover:text-blue">
+                  {GROUP_LABEL[g]} <span className="num font-display text-lg font-semibold">{fmt(groups[g].people)}</span>
+                </Link>
+                <p className="mt-0.5 text-xs text-muted">{GROUP_HINT[g]}</p>
+                {groups[g].people > 0 && <p className="num mt-1 text-xs text-muted">Spent {money(groups[g].spentCents, shop?.currency ?? "EUR")} in all</p>}
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
 
       {top.length > 0 && (
         <Panel title="Expected to spend most" aside={<span className="text-xs text-muted">Next 12 months</span>} className="mt-5" flush>

@@ -25,7 +25,7 @@ export async function saveFormAction(id: string, patch: FormPatch): Promise<{ ok
   await needFor(id);
   if (!isId(id)) return { error: "This form no longer exists." };
   try {
-    await updateForm(id, { name: patch.name, content: patch.content, trigger: patch.trigger, tags: patch.tags, confirm: patch.confirm });
+    await updateForm(id, { name: patch.name, content: patch.content, contentB: patch.contentB, trigger: patch.trigger, tags: patch.tags, confirm: patch.confirm });
     revalidatePath("/forms");
     return { ok: true };
   } catch (e) {

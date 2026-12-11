@@ -331,6 +331,11 @@ export type FormContent = {
   /** What the visitor agrees to by giving a number. Shown under the field. */
   phoneNote?: string;
   phoneChannels?: ("sms" | "whatsapp")[];
+  /** Ask for the email first, and for the name and phone on a second step, once the email is safe. */
+  steps?: boolean;
+  stepHeading?: string;
+  /** A wheel that gives everyone who signs up one prize. Codes and odds never leave the server before the draw. */
+  wheel?: { prizes: { label: string; code?: string; weight: number }[] } | null;
 };
 export type FormTrigger = { when: "delay" | "scroll" | "exit"; seconds: number; percent: number; pages: string; againAfterDays: number };
 
@@ -345,8 +350,24 @@ export const forms = pgTable("forms", {
   tags: jsonb("tags").$type<string[]>().notNull().default([]),
   /** New people must click a link in an email before they are subscribed. */
   confirm: boolean("confirm").notNull().default(true),
+  /** The other version of an A/B test. While it is set, half the visitors see it. */
+  contentB: jsonb("content_b").$type<FormContent>(),
+  testStartedAt: ts("test_started_at"),
   createdAt: createdAt(),
 });
+
+/** What someone won on a form's wheel. One draw for each person and form: spinning again shows the same prize. */
+export const formPrizes = pgTable(
+  "form_prizes",
+  {
+    formId: uuid("form_id").notNull().references(() => forms.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    code: text("code"),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.contactId] })],
+);
 
 /** The owner's own websites. Activity is recorded only from these, and only links to these carry a reader's identity. */
 export const sites = pgTable("sites", { host: text("host").primaryKey(), createdAt: createdAt() });
@@ -371,6 +392,8 @@ export const siteEvents = pgTable(
     title: text("title"),
     product: jsonb("product").$type<SiteProduct>(),
     formId: uuid("form_id").references(() => forms.id, { onDelete: "set null" }),
+    /** Which version of a form under an A/B test: a or b. */
+    variant: text("variant"),
     createdAt: createdAt(),
   },
   (t) => [index("site_events_contact").on(t.contactId, t.createdAt), index("site_events_visitor").on(t.visitorId), index("site_events_form").on(t.formId, t.kind), index("site_events_created").on(t.createdAt)],
@@ -479,11 +502,13 @@ export const predictions = pgTable(
     nextOrderAt: timestamp("next_order_at", { withTimezone: true }).notNull(),
     /** low, medium or high: how likely they are not to order again */
     risk: text("risk").notNull(),
+    /** champions, loyal, promising, new, at_risk or lost. Empty until the next nightly count. */
+    customerGroup: text("customer_group"),
     /** Expected spend in the next 12 months. */
     expectedCents: bigint("expected_cents", { mode: "number" }).notNull(),
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
   },
-  (t) => [index("predictions_risk").on(t.risk), index("predictions_next").on(t.nextOrderAt)],
+  (t) => [index("predictions_risk").on(t.risk), index("predictions_group").on(t.customerGroup), index("predictions_next").on(t.nextOrderAt)],
 );
 
 /** Small settings kept as one row each: "quiet", "vapid", "janus". Secrets inside are encrypted. */

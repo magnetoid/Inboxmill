@@ -5,10 +5,11 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { FormContent, FormTrigger } from "@/db/schema";
 import { Badge, Panel } from "@/components/ui";
+import { ahead, MAX_PRIZES, odds, publicContent, STEP_HEADING, type FormSide, type SideNumbers } from "@/lib/site/form-content";
 import { deleteFormAction, saveFormAction, setFormStatusAction } from "../actions";
 import { CopyBox, Dialog, field, KIND_LABEL, primary, quiet } from "../forms-client";
 
-type EditForm = { id: string; name: string; kind: "popup" | "slide_in" | "bar" | "embedded" | "stock"; status: "draft" | "live" | "paused"; content: FormContent; trigger: FormTrigger; tags: string[]; confirm: boolean };
+type EditForm = { id: string; name: string; kind: "popup" | "slide_in" | "bar" | "embedded" | "stock"; status: "draft" | "live" | "paused"; content: FormContent; trigger: FormTrigger; tags: string[]; confirm: boolean; contentB: FormContent | null };
 
 const label = "mb-1 block text-[13px] font-medium";
 const PHONE_NOTE = "By giving your number you agree to get offers by text message. Reply STOP to stop.";
@@ -17,7 +18,7 @@ const hint = "mt-1 block text-xs text-muted";
 /** The form exactly as the site script draws it, on a stand-in page. */
 function LivePreview({ form }: { form: Pick<EditForm, "id" | "kind" | "content"> }) {
   const srcDoc = useMemo(() => {
-    const data = JSON.stringify({ id: form.id, kind: form.kind, content: form.content }).replace(/</g, "\\u003c");
+    const data = JSON.stringify({ id: form.id, kind: form.kind, content: publicContent(form.content) }).replace(/</g, "\\u003c");
     return (
       `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head>` +
       `<body style="margin:0;min-height:100vh;background:#eef1f6;font-family:system-ui,sans-serif;color:#8a93a6">` +
@@ -26,14 +27,20 @@ function LivePreview({ form }: { form: Pick<EditForm, "id" | "kind" | "content">
       `<script src="/s.js" data-mode="preview"></script></body></html>`
     );
   }, [form.id, form.kind, form.content]);
-  return <iframe title="Form preview" srcDoc={srcDoc} sandbox="allow-scripts" className="h-[460px] w-full rounded-xl border border-line bg-mist" />;
+  return <iframe title="Form preview" srcDoc={srcDoc} sandbox="allow-scripts" className={`${form.content.wheel ? "h-[700px]" : "h-[460px]"} w-full rounded-xl border border-line bg-mist`} />;
 }
 
-export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider: boolean }) {
+export function FormEditor({ form, hasProvider, test }: { form: EditForm; hasProvider: boolean; /** Numbers of a running A/B test. */ test: Record<FormSide, SideNumbers> | null }) {
   const canSend = useCan("send");
   const router = useRouter();
   const [name, setName] = useState(form.name);
-  const [content, setContent] = useState(form.content);
+  const [contentA, setContentA] = useState(form.content);
+  const [contentB, setContentB] = useState(form.contentB);
+  const [side, setSide] = useState<FormSide>("a");
+  // Everything below works on the version that is on screen.
+  const onB = side === "b" && !!contentB;
+  const content = onB ? contentB : contentA;
+  const setContent = (v: FormContent) => (onB ? setContentB(v) : setContentA(v));
   const [trigger, setTrigger] = useState(form.trigger);
   const [tags, setTags] = useState(form.tags.join(", "));
   const [confirm, setConfirm] = useState(form.confirm);
@@ -48,15 +55,28 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
   const t = <K extends keyof FormTrigger>(k: K, v: FormTrigger[K]) => touch(setTrigger)({ ...trigger, [k]: v });
   const overlay = form.kind !== "embedded" && form.kind !== "stock";
 
-  const save = async () => {
-    const r = await saveFormAction(form.id, { name, content, trigger, tags: tags.split(",").map((x) => x.trim()).filter(Boolean), confirm });
+  const save = async (v: { a: FormContent; b: FormContent | null } = { a: contentA, b: contentB }) => {
+    const r = await saveFormAction(form.id, { name, content: v.a, contentB: v.b, trigger, tags: tags.split(",").map((x) => x.trim()).filter(Boolean), confirm });
     if ("error" in r) {
       setError(r.error);
       return false;
     }
     setError(null);
     setSaved(true);
+    // A test that just began has numbers to show.
+    if (!!v.b !== !!form.contentB) router.refresh();
     return true;
+  };
+  const endTest = (winner: FormSide) => {
+    if (!contentB || !window.confirm(`End the test and show version ${winner.toUpperCase()} to everyone? The other version is deleted.`)) return;
+    const a = winner === "b" ? contentB : contentA;
+    start(async () => {
+      if (!(await save({ a, b: null }))) return;
+      setContentA(a);
+      setContentB(null);
+      setSide("a");
+      router.refresh();
+    });
   };
   const go = (next: "live" | "paused") =>
     start(async () => {
@@ -88,7 +108,19 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]">
         <div className="space-y-5">
-          <Panel title="Words">
+          <TestPanel
+            running={!!contentB}
+            numbers={form.contentB ? test : null}
+            side={onB ? "b" : "a"}
+            onSide={setSide}
+            onStart={() => {
+              touch(setContentB)(contentA);
+              setSide("b");
+            }}
+            onEnd={endTest}
+            pending={pending}
+          />
+          <Panel title={contentB ? `Words, version ${onB ? "B" : "A"}` : "Words"}>
             <div className="space-y-4">
               <label className="block">
                 <span className={label}>Name</span>
@@ -147,8 +179,25 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
                   </fieldset>
                 </div>
               )}
+              {(content.askFirstName || content.askPhone) && (
+                <label className="flex items-start gap-2 text-[13px]">
+                  <input type="checkbox" checked={!!content.steps} onChange={(e) => c("steps", e.target.checked)} className="mt-0.5 accent-blue" />
+                  <span>
+                    Ask for the email first, the rest on a second step
+                    <span className="block text-xs text-muted">The email is saved before the second step, so nobody is lost there.</span>
+                  </span>
+                </label>
+              )}
+              {content.steps && (content.askFirstName || content.askPhone) && (
+                <label className="block">
+                  <span className={label}>Heading of the second step</span>
+                  <input value={content.stepHeading ?? ""} placeholder={STEP_HEADING} onChange={(e) => c("stepHeading", e.target.value)} maxLength={120} className={field} />
+                </label>
+              )}
             </div>
           </Panel>
+
+          {form.kind !== "bar" && form.kind !== "stock" && <WheelPanel value={content.wheel ?? null} onChange={(v) => c("wheel", v)} />}
 
           <Panel title="Colours">
             <div className="grid grid-cols-3 gap-3">
@@ -240,7 +289,7 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
         </div>
 
         <div className="lg:sticky lg:top-6 lg:self-start">
-          <LivePreview form={{ id: form.id, kind: form.kind, content }} />
+          <LivePreview key={onB ? "b" : "a"} form={{ id: form.id, kind: form.kind, content }} />
           <p className="mt-2 text-xs text-muted">This is the real form. Try it: nothing is sent from the preview.</p>
         </div>
       </div>
@@ -261,5 +310,115 @@ export function FormEditor({ form, hasProvider }: { form: EditForm; hasProvider:
         </Dialog>
       )}
     </>
+  );
+}
+
+const rate = (n: SideNumbers) => (n.views ? `${((n.signups / n.views) * 100).toFixed(1)}%` : "–");
+const int = (n: number) => n.toLocaleString("en-IE");
+
+/** Two versions of the form, half the visitors each. */
+function TestPanel({ running, numbers, side, onSide, onStart, onEnd, pending }: { running: boolean; numbers: Record<FormSide, SideNumbers> | null; side: FormSide; onSide: (s: FormSide) => void; onStart: () => void; onEnd: (winner: FormSide) => void; pending: boolean }) {
+  if (!running)
+    return (
+      <Panel title="A/B test">
+        <p className="text-[13px] text-muted">Show two versions of this form, half of the visitors each, and keep the one that gets more signups. Version B starts as a copy.</p>
+        <button type="button" className={`${quiet} mt-3`} onClick={onStart}>
+          Add version B
+        </button>
+      </Panel>
+    );
+  const lead = numbers ? ahead(numbers.a, numbers.b) : null;
+  return (
+    <Panel title="A/B test">
+      <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label="Version">
+        {(["a", "b"] as const).map((s) => (
+          <button key={s} type="button" role="radio" aria-checked={side === s} onClick={() => onSide(s)} className={`rounded-md px-3 py-1 text-xs font-semibold ${side === s ? "bg-surface shadow-sm" : "text-muted"}`}>
+            Version {s.toUpperCase()}
+          </button>
+        ))}
+      </div>
+      {numbers ? (
+        <>
+          <dl className="num mt-3 grid grid-cols-2 gap-3 text-[13px]">
+            {(["a", "b"] as const).map((s) => (
+              <div key={s} className="rounded-lg border border-line p-3">
+                <dt className="text-xs text-muted">Version {s.toUpperCase()}</dt>
+                <dd className="font-display text-lg font-semibold">{rate(numbers[s])}</dd>
+                <dd className="text-xs text-muted">
+                  {int(numbers[s].signups)} of {int(numbers[s].views)} signed up
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 text-xs text-muted">{lead ? `Version ${lead.toUpperCase()} is ahead by more than chance usually explains.` : "Too early to say which is better. Give it at least 100 visitors each."} Only visitors who agreed to cookies are counted. Changing a version during the test keeps its numbers, so for a fair result end the test and start a new one.</p>
+        </>
+      ) : (
+        <p className="mt-3 text-xs text-muted">Save the form to start the test.</p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" disabled={pending} className={quiet} onClick={() => onEnd("a")}>
+          Keep A
+        </button>
+        <button type="button" disabled={pending} className={quiet} onClick={() => onEnd("b")}>
+          Keep B
+        </button>
+      </div>
+    </Panel>
+  );
+}
+
+const START_PRIZES = [
+  { label: "10% off", code: "", weight: 3 },
+  { label: "Free shipping", code: "", weight: 5 },
+  { label: "No luck today", code: "", weight: 2 },
+];
+
+/** Everyone who signs up spins once and gets one of these. */
+function WheelPanel({ value, onChange }: { value: FormContent["wheel"]; onChange: (v: FormContent["wheel"]) => void }) {
+  const prizes = value?.prizes ?? [];
+  const chance = odds(prizes);
+  const set = (i: number, p: Partial<(typeof prizes)[number]>) => onChange({ prizes: prizes.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+  return (
+    <Panel title="Prize wheel">
+      <label className="flex items-start gap-2 text-[13px]">
+        <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked ? { prizes: START_PRIZES } : null)} className="mt-0.5 accent-blue" />
+        <span>
+          Let people spin a wheel when they sign up
+          <span className="block text-xs text-muted">Each person gets one prize, drawn by Inboxmill. Signing up again shows the same one.</span>
+        </span>
+      </label>
+      {value && (
+        <div className="mt-4 space-y-3">
+          {prizes.map((p, i) => (
+            <div key={i} className="grid grid-cols-[1fr_1fr_64px_auto] items-end gap-2">
+              <label className="block text-xs font-medium">
+                Prize {i + 1}
+                <input className={`${field} mt-1`} value={p.label} maxLength={40} onChange={(e) => set(i, { label: e.target.value })} />
+              </label>
+              <label className="block text-xs font-medium">
+                Code
+                <input className={`${field} mt-1`} value={p.code ?? ""} maxLength={60} placeholder="None" onChange={(e) => set(i, { code: e.target.value })} aria-label={`Code of prize ${i + 1}`} />
+              </label>
+              <label className="block text-xs font-medium">
+                Weight
+                <input type="number" min={0} max={100} className={`${field} num mt-1`} value={p.weight} onChange={(e) => set(i, { weight: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))) })} aria-label={`Weight of prize ${i + 1}`} />
+              </label>
+              <div className="flex h-9 items-center gap-2">
+                <span className="num w-10 text-right text-xs text-muted">{chance[i].toFixed(0)}%</span>
+                <button type="button" disabled={prizes.length <= 2} aria-label={`Remove prize ${i + 1}`} onClick={() => onChange({ prizes: prizes.filter((_, j) => j !== i) })} className="text-xs font-semibold text-stamp hover:underline disabled:opacity-40">
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+          {prizes.length < MAX_PRIZES && (
+            <button type="button" className={quiet} onClick={() => onChange({ prizes: [...prizes, { label: "", code: "", weight: 1 }] })}>
+              Add a prize
+            </button>
+          )}
+          <p className="text-xs text-muted">Make the codes in your shop first: Inboxmill only shows them. In emails, {"{{fields.wheel_prize}}"} and {"{{fields.wheel_code}}"} repeat what someone won. Many countries have rules for prize draws, so check yours.</p>
+        </div>
+      )}
+    </Panel>
   );
 }

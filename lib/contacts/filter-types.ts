@@ -1,4 +1,6 @@
 // Filter types, safe to import in browser code (no database imports).
+import { GROUP_LABEL, type CustomerGroup } from "@/lib/predictions/groups";
+
 export type Condition =
   | { type: "field"; field: string; op: "equals" | "not_equals" | "contains"; value: string }
   | { type: "field"; field: string; op: "is_set" | "is_not_set" }
@@ -15,6 +17,8 @@ export type Condition =
   | { type: "added"; op: "within" | "before"; days: number }
   /** From the predictions: only people who bought have one. */
   | { type: "churn_risk"; risk: "low" | "medium" | "high" }
+  /** From recency, frequency and money: only people who bought are in one. */
+  | { type: "customer_group"; group: CustomerGroup }
   /** The next order is expected within `days` from now. Overdue counts. */
   | { type: "next_order"; days: number }
   /** Expected spend in the next 12 months, in the shop's currency. */
@@ -43,6 +47,8 @@ function conditionInWords(c: Condition | Filter): string {
       return `${c.op === "opened" ? "opened an email" : c.op === "clicked" ? "clicked in an email" : "opened no email"}${lately(c.days)}`;
     case "churn_risk":
       return `are at ${c.risk} risk of not ordering again`;
+    case "customer_group":
+      return `are in the customer group "${GROUP_LABEL[c.group]}"`;
     case "next_order":
       return `are expected to order within ${c.days} ${c.days === 1 ? "day" : "days"}`;
     case "expected_spend":

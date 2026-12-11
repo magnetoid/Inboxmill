@@ -2,6 +2,7 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { forms, type FormContent, type FormTrigger } from "@/db/schema";
+import { MAX_PRIZES, publicContent } from "./form-content";
 import { getActiveProviderRow } from "@/lib/providers";
 
 export type Form = typeof forms.$inferSelect;
@@ -24,6 +25,18 @@ const content = z.object({
   askPhone: z.boolean().optional(),
   phoneNote: z.string().trim().max(300).optional(),
   phoneChannels: z.array(z.enum(["sms", "whatsapp"])).max(2).optional(),
+  steps: z.boolean().optional(),
+  stepHeading: z.string().trim().max(120).optional(),
+  wheel: z
+    .object({
+      prizes: z
+        .array(z.object({ label: z.string().trim().min(1, "Name every prize.").max(40), code: z.string().trim().max(60).optional(), weight: z.number().int().min(0).max(100) }))
+        .min(2, "A wheel needs at least two prizes.")
+        .max(MAX_PRIZES)
+        .refine((p) => p.some((x) => x.weight > 0), "At least one prize needs a chance above 0."),
+    })
+    .nullable()
+    .optional(),
 }).refine((c) => !c.askPhone || (!!c.phoneNote && !!c.phoneChannels?.length), NOTE_MISSING);
 const trigger = z.object({
   when: z.enum(["delay", "scroll", "exit"]),
@@ -71,7 +84,7 @@ export async function getForm(id: string): Promise<Form | null> {
 export const listForms = (): Promise<Form[]> => db.select().from(forms).orderBy(desc(forms.createdAt));
 export const listLiveForms = (): Promise<Form[]> => db.select().from(forms).where(eq(forms.status, "live")).orderBy(forms.createdAt);
 
-export type FormPatch = { name?: string; content?: unknown; trigger?: unknown; tags?: unknown; confirm?: boolean };
+export type FormPatch = { name?: string; content?: unknown; /** The other version of an A/B test; null ends the test. */ contentB?: unknown; trigger?: unknown; tags?: unknown; confirm?: boolean };
 
 /** Changes a form. Throws a zod error on values outside what the script can show. */
 export async function updateForm(id: string, patch: FormPatch): Promise<Form> {
@@ -80,6 +93,12 @@ export async function updateForm(id: string, patch: FormPatch): Promise<Form> {
   const set: Partial<typeof forms.$inferInsert> = {};
   if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 120) || "Untitled form";
   if (patch.content !== undefined) set.content = content.parse(patch.content);
+  if (patch.contentB !== undefined) {
+    set.contentB = patch.contentB === null ? null : content.parse(patch.contentB);
+    // Numbers of an earlier test must not count in this one.
+    if (set.contentB && !current.contentB) set.testStartedAt = new Date();
+  }
+  if ((current.kind === "bar" || current.kind === "stock") && (set.content?.wheel || set.contentB?.wheel)) throw new Error("A wheel fits only in a popup, a slide-in or a form on the page.");
   if (patch.trigger !== undefined) set.trigger = trigger.parse(patch.trigger);
   if (patch.tags !== undefined) set.tags = [...new Set(tagList.parse(patch.tags))];
   if (patch.confirm !== undefined) set.confirm = !!patch.confirm;
@@ -103,4 +122,4 @@ export async function deleteForm(id: string): Promise<void> {
 }
 
 /** What the script needs to show a form. Nothing else about the form leaves the app. */
-export const publicForm = (f: Form) => ({ id: f.id, kind: f.kind, content: f.content, trigger: f.trigger });
+export const publicForm = (f: Form) => ({ id: f.id, kind: f.kind, content: publicContent(f.content), ...(f.contentB ? { contentB: publicContent(f.contentB) } : {}), trigger: f.trigger });

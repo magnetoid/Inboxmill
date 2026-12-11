@@ -2,10 +2,11 @@ import { desc, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, predictions } from "@/db/schema";
 import { COUNTED } from "@/lib/shop/link";
+import { CUSTOMER_GROUPS, groupOf, type CustomerGroup } from "./groups";
 import { getShop } from "@/lib/shop/connection";
 
 export type Risk = "low" | "medium" | "high";
-export type Prediction = { orders: number; avgOrderCents: number; gapDays: number; lastOrderAt: Date; nextOrderAt: Date; risk: Risk; expectedCents: number; currency: string };
+export type Prediction = { orders: number; avgOrderCents: number; gapDays: number; lastOrderAt: Date; nextOrderAt: Date; risk: Risk; group: CustomerGroup | null; expectedCents: number; currency: string };
 
 const DAY = 86_400_000;
 /** Used while the shop has too few repeat orders to know its own rhythm. */
@@ -45,6 +46,10 @@ export async function computePredictions(now: Date = new Date()): Promise<number
   const typical = Math.max(1, all.length >= MIN_GAPS ? median(all) : FALLBACK_GAP);
   const repeat = Math.max(0.1, people.size ? [...people.values()].filter((p) => p.at.length > 1).length / people.size : 0);
 
+  // What the fifth who spent most spent at least.
+  const spent = [...people.values()].map((p) => p.cents).sort((a, b) => a - b);
+  const topSpend = spent[spent.length - Math.max(1, Math.floor(spent.length / 5))] ?? 0;
+
   const out: (typeof predictions.$inferInsert)[] = [];
   for (const [contactId, p] of people) {
     const gaps = gapsOf(p.at);
@@ -54,7 +59,7 @@ export async function computePredictions(now: Date = new Date()): Promise<number
     const risk = riskOf(Math.max(0, (now.getTime() - last) / DAY), gapDays);
     const avg = p.cents / p.at.length;
     const expected = avg * (365 / gapDays) * COMES_BACK[risk] * (p.at.length === 1 ? repeat : 1);
-    out.push({ contactId, orders: p.at.length, avgOrderCents: Math.round(avg), gapDays, lastOrderAt: new Date(last), nextOrderAt: new Date(last + gapDays * DAY), risk, expectedCents: Math.round(expected), computedAt: now });
+    out.push({ contactId, orders: p.at.length, avgOrderCents: Math.round(avg), gapDays, lastOrderAt: new Date(last), nextOrderAt: new Date(last + gapDays * DAY), risk, customerGroup: groupOf({ risk, orders: p.at.length, cents: p.cents }, topSpend), expectedCents: Math.round(expected), computedAt: now });
   }
 
   // Replaced whole, inside one transaction: people whose orders went away (refunded, deleted, shop changed) lose theirs,
@@ -71,7 +76,7 @@ export async function getPrediction(contactId: string): Promise<Prediction | nul
   const [p] = await db.select().from(predictions).where(eq(predictions.contactId, contactId));
   if (!p) return null;
   const shop = await getShop();
-  return { orders: p.orders, avgOrderCents: p.avgOrderCents, gapDays: p.gapDays, lastOrderAt: p.lastOrderAt, nextOrderAt: p.nextOrderAt, risk: p.risk as Risk, expectedCents: p.expectedCents, currency: shop?.currency ?? "EUR" };
+  return { orders: p.orders, avgOrderCents: p.avgOrderCents, gapDays: p.gapDays, lastOrderAt: p.lastOrderAt, nextOrderAt: p.nextOrderAt, risk: p.risk as Risk, group: p.customerGroup as CustomerGroup | null, expectedCents: p.expectedCents, currency: shop?.currency ?? "EUR" };
 }
 
 export async function predictionCounts(): Promise<Record<Risk, number>> {
@@ -79,6 +84,13 @@ export async function predictionCounts(): Promise<Record<Risk, number>> {
   const out: Record<Risk, number> = { low: 0, medium: 0, high: 0 };
   for (const x of r.rows) if (x.risk in out) out[x.risk] = x.n;
   return out;
+}
+
+/** How many people are in each customer group, and what they spent in all. */
+export async function groupCounts(): Promise<Record<CustomerGroup, { people: number; spentCents: number }>> {
+  const r = await db.execute<{ g: CustomerGroup; n: number; spent: string }>(sql`select customer_group as g, count(*)::int as n, sum(orders * avg_order_cents) as spent from predictions where customer_group is not null group by 1`);
+  const of = (g: CustomerGroup) => r.rows.find((x) => x.g === g);
+  return Object.fromEntries(CUSTOMER_GROUPS.map((g) => [g, { people: of(g)?.n ?? 0, spentCents: Number(of(g)?.spent ?? 0) }])) as Record<CustomerGroup, { people: number; spentCents: number }>;
 }
 
 export type TopPrediction = { contactId: string; name: string; email: string; expectedCents: number; risk: Risk; nextOrderAt: Date; currency: string };

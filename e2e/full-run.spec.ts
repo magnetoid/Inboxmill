@@ -1171,6 +1171,92 @@ test("the owner sets a message limit, tests a whole email, picks each person's o
   await expect(rules.getByText("No warm-up is running.")).toBeVisible();
 });
 
+test("a visitor wins on the wheel of a two-step form, and the owner tests a second version", async ({ page, browser }) => {
+  const shots = process.env.E2E_SHOTS;
+  test.setTimeout(4 * 60_000);
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  await page.goto("/forms");
+  await page.getByRole("button", { name: "New form" }).click();
+  const create = page.getByRole("dialog", { name: "New form" });
+  await create.getByPlaceholder("Welcome popup").fill("Spin to win");
+  await create.locator("select, input[type=radio]").first().waitFor();
+  if (await create.locator("select").count()) await create.locator("select").selectOption("embedded");
+  else await create.locator('input[type="radio"][value="embedded"]').check();
+  await create.getByRole("button", { name: "Create and edit" }).click();
+  await page.waitForURL(/\/forms\/[0-9a-f-]{36}$/);
+  const formId = page.url().split("/").pop()!;
+  await page.getByLabel("Heading", { exact: true }).fill("Spin for a treat");
+  await page.getByLabel("Also ask for the first name").check();
+  await page.getByLabel(/^Ask for the email first/).check();
+  await page.getByLabel(/^Let people spin a wheel/).check();
+  // One prize takes it all, so the test knows what comes out
+  await page.getByLabel("Code of prize 1").fill("TEA10");
+  await page.getByLabel("Weight of prize 2").fill("0");
+  await page.getByLabel("Weight of prize 3").fill("0");
+  await page.getByLabel(/^Confirm by email/).uncheck();
+  const preview = page.frameLocator('iframe[title="Form preview"]');
+  await expect(preview.getByRole("heading", { name: "Spin for a treat" })).toBeVisible();
+  await expect(preview.locator(".slice")).toHaveCount(3);
+  if (shots) await page.screenshot({ path: `${shots}/form-wheel.png`, fullPage: true });
+  await page.getByRole("button", { name: "Go live" }).click();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+
+  const shop: Server = createServer((req, res) => {
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(`<!doctype html><html><head><title>Treats</title></head><body><h1>Treats</h1><div data-inboxmill-form="${formId}"></div><script async src="${E2E.env.APP_URL}/s.js"></script></body></html>`);
+  });
+  await new Promise<void>((r) => shop.listen(0, "127.0.0.1", r));
+  try {
+    const ctx = await browser.newContext();
+    const visitor = await ctx.newPage();
+    const answers: string[] = [];
+    visitor.on("response", async (r) => {
+      if (r.url().endsWith("/api/site/forms")) answers.push(await r.text());
+    });
+    await visitor.goto(`http://127.0.0.1:${(shop.address() as AddressInfo).port}/`);
+    await expect(visitor.getByRole("heading", { name: "Spin for a treat" })).toBeVisible();
+    // The page never learns the codes or the odds
+    expect(answers.join("")).toContain("10% off");
+    expect(answers.join("")).not.toContain("TEA10");
+    expect(answers.join("")).not.toContain("weight");
+    await visitor.getByPlaceholder("Email address").fill("winner@example.com");
+    await visitor.getByRole("button", { name: "Subscribe" }).click();
+    await expect(visitor.getByRole("heading", { name: "One more thing" })).toBeVisible();
+    await visitor.getByPlaceholder("First name").fill("Wendy");
+    await visitor.getByRole("button", { name: "Finish" }).click();
+    await expect(visitor.getByText("You won: 10% off")).toBeVisible({ timeout: 15_000 });
+    await expect(visitor.getByText("TEA10", { exact: true })).toBeVisible();
+    if (shots) await visitor.screenshot({ path: `${shots}/form-wheel-won.png`, fullPage: true });
+    await ctx.close();
+  } finally {
+    shop.close();
+  }
+  await page.goto("/audience?q=winner%40example.com");
+  await expect(page.getByRole("link", { name: /Wendy/ })).toBeVisible();
+
+  // A second version, kept apart from the first
+  await page.goto(`/forms/${formId}`);
+  await page.getByRole("button", { name: "Add version B" }).click();
+  await page.getByLabel("Heading", { exact: true }).fill("Two versions are better");
+  await expect(preview.getByRole("heading", { name: "Two versions are better" })).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText(/^Too early to say which is better/)).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/form-ab.png`, fullPage: true });
+  await page.getByRole("radio", { name: "Version A" }).click();
+  await expect(page.getByLabel("Heading", { exact: true })).toHaveValue("Spin for a treat");
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Keep B" }).click();
+  await expect(page.getByRole("button", { name: "Add version B" })).toBeVisible();
+  await expect(page.getByLabel("Heading", { exact: true })).toHaveValue("Two versions are better");
+  await page.getByRole("button", { name: "Pause" }).click();
+  await expect(page.getByText("Paused", { exact: true })).toBeVisible();
+});
+
 test("the owner connects Meta ads and sends a saved filter as an ad audience", async ({ page }) => {
   const { startFakeMeta, META_TOKEN } = await import("../tests/helpers/ads");
   const meta = await startFakeMeta(Number(new URL(E2E.env.META_API_BASE).port));

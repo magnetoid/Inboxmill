@@ -13,7 +13,7 @@ export async function POST(req: Request): Promise<Response> {
   const visitorId = String(body.v ?? "");
   // The token from an email link comes first, so this very event already belongs to the contact.
   if (typeof body.im === "string") await identifyByToken(visitorId, body.im);
-  await recordEvent({ visitorId, kind: String(body.kind) as SiteEventKind, url: String(body.url ?? ""), title: typeof body.title === "string" ? body.title : undefined, product: body.product, formId: typeof body.form === "string" ? body.form : undefined, timeZone: body.tz });
+  await recordEvent({ visitorId, kind: String(body.kind) as SiteEventKind, url: String(body.url ?? ""), title: typeof body.title === "string" ? body.title : undefined, product: body.product, formId: typeof body.form === "string" ? body.form : undefined, variant: body.side, timeZone: body.tz });
   } catch (e) {
     console.error("[site] event failed", e instanceof Error ? e.message : e);
   }
