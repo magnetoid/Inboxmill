@@ -597,6 +597,8 @@ export const user = pgTable("user", {
   updatedAt: authTs("updated_at").notNull().defaultNow(),
   /** owner, admin, editor or viewer. See lib/roles.ts. */
   role: text("role").notNull().default("viewer"),
+  /** The language this person reads the app in: en, sr or de. Null: their browser's. */
+  locale: text("locale"),
 }, (t) => [
   // One owner. The database refuses a second even when two sign-ups arrive at once.
   uniqueIndex("user_one_owner").on(t.role).where(sql`${t.role} = 'owner'`),

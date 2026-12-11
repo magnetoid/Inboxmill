@@ -5,6 +5,8 @@ import { can, ROLE_LABEL, type Role } from "@/lib/roles";
 import { usePathname } from "next/navigation";
 import { createContext, use, useState } from "react";
 import { signOutAction } from "@/app/(auth)/actions";
+import { m } from "@/lib/i18n/translate";
+import { useT } from "@/components/i18n";
 import {
   LayoutDashboard,
   Send,
@@ -28,28 +30,28 @@ export const useOwner = () => use(OwnerContext);
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
 
 const groups = [
-  { label: null, items: [{ href: "/", label: "Home", icon: LayoutDashboard }] },
+  { label: null, items: [{ href: "/", label: m("Home"), icon: LayoutDashboard }] },
   {
-    label: "Messages",
+    label: m("Messages"),
     items: [
-      { href: "/campaigns", label: "Campaigns", icon: Send },
-      { href: "/social", label: "Social", icon: Megaphone },
-      { href: "/flows", label: "Flows", icon: Workflow },
-      { href: "/forms", label: "Forms", icon: PanelsTopLeft },
-      { href: "/media", label: "Media", icon: Images },
+      { href: "/campaigns", label: m("Campaigns"), icon: Send },
+      { href: "/social", label: m("Social"), icon: Megaphone },
+      { href: "/flows", label: m("Flows"), icon: Workflow },
+      { href: "/forms", label: m("Forms"), icon: PanelsTopLeft },
+      { href: "/media", label: m("Media"), icon: Images },
     ],
   },
   {
-    label: "Customers",
+    label: m("Customers"),
     items: [
-      { href: "/audience", label: "Audience", icon: Users },
-      { href: "/ads", label: "Ad audiences", icon: Target },
-      { href: "/reports", label: "Reports", icon: ChartNoAxesCombined },
+      { href: "/audience", label: m("Audience"), icon: Users },
+      { href: "/ads", label: m("Ad audiences"), icon: Target },
+      { href: "/reports", label: m("Reports"), icon: ChartNoAxesCombined },
     ],
   },
-  { label: "Assistant", items: [{ href: "/janus", label: "Janus", icon: Sparkles }] },
+  { label: m("Assistant"), items: [{ href: "/janus", label: "Janus", icon: Sparkles }] },
 ] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string }[] }[];
-const nav = [...groups.flatMap((g) => g.items), { href: "/settings", label: "Settings", icon: Settings }];
+const nav = [...groups.flatMap((g) => g.items), { href: "/settings", label: m("Settings"), icon: Settings }];
 
 function Logo() {
   return (
@@ -74,6 +76,7 @@ function Logo() {
 export type WorkspaceLink = { name: string; url: string; current: boolean };
 
 function Switcher({ workspaces }: { workspaces: WorkspaceLink[] }) {
+  const t = useT();
   const current = workspaces.find((w) => w.current);
   if (!current) return null;
   if (workspaces.length < 2) return <p className="truncate px-3 pb-4 text-[12.5px] font-medium text-white/60">{current.name}</p>;
@@ -82,9 +85,9 @@ function Switcher({ workspaces }: { workspaces: WorkspaceLink[] }) {
       <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium text-white/80 hover:bg-white/8 hover:text-white">
         <span className="truncate">{current.name}</span>
         <ChevronsUpDown size={14} className="ml-auto shrink-0 text-white/50" aria-hidden="true" />
-        <span className="sr-only">Switch workspace</span>
+        <span className="sr-only">{t("Switch workspace")}</span>
       </summary>
-      <div className="absolute left-1 right-1 top-full z-20 rounded-lg bg-white p-1 shadow-lg" aria-label="Workspaces">
+      <div className="absolute left-1 right-1 top-full z-20 rounded-lg bg-white p-1 shadow-lg" aria-label={t("Workspaces")}>
         {workspaces.map((w) => (
           <a
             key={w.url}
@@ -101,6 +104,7 @@ function Switcher({ workspaces }: { workspaces: WorkspaceLink[] }) {
 }
 
 export function Shell({ children, owner, sending, workspaces = [] }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean; workspaces?: WorkspaceLink[] }) {
+  const t = useT();
   const pathname = usePathname();
   const [menu, setMenu] = useState(false);
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
@@ -114,10 +118,10 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
         </div>
         <Switcher workspaces={workspaces} />
 
-        <nav className="flex flex-1 flex-col overflow-y-auto" aria-label="Main">
+        <nav className="flex flex-1 flex-col overflow-y-auto" aria-label={t("Main")}>
           {groups.filter((g) => g.label !== "Assistant" || can(owner.role, "manage")).map((g) => (
             <div key={g.label ?? "top"} className="mb-4">
-              {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/40">{g.label}</p>}
+              {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/40">{t(g.label)}</p>}
               <div className="flex flex-col gap-0.5">
                 {g.items.map(({ href, label, icon: Icon, count }) => {
                   const active = isActive(href);
@@ -131,7 +135,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
                       }`}
                     >
                       <Icon size={17} strokeWidth={1.9} className={label === "Janus" && !active ? "text-wheat" : ""} />
-                      {label}
+                      {t(label)}
                       {count && <span className={`num ml-auto text-[11.5px] font-normal ${active ? "text-muted" : "text-white/40"}`}>{count}</span>}
                     </Link>
                   );
@@ -148,7 +152,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
             isActive("/settings") ? "bg-white text-ink" : "text-white/72 hover:bg-white/8 hover:text-white"
           }`}
         >
-          <Settings size={17} strokeWidth={1.9} /> Settings
+          <Settings size={17} strokeWidth={1.9} /> {t("Settings")}
         </Link>
 
         <div className="relative border-t border-white/10 pt-3">
@@ -156,7 +160,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
             <form action={signOutAction} className="absolute bottom-full left-0 right-0 mb-2 rounded-lg bg-white p-1 shadow-lg">
               <p className="truncate px-3 py-1.5 text-xs text-muted">{owner.email}</p>
               <button className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium text-ink hover:bg-mist">
-                <LogOut size={15} /> Sign out
+                <LogOut size={15} /> {t("Sign out")}
               </button>
             </form>
           )}
@@ -169,7 +173,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
             <span className="min-w-0">
               <span className="block truncate text-[13px] font-medium text-white">{owner.name}</span>
               <span className="flex items-center gap-1.5 text-[11.5px] text-white/50">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> {ROLE_LABEL[owner.role]}
+                <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> {t(ROLE_LABEL[owner.role])}
               </span>
             </span>
           </button>
@@ -186,8 +190,8 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
             <input
               type="search"
               name="q"
-              aria-label="Search contacts"
-              placeholder="Search contacts by name or email"
+              aria-label={t("Search contacts")}
+              placeholder={t("Search contacts by name or email")}
               className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px] placeholder:text-muted"
             />
           </form>
@@ -195,19 +199,19 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
             {sending ? (
               <span className="hidden items-center gap-1.5 rounded-full bg-leaf-soft px-2.5 py-1 text-xs font-medium text-leaf lg:flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-leaf" />
-                Mail provider connected
+                {t("Mail provider connected")}
               </span>
             ) : (
               <Link href="/settings" className="hidden items-center gap-1.5 rounded-full bg-wheat-soft px-2.5 py-1 text-xs font-medium text-ink hover:underline lg:flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-wheat" />
-                Connect a mail provider
+                {t("Connect a mail provider")}
               </Link>
             )}
           </div>
         </header>
 
         {/* small-screen nav */}
-        <nav className="flex gap-1 overflow-x-auto border-b border-line bg-surface px-3 py-2 md:hidden" aria-label="Main">
+        <nav className="flex gap-1 overflow-x-auto border-b border-line bg-surface px-3 py-2 md:hidden" aria-label={t("Main")}>
           {nav.map(({ href, label }) => (
             <Link
               key={href}
@@ -216,7 +220,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
                 isActive(href) ? "bg-ink text-white" : "text-muted"
               }`}
             >
-              {label}
+              {t(label)}
             </Link>
           ))}
         </nav>
@@ -225,7 +229,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
           <div className="mx-auto max-w-[1240px] px-4 py-6 md:px-8 md:py-8">
             {owner.role === "viewer" && (
               <p role="note" className="mb-5 rounded-lg bg-mist px-4 py-2.5 text-[13px] text-muted">
-                You are a viewer: you can look at everything, but not change it. Ask the owner or an admin if you need more.
+                {t("You are a viewer: you can look at everything, but not change it. Ask the owner or an admin if you need more.")}
               </p>
             )}
             {children}

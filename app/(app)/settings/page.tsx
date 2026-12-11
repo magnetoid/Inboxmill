@@ -40,6 +40,19 @@ import { workspaces as workspacesTable } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { activity, listInvitations, listMembers } from "@/lib/team";
 import { can } from "@/lib/roles";
+import { LanguagePanel } from "./language-panel";
+import { customerLocale } from "@/lib/i18n/server";
+import { isLocale, type Locale } from "@/lib/i18n/locales";
+import { user as userTable } from "@/db/schema";
+
+async function Language({ meId, canManage }: { meId: string; canManage: boolean }) {
+  const [[row], customer] = await Promise.all([controlDb.select({ locale: userTable.locale }).from(userTable).where(eq(userTable.id, meId)), customerLocale()]);
+  return (
+    <Panel id="language" title="Language" className="mb-5" flush>
+      <LanguagePanel mine={isLocale(row?.locale) ? (row.locale as Locale) : null} customer={canManage ? customer : null} />
+    </Panel>
+  );
+}
 
 const at = (d: Date) => d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -101,6 +114,7 @@ export default async function Settings() {
     return (
       <>
         <PageHeader title="Settings" lead="Only the owner and admins change settings. Here is who is on the team." />
+        <Language meId={me.id} canManage={false} />
         <Team meId={me.id} canManage={false} />
       </>
     );
@@ -148,6 +162,7 @@ export default async function Settings() {
         </Panel>
       )}
 
+      <Language meId={me.id} canManage />
       <Team meId={me.id} canManage />
       <WorkspaceSettings />
 
