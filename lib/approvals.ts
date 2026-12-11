@@ -5,12 +5,13 @@ import { and, count, eq, inArray } from "drizzle-orm";
 import { db, type Db, type Tx } from "@/db";
 import { approvals } from "@/db/schema";
 import { recordAudit, type Actor } from "@/lib/audit";
+import { m } from "@/lib/i18n/translate";
 
 export type Approval = typeof approvals.$inferSelect;
 type R = { ok: true } | { ok: false; error: string };
 
-const GONE = "This request is no longer waiting.";
-const CHANGED = "This changed after you opened it. Look at it again before you approve.";
+const GONE = m("This request is no longer waiting.");
+const CHANGED = m("This changed after you opened it. Look at it again before you approve.");
 const open = ["pending", "applying"];
 
 const ordered = (v: unknown): unknown =>
@@ -25,7 +26,7 @@ export async function requestApproval(input: { kind: string; subjectId: string; 
     .values({ kind: input.kind, subjectId: input.subjectId, summary: input.summary.slice(0, 500), seenHash: fingerprint(input.seen), requestedByKeyId: input.keyId, note: input.note?.trim().slice(0, 500) || null })
     .onConflictDoNothing()
     .returning({ id: approvals.id });
-  return row ? { ok: true, id: row.id } : { ok: false, error: "This already waits for the owner." };
+  return row ? { ok: true, id: row.id } : { ok: false, error: m("This already waits for the owner.") };
 }
 
 export async function openApproval(kind: string, subjectId: string): Promise<Approval | null> {
@@ -54,7 +55,7 @@ export async function approve(id: string, opts: { seenHash: string; current: unk
       r = await opts.apply();
     } catch (e) {
       console.error("[approval] could not apply:", e instanceof Error ? e.message : e);
-      r = { ok: false, error: "Something went wrong. Nothing was approved." };
+      r = { ok: false, error: m("Something went wrong. Nothing was approved.") };
     }
   }
   if (!r.ok) {
@@ -70,7 +71,7 @@ export async function approve(id: string, opts: { seenHash: string; current: unk
 export async function decline(id: string, reason: string, actor: Actor): Promise<Approval | null> {
   const [row] = await db
     .update(approvals)
-    .set({ status: "declined", reason: reason.trim().slice(0, 500) || "Declined.", decidedBy: actor.id ?? null, decidedAt: new Date() })
+    .set({ status: "declined", reason: reason.trim().slice(0, 500) || m("Declined."), decidedBy: actor.id ?? null, decidedAt: new Date() })
     .where(and(eq(approvals.id, id), eq(approvals.status, "pending")))
     .returning();
   if (row) await recordAudit(actor, "approval.declined", id, row.summary);
@@ -91,6 +92,6 @@ export async function withdraw(id: string, keyId: string): Promise<Approval | nu
 export async function declineAllFrom(keyId: string, on: Db | Tx = db): Promise<void> {
   await on
     .update(approvals)
-    .set({ status: "declined", reason: "The key that asked for this was revoked.", decidedAt: new Date() })
+    .set({ status: "declined", reason: m("The key that asked for this was revoked."), decidedAt: new Date() })
     .where(and(eq(approvals.requestedByKeyId, keyId), eq(approvals.status, "pending")));
 }

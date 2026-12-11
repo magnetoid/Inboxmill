@@ -6,6 +6,8 @@ import { desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, media, settings, socialPosts, templates } from "@/db/schema";
 import { pathOf, removeFile, TooLarge, writeFile } from "./storage";
+import { m } from "@/lib/i18n/translate";
+import { getT } from "@/lib/i18n/server";
 
 export type Media = typeof media.$inferSelect;
 export type MediaView = { id: string; kind: string; filename: string; mime: string; size: number; width: number | null; height: number | null; alt: string; url: string };
@@ -22,7 +24,7 @@ const TYPES: Record<string, { kind: "image" | "video" | "document"; ext: string;
   "application/pdf": { kind: "document", ext: "pdf", max: 50 * MB },
 };
 export const ACCEPT = Object.keys(TYPES).join(",");
-const NOT_ACCEPTED = "Upload a JPG, PNG, GIF or WebP picture, an MP4 or MOV video, or a PDF.";
+const NOT_ACCEPTED = m("Upload a JPG, PNG, GIF or WebP picture, an MP4 or MOV video, or a PDF.");
 
 /** What the file really is, read from its first bytes. A name or a label can say anything. */
 export function sniff(b: Buffer): string | null {
@@ -59,7 +61,10 @@ export async function saveUpload(input: { filename: string; type: string; body: 
   try {
     size = await writeFile(key, input.body, claimed.max);
   } catch (e) {
-    if (e instanceof TooLarge) return { ok: false, error: `That file is too large. The limit is ${claimed.max / MB} MB.` };
+    if (e instanceof TooLarge) {
+      const t = await getT();
+      return { ok: false, error: t("That file is too large. The limit is {mb, number} MB.", { mb: claimed.max / MB }) };
+    }
     throw e;
   }
   try {
@@ -77,7 +82,7 @@ export async function saveUpload(input: { filename: string; type: string; body: 
       dims = await imageSizeFromFile(pathOf(key)).catch(() => null);
       if (!dims) {
         await removeFile(key);
-        return { ok: false, error: "That picture could not be read." };
+        return { ok: false, error: m("That picture could not be read.") };
       }
     }
     const [row] = await db
@@ -124,13 +129,14 @@ export async function deleteMedia(id: string): Promise<{ ok: true } | { ok: fals
   if (!m) return { ok: true };
   const part = `%/m/${m.id}/%`;
   const [used] = await db.select({ name: campaigns.name }).from(campaigns).where(sql`${campaigns.blocks}::text like ${part} or ${campaigns.html} like ${part} or ${campaigns.abTest}::text like ${part}`).limit(1);
-  if (used) return { ok: false, error: `The email "${used.name}" shows this file, so it stays.` };
+  const t = await getT();
+  if (used) return { ok: false, error: t("The email \"{name}\" shows this file, so it stays.", { name: used.name }) };
   const [layout] = await db.select({ name: templates.name }).from(templates).where(sql`${templates.blocks}::text like ${part}`).limit(1);
-  if (layout) return { ok: false, error: `The template "${layout.name}" shows this file, so it stays.` };
+  if (layout) return { ok: false, error: t("The template \"{name}\" shows this file, so it stays.", { name: layout.name }) };
   const [logo] = await db.select({ key: settings.key }).from(settings).where(sql`${settings.key} = 'brand' and ${settings.value}::text like ${part}`).limit(1);
-  if (logo) return { ok: false, error: "This is your logo, so it stays. Choose another one in Settings first." };
+  if (logo) return { ok: false, error: t("This is your logo, so it stays. Choose another one in Settings first.") };
   const [post] = await db.select({ id: socialPosts.id }).from(socialPosts).where(sql`${socialPosts.mediaIds} @> ${JSON.stringify([m.id])}::jsonb and ${socialPosts.status} not in ('published', 'partial', 'failed')`).limit(1);
-  if (post) return { ok: false, error: "A social post that has not gone out yet uses this file, so it stays." };
+  if (post) return { ok: false, error: t("A social post that has not gone out yet uses this file, so it stays.") };
   await db.delete(media).where(eq(media.id, id));
   await removeFile(m.storageKey);
   return { ok: true };

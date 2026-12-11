@@ -5,10 +5,11 @@ import { getAuth, ownerExists } from "./auth";
 import { currentWorkspace } from "./workspace/context";
 import { roleIn } from "./workspace/service";
 import { can, isRole, type Permission, type Role } from "./roles";
+import { m } from "./i18n/translate";
 
 export type User = { id: string; email: string; name: string; role: Role };
 
-export const NOT_ALLOWED = "Your role cannot do this. Ask the owner or an admin.";
+export const NOT_ALLOWED = m("Your role cannot do this. Ask the owner or an admin.");
 export class NotAllowed extends Error {
   constructor() {
     super(NOT_ALLOWED);
@@ -16,7 +17,7 @@ export class NotAllowed extends Error {
   }
 }
 
-export const NOT_A_MEMBER = "You do not belong to this workspace.";
+export const NOT_A_MEMBER = m("You do not belong to this workspace.");
 
 /** Whoever is signed in, whatever workspace this is. */
 export async function signedIn(h?: Headers): Promise<{ id: string; email: string; name: string } | null> {
@@ -49,7 +50,7 @@ export async function requireUser(permission: Permission): Promise<User> {
 /** For route handlers: the person, or a Response to send back. */
 export async function userForRoute(req: Request, permission: Permission): Promise<User | Response> {
   const s = await signedIn(req.headers);
-  if (!s) return Response.json({ error: "Sign in again." }, { status: 401 });
+  if (!s) return Response.json({ error: m("Sign in again.") }, { status: 401 });
   const u = await currentUser(req.headers);
   if (!u) return Response.json({ error: NOT_A_MEMBER }, { status: 403 });
   if (!can(u.role, permission)) return Response.json({ error: NOT_ALLOWED }, { status: 403 });

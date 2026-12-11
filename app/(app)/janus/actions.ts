@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { getT } from "@/lib/i18n/server";
 import { requireUser } from "@/lib/session";
 import { newConversation } from "@/lib/janus/chat";
 import { removeJanus, saveJanusSettings } from "@/lib/janus/settings";
@@ -19,7 +20,7 @@ export async function saveJanusAction(input: { url: string; apiKey: string }): P
   const r = await saveJanusSettings({ url: String(input?.url ?? ""), apiKey: String(input?.apiKey ?? "") });
   revalidatePath("/settings");
   revalidatePath("/janus");
-  return r.ok ? { ok: true } : { error: r.error };
+  return r.ok ? { ok: true } : { error: (await getT())(r.error) };
 }
 
 export async function removeJanusAction(): Promise<Result> {

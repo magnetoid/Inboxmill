@@ -7,10 +7,14 @@ import { Panel } from "@/components/ui";
 import type { MediaView } from "@/lib/media/service";
 import { CopyBox, Dialog, field, primary, quiet } from "../forms/forms-client";
 import { deleteMediaAction, setAltAction } from "./actions";
+import { useFormat, useT } from "@/components/i18n";
+import type { Format } from "@/lib/format";
 
-const size = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+const size = (f: Format, n: number) => (n < 1024 * 1024 ? `${f.number(Math.max(1, Math.round(n / 1024)), { useGrouping: false })} KB` : `${f.number(n / 1024 / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false })} MB`);
 
 function Details({ m, onClose }: { m: MediaView; onClose: () => void }) {
+  const t = useT();
+  const f = useFormat();
   const router = useRouter();
   const [alt, setAlt] = useState(m.alt);
   const [error, setError] = useState<string | null>(null);
@@ -19,8 +23,7 @@ function Details({ m, onClose }: { m: MediaView; onClose: () => void }) {
     <Dialog label={m.filename} title={m.filename} onClose={onClose}>
       <div className="max-h-64 overflow-hidden rounded-lg bg-mist">{m.kind === "video" ? <video src={m.url} controls className="max-h-64 w-full" /> : <Thumb m={m} />}</div>
       <p className="text-xs text-muted">
-        {size(m.size)}
-        {m.width && m.height ? `, ${m.width} × ${m.height} pixels` : ""}
+        {m.width && m.height ? t("{size}, {width} × {height} pixels", { size: size(f, m.size), width: m.width, height: m.height }) : size(f, m.size)}
       </p>
       <form
         className="space-y-3"
@@ -34,13 +37,13 @@ function Details({ m, onClose }: { m: MediaView; onClose: () => void }) {
         }}
       >
         <label className="block text-[13px] font-medium">
-          Description
-          <input className={`${field} mt-1`} value={alt} onChange={(e) => setAlt(e.target.value)} maxLength={500} placeholder="What it shows, for people who cannot see it" />
+          {t("Description")}
+          <input className={`${field} mt-1`} value={alt} onChange={(e) => setAlt(e.target.value)} maxLength={500} placeholder={t("What it shows, for people who cannot see it")} />
         </label>
-        <CopyBox label="Public address" text={m.url} />
+        <CopyBox label={t("Public address")} text={m.url} />
         {error && (
           <p role="alert" className="text-[13px] text-stamp">
-            {error}
+            {t(error)}
           </p>
         )}
         <div className="flex justify-between gap-2">
@@ -49,7 +52,7 @@ function Details({ m, onClose }: { m: MediaView; onClose: () => void }) {
             className={quiet}
             disabled={pending}
             onClick={() => {
-              if (!confirm(`Delete ${m.filename}? This cannot be undone.`)) return;
+              if (!confirm(t("Delete {name}? This cannot be undone.", { name: m.filename }))) return;
               start(async () => {
                 const r = await deleteMediaAction(m.id);
                 if ("error" in r) return setError(r.error);
@@ -58,10 +61,10 @@ function Details({ m, onClose }: { m: MediaView; onClose: () => void }) {
               });
             }}
           >
-            Delete
+            {t("Delete")}
           </button>
           <button type="submit" className={primary} disabled={pending}>
-            Save
+            {t("Save")}
           </button>
         </div>
       </form>
@@ -70,6 +73,8 @@ function Details({ m, onClose }: { m: MediaView; onClose: () => void }) {
 }
 
 export function Library({ items }: { items: MediaView[] }) {
+  const t = useT();
+  const f = useFormat();
   const router = useRouter();
   const [open, setOpen] = useState<string | null>(null);
   const current = items.find((m) => m.id === open);
@@ -77,7 +82,7 @@ export function Library({ items }: { items: MediaView[] }) {
     <Panel>
       <UploadButton onDone={() => router.refresh()} />
       {items.length === 0 ? (
-        <p className="mt-4 text-[13.5px] text-muted">Nothing uploaded yet.</p>
+        <p className="mt-4 text-[13.5px] text-muted">{t("Nothing uploaded yet.")}</p>
       ) : (
         <ul className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-6">
           {items.map((m) => (
@@ -87,7 +92,7 @@ export function Library({ items }: { items: MediaView[] }) {
                   <Thumb m={m} />
                 </span>
                 <span className="block truncate px-2 pt-1 text-xs font-medium">{m.filename}</span>
-                <span className="block px-2 pb-1.5 text-xs text-muted">{size(m.size)}</span>
+                <span className="block px-2 pb-1.5 text-xs text-muted">{size(f, m.size)}</span>
               </button>
             </li>
           ))}

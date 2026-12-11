@@ -11,11 +11,15 @@ import { findProductsAction } from "../../actions";
 import type { TrackBlock } from "./canvas";
 import { blockMeta, putIn, SOURCES } from "./blank";
 import type { Filter } from "@/lib/contacts/filter-types";
+import { useT } from "@/components/i18n";
 
 const label = "block text-[13px] font-medium";
 const inp = `${field} mt-1`;
+const URL_HINT = "https://";
 
+/** `name` comes translated. */
 export function ColorField({ name, value, fallback, onChange }: { name: string; value: string | undefined; fallback: string; onChange: (v: string | undefined) => void }) {
+  const t = useT();
   return (
     <div className="flex items-center justify-between gap-2 text-[13px] font-medium">
       <label className="flex items-center gap-2">
@@ -23,8 +27,8 @@ export function ColorField({ name, value, fallback, onChange }: { name: string; 
         {name}
       </label>
       {value && (
-        <button type="button" onClick={() => onChange(undefined)} className="text-xs font-normal text-muted hover:underline" aria-label={`Reset ${name.toLowerCase()}`}>
-          Reset
+        <button type="button" onClick={() => onChange(undefined)} className="text-xs font-normal text-muted hover:underline" aria-label={t("Reset {thing}", { thing: t.locale === "de" ? name : name.toLowerCase() })}>
+          {t("Reset")}
         </button>
       )}
     </div>
@@ -33,6 +37,7 @@ export function ColorField({ name, value, fallback, onChange }: { name: string; 
 
 /** What can be set on the chosen block. */
 export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b: Block; theme: Theme; onChange: (b: Block) => void; trackBlock: TrackBlock; savedFilters: { id: string; name: string; filter: Filter }[] }) {
+  const t = useT();
   const [picking, setPicking] = useState<"media" | "product" | null>(null);
   const style = (patch: Partial<BlockStyle>) => {
     const next = Object.fromEntries(Object.entries({ ...b.style, ...patch }).filter(([, v]) => v !== undefined && v !== ""));
@@ -42,30 +47,30 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
   const alignment = b.type === "heading" ? b.align : (b.style?.align ?? (b.type === "text" ? "left" : "center"));
 
   return (
-    <section aria-label={`${blockMeta[b.type][0]} settings`} className="space-y-3">
-      <h2 className="font-display text-base font-semibold">{blockMeta[b.type][0]}</h2>
-      {(b.type === "heading" || b.type === "text") && <p className="text-xs text-muted">Click it in the email and write.</p>}
+    <section aria-label={t("{block} settings", { block: t(blockMeta[b.type][0]) })} className="space-y-3">
+      <h2 className="font-display text-base font-semibold">{t(blockMeta[b.type][0])}</h2>
+      {(b.type === "heading" || b.type === "text") && <p className="text-xs text-muted">{t("Click it in the email and write.")}</p>}
 
       {b.type === "image" && (
         <>
           <button type="button" className={quiet} onClick={() => setPicking("media")}>
-            Choose a picture
+            {t("Choose a picture")}
           </button>
           <label className={label}>
-            Image address
-            <input className={inp} placeholder="https://" value={b.src} onChange={(e) => onChange({ ...b, src: e.target.value })} />
+            {t("Image address")}
+            <input className={inp} placeholder={URL_HINT} value={b.src} onChange={(e) => onChange({ ...b, src: e.target.value })} />
           </label>
           <label className={label}>
-            Image description
+            {t("Image description")}
             <input className={inp} value={b.alt} maxLength={300} onChange={(e) => onChange({ ...b, alt: e.target.value })} />
-            <span className="block text-xs font-normal text-muted">For people who cannot see it.</span>
+            <span className="block text-xs font-normal text-muted">{t("For people who cannot see it.")}</span>
           </label>
           <label className={label}>
-            Image link
-            <input className={inp} placeholder="https://" value={b.href ?? ""} onChange={(e) => onChange({ ...b, href: e.target.value || undefined })} />
+            {t("Image link")}
+            <input className={inp} placeholder={URL_HINT} value={b.href ?? ""} onChange={(e) => onChange({ ...b, href: e.target.value || undefined })} />
           </label>
           <label className={label}>
-            Width, {b.width ?? 100}%
+            {t("Width, {n}%", { n: b.width ?? 100 })}
             <input type="range" min={10} max={100} step={5} value={b.width ?? 100} onChange={(e) => onChange({ ...b, width: Number(e.target.value) === 100 ? undefined : Number(e.target.value) })} className="mt-1 w-full accent-blue" />
           </label>
         </>
@@ -73,26 +78,26 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
       {b.type === "button" && (
         <>
           <label className={label}>
-            Button label
+            {t("Button label")}
             <input className={inp} value={b.label} maxLength={100} onChange={(e) => onChange({ ...b, label: e.target.value })} onFocus={(e) => {
                 const el = e.currentTarget;
                 trackBlock(b.id, (x, tag) => (x.type === "button" ? { ...x, label: putIn(el, x.label, tag) } : x));
               }} />
           </label>
           <label className={label}>
-            Button link
-            <input className={inp} placeholder="https://" value={b.href} onChange={(e) => onChange({ ...b, href: e.target.value })} />
+            {t("Button link")}
+            <input className={inp} placeholder={URL_HINT} value={b.href} onChange={(e) => onChange({ ...b, href: e.target.value })} />
           </label>
         </>
       )}
       {b.type === "product" && (
         <>
           <button type="button" className={quiet} onClick={() => setPicking("product")}>
-            Choose a product
+            {t("Choose a product")}
           </button>
           {(["name", "price", "image", "href", "label"] as const).map((k) => (
             <label key={k} className={label}>
-              {{ name: "Product name", price: "Price", image: "Picture address", href: "Product link", label: "Button label" }[k]}
+              {{ name: t("Product name"), price: t("Price"), image: t("Picture address"), href: t("Product link"), label: t("Button label") }[k]}
               <input className={inp} value={b[k] ?? ""} onChange={(e) => onChange({ ...b, [k]: e.target.value })} />
             </label>
           ))}
@@ -101,20 +106,22 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
       {b.type === "products" && (
         <>
           <label className={label}>
-            Show
+            {t("Show")}
             <select className={inp} value={b.source} onChange={(e) => onChange({ ...b, source: e.target.value as typeof b.source })}>
               {Object.entries(SOURCES).map(([k, [name]]) => (
                 <option key={k} value={k}>
-                  {name}
+                  {t(name)}
                 </option>
               ))}
             </select>
-            <span className="block text-xs font-normal text-muted">{SOURCES[b.source][1]} Someone with nothing to show gets the email without this part.</span>
+            <span className="block text-xs font-normal text-muted">
+              {t(SOURCES[b.source][1])} {t("Someone with nothing to show gets the email without this part.")}
+            </span>
           </label>
           {b.source !== "subject" && (
             <div className="grid grid-cols-2 gap-2">
               <label className={label}>
-                At most
+                {t("At most")}
                 <select className={inp} value={b.max} onChange={(e) => onChange({ ...b, max: Number(e.target.value) })}>
                   {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
                     <option key={n}>{n}</option>
@@ -122,7 +129,7 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
                 </select>
               </label>
               <label className={label}>
-                In a row
+                {t("In a row")}
                 <select className={inp} value={b.perRow} onChange={(e) => onChange({ ...b, perRow: Number(e.target.value) })}>
                   {[1, 2, 3].map((n) => (
                     <option key={n}>{n}</option>
@@ -132,7 +139,7 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
             </div>
           )}
           <label className={label}>
-            Button label
+            {t("Button label")}
             <input className={inp} value={b.label} maxLength={100} onChange={(e) => onChange({ ...b, label: e.target.value })} />
           </label>
         </>
@@ -141,33 +148,33 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
         <>
           {b.links.map((l, i) => (
             <div key={i} className="flex gap-1.5">
-              <select aria-label="Network" className={`${field} w-32`} value={l.network} onChange={(e) => onChange({ ...b, links: b.links.map((x, j) => (j === i ? { ...x, network: e.target.value as typeof l.network } : x)) })}>
+              <select aria-label={t("Network")} className={`${field} w-32`} value={l.network} onChange={(e) => onChange({ ...b, links: b.links.map((x, j) => (j === i ? { ...x, network: e.target.value as typeof l.network } : x)) })}>
                 {Object.entries(SOCIAL_NAMES).map(([k, n]) => (
                   <option key={k} value={k}>
-                    {n}
+                    {t(n)}
                   </option>
                 ))}
               </select>
-              <input aria-label="Network link" placeholder="https://" className={field} value={l.url} onChange={(e) => onChange({ ...b, links: b.links.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} />
-              <button type="button" aria-label="Remove network" className="px-1 text-muted hover:text-stamp" onClick={() => onChange({ ...b, links: b.links.filter((_, j) => j !== i) })}>
+              <input aria-label={t("Network link")} placeholder={URL_HINT} className={field} value={l.url} onChange={(e) => onChange({ ...b, links: b.links.map((x, j) => (j === i ? { ...x, url: e.target.value } : x)) })} />
+              <button type="button" aria-label={t("Remove network")} className="px-1 text-muted hover:text-stamp" onClick={() => onChange({ ...b, links: b.links.filter((_, j) => j !== i) })}>
                 ×
               </button>
             </div>
           ))}
           {b.links.length < 8 && (
             <button type="button" className={quiet} onClick={() => onChange({ ...b, links: [...b.links, { network: "instagram", url: "" }] })}>
-              Add a network
+              {t("Add a network")}
             </button>
           )}
         </>
       )}
       {b.type === "spacer" && (
         <label className={label}>
-          Space size
+          {t("Space size")}
           <select className={inp} value={b.size} onChange={(e) => onChange({ ...b, size: e.target.value as "s" | "m" | "l" })}>
-            <option value="s">Small</option>
-            <option value="m">Medium</option>
-            <option value="l">Large</option>
+            <option value="s">{t("Small")}</option>
+            <option value="m">{t("Medium")}</option>
+            <option value="l">{t("Large")}</option>
           </select>
         </label>
       )}
@@ -175,12 +182,12 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
         <label className={label}>
           HTML
           <textarea rows={10} spellCheck={false} className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs" value={b.html} onChange={(e) => onChange({ ...b, html: e.target.value })} />
-          <span className="block text-xs font-normal text-muted">Scripts, forms and frames are left out: email programs do not run them.</span>
+          <span className="block text-xs font-normal text-muted">{t("Scripts, forms and frames are left out: email programs do not run them.")}</span>
         </label>
       )}
       {b.type === "columns" && (
         <label className={label}>
-          Columns
+          {t("Columns")}
           <select
             className={inp}
             value={b.columns.length}
@@ -190,33 +197,33 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
               onChange({ ...b, columns: e.target.value === "3" ? [...c, []].slice(0, 3) : [c[0], c.slice(1).flat()] });
             }}
           >
-            <option value={2}>Two</option>
-            <option value={3}>Three</option>
+            <option value={2}>{t("Two")}</option>
+            <option value={3}>{t("Three")}</option>
           </select>
-          <span className="block text-xs font-normal text-muted">On a phone they go under each other.</span>
+          <span className="block text-xs font-normal text-muted">{t("On a phone they go under each other.")}</span>
         </label>
       )}
 
       {aligned && (
         <label className={label}>
-          Alignment
+          {t("Alignment")}
           <select className={inp} value={alignment} onChange={(e) => (b.type === "heading" ? onChange({ ...b, align: e.target.value as typeof b.align }) : style({ align: e.target.value as BlockStyle["align"] }))}>
-            <option value="left">Left</option>
-            <option value="center">Centre</option>
-            <option value="right">Right</option>
+            <option value="left">{t("Left")}</option>
+            <option value="center">{t("Centre")}</option>
+            <option value="right">{t("Right")}</option>
           </select>
         </label>
       )}
-      {b.type !== "image" && b.type !== "spacer" && b.type !== "columns" && b.type !== "html" && b.type !== "social" && <ColorField name={b.type === "divider" ? "Line colour" : "Text colour"} value={b.style?.color} fallback={b.type === "button" ? "#ffffff" : b.type === "divider" ? "#e2e7ee" : theme.ink} onChange={(color) => style({ color })} />}
-      {b.type !== "spacer" && <ColorField name={b.type === "button" ? "Button colour" : "Background"} value={b.style?.background} fallback={b.type === "button" ? theme.accent : theme.surface} onChange={(background) => style({ background })} />}
+      {b.type !== "image" && b.type !== "spacer" && b.type !== "columns" && b.type !== "html" && b.type !== "social" && <ColorField name={b.type === "divider" ? t("Line colour") : t("Text colour")} value={b.style?.color} fallback={b.type === "button" ? "#ffffff" : b.type === "divider" ? "#e2e7ee" : theme.ink} onChange={(color) => style({ color })} />}
+      {b.type !== "spacer" && <ColorField name={b.type === "button" ? t("Button colour") : t("Background")} value={b.style?.background} fallback={b.type === "button" ? theme.accent : theme.surface} onChange={(background) => style({ background })} />}
       {b.type !== "spacer" && b.type !== "divider" && (
         <label className={label}>
-          Space around it
+          {t("Space around it")}
           <select className={inp} value={b.style?.pad ?? ""} onChange={(e) => style({ pad: (e.target.value || undefined) as BlockStyle["pad"] })}>
-            <option value="">None</option>
-            <option value="s">Small</option>
-            <option value="m">Medium</option>
-            <option value="l">Large</option>
+            <option value="">{t("None")}</option>
+            <option value="s">{t("Small")}</option>
+            <option value="m">{t("Medium")}</option>
+            <option value="l">{t("Large")}</option>
           </select>
         </label>
       )}
@@ -250,9 +257,10 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
 function ShowTo({ b, savedFilters, onChange }: { b: Block; savedFilters: { id: string; name: string; filter: Filter }[]; onChange: (b: Block) => void }) {
   const now = b.showTo && JSON.stringify(b.showTo.filter);
   const chosen = now ? savedFilters.find((f) => JSON.stringify(f.filter) === now) : null;
+  const t = useT();
   return (
     <label className={`${label} border-t border-line pt-3`}>
-      Who gets this block
+      {t("Who gets this block")}
       <select
         className={inp}
         value={!b.showTo ? "" : (chosen?.id ?? "kept")}
@@ -262,35 +270,36 @@ function ShowTo({ b, savedFilters, onChange }: { b: Block; savedFilters: { id: s
           onChange({ ...b, showTo: f ? { name: f.name, filter: f.filter } : undefined } as Block);
         }}
       >
-        <option value="">Everyone</option>
-        {b.showTo && !chosen && <option value="kept">{b.showTo.name} (as it was)</option>}
+        <option value="">{t("Everyone")}</option>
+        {b.showTo && !chosen && <option value="kept">{t("{name} (as it was)", { name: b.showTo.name })}</option>}
         {savedFilters.map((f) => (
           <option key={f.id} value={f.id}>
             {f.name}
           </option>
         ))}
       </select>
-      <span className="block text-xs font-normal text-muted">{savedFilters.length ? "Everyone else gets the email without it." : "Save a filter in Audience first, for example your best customers."}</span>
+      <span className="block text-xs font-normal text-muted">{savedFilters.length ? t("Everyone else gets the email without it.") : t("Save a filter in Audience first, for example your best customers.")}</span>
     </label>
   );
 }
 
 type Found = { id: string; name: string; price: string; image: string | null; url: string | null };
 function ProductPicker({ onPick, onClose }: { onPick: (p: Found) => void; onClose: () => void }) {
+  const t = useT();
   const [q, setQ] = useState("");
   const [list, setList] = useState<Found[] | null>(null);
   useEffect(() => {
     let current = true;
-    const t = setTimeout(() => findProductsAction(q).then((r) => current && setList(r)), 200);
+    const timer = setTimeout(() => findProductsAction(q).then((r) => current && setList(r)), 200);
     return () => {
       current = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
   }, [q]);
   return (
-    <Dialog label="Choose a product" title="Choose a product" onClose={onClose}>
-      <input className={field} aria-label="Search products" placeholder="Search by name" value={q} onChange={(e) => setQ(e.target.value)} />
-      {list?.length === 0 && <p className="text-[13px] text-muted">{q ? "Nothing with that name." : "No products yet. Connect your shop in Settings."}</p>}
+    <Dialog label={t("Choose a product")} title={t("Choose a product")} onClose={onClose}>
+      <input className={field} aria-label={t("Search products")} placeholder={t("Search by name")} value={q} onChange={(e) => setQ(e.target.value)} />
+      {list?.length === 0 && <p className="text-[13px] text-muted">{q ? t("Nothing with that name.") : t("No products yet. Connect your shop in Settings.")}</p>}
       <ul className="max-h-[50vh] divide-y divide-line overflow-y-auto">
         {list?.map((p) => (
           <li key={p.id}>
@@ -312,27 +321,28 @@ export function ThemeFields({ value, base, onChange }: { value: ThemePatch; base
     const next = { ...value, [k]: v || undefined };
     onChange(Object.fromEntries(Object.entries(next).filter(([, x]) => x !== undefined)) as ThemePatch);
   };
+  const t = useT();
   return (
     <div className="space-y-3">
-      <ColorField name="Buttons and links" value={value.accent} fallback={base.accent} onChange={(v) => set("accent", v)} />
-      <ColorField name="Text" value={value.ink} fallback={base.ink} onChange={(v) => set("ink", v)} />
-      <ColorField name="Behind the email" value={value.background} fallback={base.background} onChange={(v) => set("background", v)} />
-      <ColorField name="The email itself" value={value.surface} fallback={base.surface} onChange={(v) => set("surface", v)} />
+      <ColorField name={t("Buttons and links")} value={value.accent} fallback={base.accent} onChange={(v) => set("accent", v)} />
+      <ColorField name={t("Text")} value={value.ink} fallback={base.ink} onChange={(v) => set("ink", v)} />
+      <ColorField name={t("Behind the email")} value={value.background} fallback={base.background} onChange={(v) => set("background", v)} />
+      <ColorField name={t("The email itself")} value={value.surface} fallback={base.surface} onChange={(v) => set("surface", v)} />
       <label className={label}>
-        Letters
+        {t("Letters")}
         <select className={inp} value={value.font ?? ""} onChange={(e) => set("font", e.target.value)}>
-          <option value="">Standard</option>
-          <option value="sans">Plain</option>
-          <option value="serif">Book</option>
-          <option value="mono">Typewriter</option>
+          <option value="">{t("Standard")}</option>
+          <option value="sans">{t("Plain")}</option>
+          <option value="serif">{t("Book")}</option>
+          <option value="mono">{t("Typewriter")}</option>
         </select>
       </label>
       <label className={label}>
-        Corners
+        {t("Corners")}
         <select className={inp} value={value.corners ?? ""} onChange={(e) => set("corners", e.target.value)}>
-          <option value="">Standard</option>
-          <option value="round">Round</option>
-          <option value="square">Square</option>
+          <option value="">{t("Standard")}</option>
+          <option value="round">{t("Round")}</option>
+          <option value="square">{t("Square")}</option>
         </select>
       </label>
     </div>

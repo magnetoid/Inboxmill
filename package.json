@@ -26,6 +26,7 @@
     "better-auth": "^1.7.29",
     "drizzle-orm": "^0.45.4",
     "image-size": "^2.3.0",
+    "intl-messageformat": "12.2.1",
     "lucide-react": "^1.88.0",
     "next": "16.5.0",
     "nodemailer": "^10.6.4",
@@ -41,6 +42,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@formatjs/icu-messageformat-parser": "3.5.23",
     "@playwright/test": "^1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/mailparser": "^3.9.0",

@@ -10,6 +10,9 @@ import { getActiveProvider } from "@/lib/providers";
 import { allSteps, MAX_DEPTH, type FlowStatus, type Step, type Trigger } from "./types";
 import { ensureCoupon } from "@/lib/campaigns/coupons";
 import { HOLDOUT_INVALID, isHoldout } from "@/lib/campaigns/holdout";
+import { formatFor } from "@/lib/format";
+import { getT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 
 export type { FlowStatus, Step, Trigger } from "./types";
 export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date; agentNote: string | null; holdoutPercent: number };
@@ -22,8 +25,10 @@ export type StepInput =
   | { id?: string; type: "check"; filter: unknown }
   | { id?: string; type: "split"; filter: unknown; percent?: number; yes: StepInput[]; no: StepInput[] };
 
-export const LIVE_LOCKED = "Pause the flow to change it.";
-const GONE = "This flow no longer exists.";
+export const LIVE_LOCKED = m("Pause the flow to change it.");
+const GONE = m("This flow no longer exists.");
+/** English, as agents read it; the app shows it in the reader's language. */
+export const TOO_DEEP = `Branches can go at most ${MAX_DEPTH} deep.`;
 
 const triggerSchema = z.union([
   z.object({ type: z.literal("subscribed") }).strict(),
@@ -71,7 +76,7 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
   if (patch.trigger !== undefined) set.trigger = triggerSchema.parse(patch.trigger);
   // Who asks to hear about a product gets that email, always.
   const asked = (patch.trigger ?? f.trigger).type === "back_in_stock";
-  if (asked && patch.holdoutPercent) throw new Error("People asked for this message, so nobody is held back from it.");
+  if (asked && patch.holdoutPercent) throw new Error(m("People asked for this message, so nobody is held back from it."));
   if (asked && f.holdoutPercent) Object.assign(set, { holdoutPercent: 0, holdoutSince: null });
   if (patch.holdoutPercent !== undefined && patch.holdoutPercent !== f.holdoutPercent) {
     if (!isHoldout(patch.holdoutPercent)) throw new Error(HOLDOUT_INVALID);
@@ -82,7 +87,7 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
   if (patch.steps !== undefined) {
     const parsed = z.array(stepSchema).max(30).parse(patch.steps);
     const depth = (l: StepInput[]): number => Math.max(0, ...l.map((x) => (x.type === "split" ? 1 + Math.max(depth(x.yes), depth(x.no)) : 0)));
-    if (depth(parsed) > MAX_DEPTH) throw new Error(`Branches can go at most ${MAX_DEPTH} deep.`);
+    if (depth(parsed) > MAX_DEPTH) throw new Error(TOO_DEEP);
     const mine = new Set((await db.select({ id: campaigns.id }).from(campaigns).where(eq(campaigns.flowId, id))).map((c) => c.id));
     const used = new Set<string>();
     const seen = new Set<string>();
@@ -91,7 +96,7 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
     const build = async (list: StepInput[]): Promise<Step[]> => {
       const out: Step[] = [];
       for (const s of list) {
-        if (++count > 60) throw new Error("A flow can have at most 60 steps.");
+        if (++count > 60) throw new Error(m("A flow can have at most 60 steps."));
         // Ids are unique in the whole flow: a person's place is an id.
         let sid = s.id && !seen.has(s.id) ? s.id : randomUUID().slice(0, 8);
         while (seen.has(sid)) sid = randomUUID().slice(0, 8);
@@ -133,16 +138,17 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
     await closeFlowEmails(id);
     return { ok: true };
   }
-  if (!f.steps.length) return { ok: false, error: "Add at least one step." };
+  const t = await getT();
+  if (!f.steps.length) return { ok: false, error: t("Add at least one step.") };
   // Every email, in every branch, named the way the owner sees it: "Step 2, yes branch, step 1".
   const emails: { campaignId: string; where: string }[] = [];
   const walk = (list: Step[], prefix: string) =>
     list.forEach((s, i) => {
-      const where = `${prefix}${prefix ? ", step" : "Step"} ${i + 1}`;
+      const where = prefix ? t("{where}, step {n}", { where: prefix, n: i + 1 }) : t("Step {n}", { n: i + 1 });
       if (s.type === "email") emails.push({ campaignId: s.campaignId, where });
       if (s.type === "split") {
-        walk(s.yes, `${where}, yes branch`);
-        walk(s.no, `${where}, no branch`);
+        walk(s.yes, t("{where}, yes branch", { where }));
+        walk(s.no, t("{where}, no branch", { where }));
       }
     });
   walk(f.steps, "");
@@ -151,14 +157,14 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
     const rows = await db.select({ id: campaigns.id, subject: campaigns.subject }).from(campaigns).where(inArray(campaigns.id, emailIds));
     for (const e of emails) {
       const c = rows.find((r) => r.id === e.campaignId);
-      if (!c) return { ok: false, error: `${e.where}: the email is missing. Remove the step and add it again.` };
-      if (!c.subject.trim()) return { ok: false, error: `${e.where}: the email needs a subject line.` };
+      if (!c) return { ok: false, error: t("{where}: the email is missing. Remove the step and add it again.", { where: e.where }) };
+      if (!c.subject.trim()) return { ok: false, error: t("{where}: the email needs a subject line.", { where: e.where }) };
     }
-    if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
+    if (!(await getActiveProvider())) return { ok: false, error: t(NO_PROVIDER) };
     // Discount codes are made in the shop now: turning the flow on is the owner's yes to that.
     for (const e of emails) {
       const made = await ensureCoupon(e.campaignId);
-      if (!made.ok) return { ok: false, error: `${e.where}: ${made.error}` };
+      if (!made.ok) return { ok: false, error: t("{where}: {error}", { where: e.where, error: t(made.error) }) };
     }
   }
   for (const cid of emailIds) await openFlowEmail(cid);
@@ -219,6 +225,7 @@ export async function contactFlows(contactId: string): Promise<{ flowId: string;
 
 /** Marks a flow as made or changed by an agent, so the owner is told to read it before turning it on. */
 export async function noteAgentChange(flowId: string, keyName: string): Promise<void> {
-  const day = new Date().toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  // Saved once for everyone who reads it later, so it stays English.
+  const day = formatFor("en").date(new Date(), { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   await db.update(flows).set({ agentNote: `${keyName.slice(0, 100)} changed this flow on ${day}.` }).where(eq(flows.id, flowId));
 }

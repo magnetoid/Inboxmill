@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { socialAccounts, socialPosts, socialPostTargets } from "@/db/schema";
 import { ServiceError } from "@/lib/connectors/http";
+import { m } from "@/lib/i18n/translate";
 import { mediaUrl } from "@/lib/media/service";
 import { baseUrl } from "@/lib/workspace/context";
 import { fullText, PLATFORMS } from "./platforms";
@@ -14,7 +15,7 @@ const MIN = 60_000;
 const KEY_LIFE = 23 * 60 * MIN;
 const STUCK = 5 * MIN;
 const MAX_TRIES = 8;
-const UNSURE = "Zernio did not say whether this went out. Look at the channel before you try again.";
+const UNSURE = m("Zernio did not say whether this went out. Look at the channel before you try again.");
 
 /** The request for one channel. The same post always gives the same request: Zernio refuses a repeat that differs. */
 export function requestFor(p: FullPost, t: SocialTarget, base: string) {
@@ -54,10 +55,10 @@ async function hand(targetId: string, now: Date): Promise<void> {
   if (!post || !t) return;
   // Once it may be out, no later refusal makes it certain that it is not.
   const stop = (error: string) => set(t.id, t.unsure ? { status: "unconfirmed", error: `${UNSURE} The last try said: ${error}` } : { status: "failed", error }, "handing");
-  if (post.media.length !== post.mediaIds.length) return void (await stop("A file of this post was deleted."));
-  if (t.account.status === "gone") return void (await stop("This channel is no longer connected."));
+  if (post.media.length !== post.mediaIds.length) return void (await stop(m("A file of this post was deleted.")));
+  if (t.account.status === "gone") return void (await stop(m("This channel is no longer connected.")));
   const body: ReturnType<typeof requestFor> = t.request ? JSON.parse(t.request) : requestFor(post, t, await baseUrl());
-  if (body.mediaItems && !body.mediaItems[0].url.startsWith("https://")) return void (await stop("Pictures and videos can only be posted when Inboxmill has a public https address."));
+  if (body.mediaItems && !body.mediaItems[0].url.startsWith("https://")) return void (await stop(m("Pictures and videos can only be posted when Inboxmill has a public https address.")));
   if (!t.request) await set(t.id, { request: JSON.stringify(body) }, "handing");
   try {
     const r = await zernioCall<{ id?: string; type?: string; result?: { postId?: string } | null; platforms?: unknown }>("/posts", { method: "POST", json: body, idempotencyKey: t.idempotencyKey, timeoutMs: 60_000 });
@@ -69,7 +70,7 @@ async function hand(targetId: string, now: Date): Promise<void> {
   } catch (e) {
     if (!(e instanceof ServiceError)) throw e;
     if (!passing(e)) {
-      const words = errorCode(e) === "duplicate_content" ? "The same post went to this channel in the last 24 hours, so the network would refuse it." : e.message;
+      const words = errorCode(e) === "duplicate_content" ? m("The same post went to this channel in the last 24 hours, so the network would refuse it.") : e.message;
       return void (await stop(words));
     }
     // attempts already counts this one.
@@ -98,7 +99,7 @@ async function follow(t: typeof socialPostTargets.$inferSelect, now: Date): Prom
   } else if (leg?.status === "failed" || leg?.status === "cancelled" || post.status === "failed" || post.status === "cancelled") {
     const lapsed = leg?.error?.category === "auth_expired";
     if (lapsed) await db.update(socialAccounts).set({ status: "reconnect" }).where(eq(socialAccounts.id, t.accountId));
-    await set(t.id, { status: "failed", error: lapsed ? "The network wants a new login. Connect the channel again." : (leg?.error?.message?.slice(0, 500) ?? "The network refused this post.") }, "publishing");
+    await set(t.id, { status: "failed", error: lapsed ? m("The network wants a new login. Connect the channel again.") : (leg?.error?.message?.slice(0, 500) ?? m("The network refused this post.")) }, "publishing");
   } else if (t.firstTriedAt && now.getTime() - t.firstTriedAt.getTime() > KEY_LIFE) await set(t.id, { status: "unconfirmed", error: UNSURE }, "publishing");
 }
 

@@ -3,9 +3,10 @@
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
 import { cents, idOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { m } from "@/lib/i18n/translate";
 
-const REFUSED = "Vendure refused this API key. Check the key, and that the Vendure server allows API keys (Vendure 3.6 or newer).";
-const NOT_VENDURE = "That address did not answer like a Vendure Admin API.";
+const REFUSED = m("Vendure refused this API key. Check the key, and that the Vendure server allows API keys (Vendure 3.6 or newer).");
+const NOT_VENDURE = m("That address did not answer like a Vendure Admin API.");
 
 function normalizeUrl(input: string): { ok: true; url: string } | { ok: false; error: string } {
   const a = webAddress(input, "https://shop.example.com/admin-api");

@@ -2,16 +2,17 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { m } from "@/lib/i18n/translate";
 import { requireUser } from "@/lib/session";
 import { createKey, revokeKey } from "@/lib/mcp/keys";
 import { listActions } from "@/lib/mcp/activity";
 
-const input = z.object({ name: z.string().trim().min(1, "Give the key a name.").max(100), access: z.enum(["read", "prepare"]) });
+const input = z.object({ name: z.string().trim().min(1, m("Give the key a name.")).max(100), access: z.enum(["read", "prepare"]) });
 
 export async function createKeyAction(raw: { name: string; access: string }): Promise<{ secret: string } | { error: string }> {
   await requireUser("manage");
   const parsed = input.safeParse(raw);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? m("Check the fields.") };
   const { secret } = await createKey(parsed.data);
   revalidatePath("/settings");
   return { secret };

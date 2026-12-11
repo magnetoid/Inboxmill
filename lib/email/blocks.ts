@@ -4,20 +4,21 @@ import { isProductLink } from "./merge";
 import { SOCIAL_NAMES } from "./social-names";
 import { parseFilter } from "@/lib/contacts/filter-schema";
 import type { Filter } from "@/lib/contacts/filter-types";
+import { m } from "@/lib/i18n/translate";
 
 const url = z
   .string()
   .trim()
   .max(2000)
-  .refine((u) => /^https?:\/\/[^\s]+$/i.test(u), "Use a link that starts with http:// or https://.");
+  .refine((u) => /^https?:\/\/[^\s]+$/i.test(u), m("Use a link that starts with http:// or https://."));
 /** Where a click goes: a web address, or the product the email is about. */
 const linkUrl = z.string().trim().max(2000).refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || isProductLink(u), "Use a link that starts with http:// or https://, or {{product_url}}.");
 const maybeLink = linkUrl.optional().or(z.literal("").transform(() => undefined));
 const maybeUrl = url.optional().or(z.literal("").transform(() => undefined));
 /** Cleaned HTML. Cleaning can make it longer, so the length is checked again after it: what is stored can always be read back. */
-const clean = (max: number, fn: (html: string) => string) => z.string().max(max).transform(fn).refine((h) => h.length <= max, "That is too long.");
+const clean = (max: number, fn: (html: string) => string) => z.string().max(max).transform(fn).refine((h) => h.length <= max, m("That is too long."));
 const id = z.string().min(1).max(64);
-const color = z.string().regex(/^#[0-9a-f]{6}$/i, "Use a colour like #2347e6.");
+const color = z.string().regex(/^#[0-9a-f]{6}$/i, m("Use a colour like #2347e6."));
 const align = z.enum(["left", "center", "right"]);
 /** How one block differs from the email's own look. */
 const style = z.object({ align: align.optional(), color: color.optional(), background: color.optional(), pad: z.enum(["s", "m", "l"]).optional() }).optional();
@@ -30,7 +31,7 @@ const showTo = z
       try {
         return parseFilter(f);
       } catch {
-        ctx.addIssue({ code: "custom", message: "That filter is not valid." });
+        ctx.addIssue({ code: "custom", message: m("That filter is not valid.") });
         return z.NEVER;
       }
     }),

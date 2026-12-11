@@ -4,6 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { db, type Db, type Tx } from "@/db";
 import { connections, webhookEvents } from "@/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { m } from "@/lib/i18n/translate";
 
 export type Connection = typeof connections.$inferSelect;
 
@@ -38,7 +39,7 @@ export async function saveConnection(input: Save, outer?: Tx): Promise<Connectio
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`connection:${input.kind}`}))`);
     const before = await getConnection(input.kind, tx);
     const same = before?.connector === input.connector ? before : null;
-    if (input.secret === null && !same) throw new Error(input.missing ?? "Enter the key.");
+    if (input.secret === null && !same) throw new Error(input.missing ?? m("Enter the key."));
     const values = {
       connector: input.connector,
       kind: input.kind,

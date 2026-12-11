@@ -7,6 +7,7 @@ import { attribute, COUNTED } from "./link";
 import { enterFlows } from "@/lib/flows/enter";
 import { PER_PAGE, ShopError, type Kind, type ShopOrder, type ShopProduct } from "./types";
 import { wooIdOf, wooOrderOf, wooProductOf } from "./woo";
+import { m } from "@/lib/i18n/translate";
 
 export { linkOrders } from "./link";
 
@@ -87,7 +88,7 @@ export async function removeProduct(raw: unknown): Promise<boolean> {
  */
 export async function syncShop(opts: { maxPages?: number; timeoutMs?: number } = {}): Promise<{ ok: true; products: number; orders: number; more: boolean } | { ok: false; error: string }> {
   const shop = await getShop();
-  if (!shop) return { ok: false, error: "No shop is connected." };
+  if (!shop) return { ok: false, error: m("No shop is connected.") };
   const connector = shopConnector(shop.kind);
   let pagesLeft = opts.maxPages ?? 20;
   const done = { products: 0, orders: 0 };
@@ -127,7 +128,7 @@ export async function syncShop(opts: { maxPages?: number; timeoutMs?: number } =
       if (more) break;
     }
   } catch (e) {
-    const error = e instanceof ShopError ? e.message : "Copying from the shop failed.";
+    const error = e instanceof ShopError ? e.message : m("Copying from the shop failed.");
     if (!(e instanceof ShopError)) console.error("[shop] sync failed", e instanceof Error ? e.message : e);
     await db.update(shops).set({ lastError: error }).where(eq(shops.id, shop.id));
     return { ok: false, error };

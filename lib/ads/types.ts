@@ -1,3 +1,4 @@
+import { m } from "@/lib/i18n/translate";
 /** One ad network's list, as Inboxmill uses it. Every call throws ServiceError in words the owner can act on. */
 export type AdsClient = {
   platform: "meta" | "google";
@@ -22,6 +23,6 @@ export type AdsClient = {
 /** Hears of each batch the network took, with the request to ask about later if it works on it later. */
 export type Done = (batch: string[], requestId: string | null) => Promise<void>;
 
-export const PLATFORMS = { meta: { label: "Meta (Facebook and Instagram)", kind: "ads_meta" }, google: { label: "Google Ads", kind: "ads_google" } } as const;
+export const PLATFORMS = { meta: { label: m("Meta (Facebook and Instagram)"), kind: "ads_meta" }, google: { label: "Google Ads", kind: "ads_google" } } as const;
 export type Platform = keyof typeof PLATFORMS;
 export const isPlatform = (p: unknown): p is Platform => p === "meta" || p === "google";

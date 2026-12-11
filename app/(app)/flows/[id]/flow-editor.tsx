@@ -14,20 +14,22 @@ import { Dialog, field, primary, quiet } from "../../forms/forms-client";
 import { onceOrAgain, TriggerFields } from "../flows-client";
 import { HOLDOUT_CHOICES } from "@/lib/campaigns/holdout-types";
 import { deleteFlowAction, flowStatusAction, saveFlowAction } from "../actions";
+import { useFormat, useT } from "@/components/i18n";
+import { m, type T } from "@/lib/i18n/translate";
 
 type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null; holdoutPercent: number };
 type Kind = Step["type"];
 type Ready = { email: boolean; sms: boolean; whatsapp: boolean };
 
-const statusLabel: Record<FlowStatus, [string, Tone]> = { live: ["Live", "leaf"], paused: ["Paused", "wheat"], draft: ["Draft", "grey"] };
+const statusLabel: Record<FlowStatus, [string, Tone]> = { live: [m("Live"), "leaf"], paused: [m("Paused"), "wheat"], draft: [m("Draft"), "grey"] };
 const kinds: Record<Kind, { icon: typeof Mail; chip: string; label: string; about: string }> = {
-  wait: { icon: Clock, chip: "bg-mist text-muted", label: "Wait", about: "Hold everyone for a set time." },
-  email: { icon: Mail, chip: "bg-blue-soft text-blue", label: "Email", about: "Send an email you write for this flow." },
-  sms: { icon: MessageSquareText, chip: "bg-leaf-soft text-leaf", label: "SMS", about: "Text people who agreed to SMS." },
-  whatsapp: { icon: MessageCircle, chip: "bg-leaf-soft text-leaf", label: "WhatsApp", about: "Message people who agreed to WhatsApp." },
-  push: { icon: Bell, chip: "bg-wheat-soft text-[#8a5d0c]", label: "Notification", about: "Notify the person's browser, if it agreed." },
-  check: { icon: FilterIcon, chip: "bg-mist text-ink", label: "Condition", about: "Only matching people go on. The others leave." },
-  split: { icon: GitFork, chip: "bg-ink/10 text-ink", label: "Split", about: "Two branches: by a condition, or at random to compare two ways." },
+  wait: { icon: Clock, chip: "bg-mist text-muted", label: m("Wait"), about: m("Hold everyone for a set time.") },
+  email: { icon: Mail, chip: "bg-blue-soft text-blue", label: m("Email"), about: m("Send an email you write for this flow.") },
+  sms: { icon: MessageSquareText, chip: "bg-leaf-soft text-leaf", label: "SMS", about: m("Text people who agreed to SMS.") },
+  whatsapp: { icon: MessageCircle, chip: "bg-leaf-soft text-leaf", label: "WhatsApp", about: m("Message people who agreed to WhatsApp.") },
+  push: { icon: Bell, chip: "bg-wheat-soft text-[#8a5d0c]", label: m("Notification"), about: m("Notify the person's browser, if it agreed.") },
+  check: { icon: FilterIcon, chip: "bg-mist text-ink", label: m("Condition"), about: m("Only matching people go on. The others leave.") },
+  split: { icon: GitFork, chip: "bg-ink/10 text-ink", label: m("Split"), about: m("Two branches: by a condition, or at random to compare two ways.") },
 };
 const blank: Record<Kind, () => StepInput> = {
   wait: () => ({ type: "wait", amount: 1, unit: "days" }),
@@ -54,28 +56,47 @@ function withList(steps: StepInput[], addr: Addr, next: StepInput[]): StepInput[
   const [{ at, branch }, ...rest] = addr;
   return steps.map((s, i) => (i === at && s.type === "split" ? { ...s, [branch]: withList(s[branch], rest, next) } : s));
 }
+/** A step's number at the start of a name, or after a branch. `lower` for the middle of a sentence. */
+const stepName = (t: T, where: string, n: number, lower: boolean) => (where ? t("{where}, step {n}", { where, n }) : lower ? t("step {n}", { n }) : t("Step {n}", { n }));
+/** "Step 2, yes branch": the list of steps a branch holds. */
+function branchName(t: T, addr: Addr, lower = false): string {
+  let where = "";
+  for (const a of addr) {
+    where = stepName(t, where, a.at + 1, lower);
+    where = a.branch === "yes" ? t("{where}, yes branch", { where }) : t("{where}, no branch", { where });
+  }
+  return where;
+}
 /** "Step 3", or "Step 2, yes branch, step 1" inside a branch. */
-const placeName = (addr: Addr, index: number) => [...addr.map((a, i) => `${i ? "step" : "Step"} ${a.at + 1}, ${a.branch} branch`), `${addr.length ? "step" : "Step"} ${index + 1}`].join(", ");
-const int = (n: number) => n.toLocaleString("en-IE");
+const placeName = (t: T, addr: Addr, index: number, lower = false) => stepName(t, branchName(t, addr, lower), index + 1, lower);
 const short = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
-function describe(step: Step, stat: StepStat | undefined): { title: string; sub: string } {
+function describe(t: T, step: Step, stat: StepStat | undefined): { title: string; sub: string } {
   switch (step.type) {
-    case "wait":
-      return { title: `Wait ${step.amount} ${step.amount === 1 ? step.unit.slice(0, -1) : step.unit}`, sub: "Then everyone moves on." };
+    case "wait": {
+      const n = step.amount;
+      const title =
+        step.unit === "minutes"
+          ? t("Wait {n, plural, one {# minute} other {# minutes}}", { n })
+          : step.unit === "hours"
+            ? t("Wait {n, plural, one {# hour} other {# hours}}", { n })
+            : t("Wait {n, plural, one {# day} other {# days}}", { n });
+      return { title, sub: t("Then everyone moves on.") };
+    }
     case "email":
-      return { title: stat?.subject?.trim() ? stat.subject : "Email without a subject yet", sub: "To everyone still subscribed." };
+      return { title: stat?.subject?.trim() ? stat.subject : t("Email without a subject yet"), sub: t("To everyone still subscribed.") };
     case "sms":
-      return { title: short(step.text), sub: "Only to people who agreed to SMS. Others skip it." };
+      return { title: short(step.text), sub: t("Only to people who agreed to SMS. Others skip it.") };
     case "whatsapp":
-      return { title: short(step.text), sub: "Only to people who agreed to WhatsApp. Others skip it." };
+      return { title: short(step.text), sub: t("Only to people who agreed to WhatsApp. Others skip it.") };
     case "push":
       return { title: short(step.title), sub: short(step.text) };
     case "check":
-      return { title: short(describeFilter(step.filter), 110), sub: "People who do not match leave the flow here." };
+      return { title: short(describeFilter(step.filter, t), 110), sub: t("People who do not match leave the flow here.") };
     case "split":
-      if (step.percent) return { title: `At random: ${step.percent}% and ${100 - step.percent}%`, sub: "Chance decides, and stays the same for each person. Both branches then go on below." };
-      return { title: short(describeFilter(step.filter), 110), sub: "Matching people take the yes branch, the others the no branch. Both then go on below." };
+      if (step.percent)
+        return { title: t("At random: {yes}% and {no}%", { yes: step.percent, no: 100 - step.percent }), sub: t("Chance decides, and stays the same for each person. Both branches then go on below.") };
+      return { title: short(describeFilter(step.filter, t), 110), sub: t("Matching people take the yes branch, the others the no branch. Both then go on below.") };
   }
 }
 
@@ -88,19 +109,20 @@ const Problem = ({ text }: { text: string | null }) =>
   ) : null;
 
 function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onChange: (s: StepInput) => void; fields: string[]; ready: Ready }) {
+  const t = useT();
   if (draft.type === "wait")
     return (
       <div className="grid grid-cols-2 gap-3">
         <label className="block text-[13px] font-medium">
-          How long
+          {t("How long")}
           <input type="number" min={1} max={365} className={`${field} num mt-1`} value={draft.amount} onChange={(e) => onChange({ ...draft, amount: Number(e.target.value) })} required />
         </label>
         <label className="block text-[13px] font-medium">
-          Unit
+          {t("Unit")}
           <select className={`${field} mt-1`} value={draft.unit} onChange={(e) => onChange({ ...draft, unit: e.target.value as "minutes" | "hours" | "days" })}>
-            <option value="minutes">Minutes</option>
-            <option value="hours">Hours</option>
-            <option value="days">Days</option>
+            <option value="minutes">{t("Minutes")}</option>
+            <option value="hours">{t("Hours")}</option>
+            <option value="days">{t("Days")}</option>
           </select>
         </label>
       </div>
@@ -110,15 +132,18 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
       <div className="space-y-2 text-[13px]">
         {draft.campaignId ? (
           <p>
-            <Link href={`/campaigns/${draft.campaignId}`} className="font-semibold text-blue hover:underline">
-              Write the email
-            </Link>{" "}
-            in the email editor: subject, content and a test send.
+            {t.rich("<a>Write the email</a> in the email editor: subject, content and a test send.", {
+              a: (c) => (
+                <Link href={`/campaigns/${draft.campaignId}`} className="font-semibold text-blue hover:underline">
+                  {c}
+                </Link>
+              ),
+            })}
           </p>
         ) : (
-          <p className="text-muted">Save this step, then open it to write the email.</p>
+          <p className="text-muted">{t("Save this step, then open it to write the email.")}</p>
         )}
-        {!ready.email && <p className="text-stamp">No mail provider is connected yet. Connect one in Settings before you turn the flow on.</p>}
+        {!ready.email && <p className="text-stamp">{t("No mail provider is connected yet. Connect one in Settings before you turn the flow on.")}</p>}
       </div>
     );
   if (draft.type === "sms" || draft.type === "whatsapp") {
@@ -126,15 +151,22 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
     return (
       <div className="space-y-2">
         <label className="block text-[13px] font-medium">
-          Message
+          {t("Message")}
           <textarea className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px]" rows={4} maxLength={1000} value={draft.text} onChange={(e) => onChange({ ...draft, text: e.target.value })} required />
         </label>
         <p className="text-xs text-muted">
-          <span className="num">{draft.text.length}</span> characters{sms ? ". One SMS holds 160; longer texts cost more." : "."} Personal fields work, for example {"{{first_name|there}}"}, and {"{{product}}"} with {"{{product_url}}"} for what the flow is about. Messages wait between 21:00 and 08:00.
+          {sms
+            ? t.rich("<n>{count}</n> characters. One SMS holds 160; longer texts cost more.", { count: draft.text.length, n: (c) => <span className="num">{c}</span> })
+            : t.rich("<n>{count}</n> characters.", { count: draft.text.length, n: (c) => <span className="num">{c}</span> })}{" "}
+          {t("Personal fields work, for example {name}, and {product} with {url} for what the flow is about. Messages wait between 21:00 and 08:00.", {
+            name: "{{first_name|there}}",
+            product: "{{product}}",
+            url: "{{product_url}}",
+          })}
         </p>
-        {sms && <p className="text-xs text-muted">Say who you are and how to stop, for example “Reply STOP to opt out”.</p>}
-        {!sms && <p className="text-xs text-muted">WhatsApp delivers a message you start only if its text is a template approved in your Twilio account.</p>}
-        {!(sms ? ready.sms : ready.whatsapp) && <p className="text-[13px] text-stamp">{sms ? "No SMS sender" : "No WhatsApp sender"} is set up in Settings yet. Until then people skip this step.</p>}
+        {sms && <p className="text-xs text-muted">{t("Say who you are and how to stop, for example “Reply STOP to opt out”.")}</p>}
+        {!sms && <p className="text-xs text-muted">{t("WhatsApp delivers a message you start only if its text is a template approved in your Twilio account.")}</p>}
+        {!(sms ? ready.sms : ready.whatsapp) && <p className="text-[13px] text-stamp">{sms ? t("No SMS sender is set up in Settings yet. Until then people skip this step.") : t("No WhatsApp sender is set up in Settings yet. Until then people skip this step.")}</p>}
       </div>
     );
   }
@@ -142,18 +174,18 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
     return (
       <div className="space-y-3">
         <label className="block text-[13px] font-medium">
-          Title
+          {t("Title")}
           <input className={`${field} mt-1`} maxLength={80} value={draft.title} onChange={(e) => onChange({ ...draft, title: e.target.value })} required />
         </label>
         <label className="block text-[13px] font-medium">
-          Text
+          {t("Text")}
           <input className={`${field} mt-1`} maxLength={200} value={draft.text} onChange={(e) => onChange({ ...draft, text: e.target.value })} required />
         </label>
         <label className="block text-[13px] font-medium">
-          Opens this page when clicked
-          <input type="url" className={`${field} num mt-1`} value={draft.url} onChange={(e) => onChange({ ...draft, url: e.target.value })} placeholder="https://shop.example.com/new" required />
+          {t("Opens this page when clicked")}
+          <input type="url" className={`${field} num mt-1`} value={draft.url} onChange={(e) => onChange({ ...draft, url: e.target.value })} placeholder={t("https://shop.example.com/new")} required />
         </label>
-        <p className="text-xs text-muted">Reaches the person&apos;s browsers that agreed to notifications on your site. People without one skip this step.</p>
+        <p className="text-xs text-muted">{t("Reaches the person's browsers that agreed to notifications on your site. People without one skip this step.")}</p>
       </div>
     );
   if (draft.type !== "check" && draft.type !== "split") return null;
@@ -162,30 +194,30 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
     <div className="space-y-2">
       {draft.type === "split" && (
         <fieldset className="mb-3 space-y-2 text-[13px]">
-          <legend className="mb-1 font-medium">Who takes the yes branch</legend>
+          <legend className="mb-1 font-medium">{t("Who takes the yes branch")}</legend>
           <label className="flex items-center gap-2">
             <input type="radio" name="split" checked={!byChance} onChange={() => onChange({ ...draft, percent: undefined })} className="accent-blue" />
-            People who match a condition
+            {t("People who match a condition")}
           </label>
           <label className="flex items-center gap-2">
             <input type="radio" name="split" checked={byChance} onChange={() => onChange({ ...draft, percent: 50 })} className="accent-blue" />
-            A random share of people
+            {t("A random share of people")}
           </label>
         </fieldset>
       )}
       {draft.type === "split" && byChance ? (
         <label className="block text-[13px] font-medium">
-          Percent in the yes branch
+          {t("Percent in the yes branch")}
           <input type="number" min={1} max={99} className={`${field} num mt-1`} value={draft.percent} onChange={(e) => onChange({ ...draft, percent: Math.min(99, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} required />
-          <span className="mt-1 block text-xs font-normal text-muted">Use it to compare two emails or two waits. Each step shows how many it reached; open an email&apos;s report to see its opens and clicks.</span>
+          <span className="mt-1 block text-xs font-normal text-muted">{t("Use it to compare two emails or two waits. Each step shows how many it reached; open an email's report to see its opens and clicks.")}</span>
         </label>
       ) : (
       <FilterBuilder value={draft.filter as Filter} onChange={(f) => onChange({ ...draft, filter: f })} fields={fields} />
       )}
       {!byChance && <p className="text-xs text-muted">
         {draft.type === "check"
-          ? "Looked at when the person reaches this step. People who match go on; the others leave the flow."
-          : "Looked at when the person reaches this step. People who match take the yes branch; the others take the no branch. Add the branches' steps on the canvas."}
+          ? t("Looked at when the person reaches this step. People who match go on; the others leave the flow.")
+          : t("Looked at when the person reaches this step. People who match take the yes branch; the others take the no branch. Add the branches' steps on the canvas.")}
       </p>}
     </div>
   );
@@ -193,6 +225,9 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
 
 export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow: FlowView; stats: Record<string, StepStat>; counts: { held: number; entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready }) {
   const canSend = useCan("send");
+  const t = useT();
+  const f = useFormat();
+  const int = (n: number) => f.number(n);
   const router = useRouter();
   const [name, setName] = useState(flow.name);
   const [trigger, setTrigger] = useState(flow.trigger);
@@ -225,7 +260,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
   };
   const removeStep = (addr: Addr, i: number) => {
     const s = listAt(steps, addr)[i];
-    if (s?.type === "split" && s.yes.length + s.no.length > 0 && !confirm("Remove the split with every step in its branches?")) return;
+    if (s?.type === "split" && s.yes.length + s.no.length > 0 && !confirm(t("Remove the split with every step in its branches?"))) return;
     save({ steps: withList(steps, addr, listAt(steps, addr).filter((_, j) => j !== i)) }, close);
   };
   const moveStep = (addr: Addr, i: number, by: number) => {
@@ -249,23 +284,24 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
     <>
       {list.map((s, i) => {
         const k = kinds[s.type];
-        const d = describe(s, stats[s.id]);
+        const d = describe(t, s, stats[s.id]);
         const stat = stats[s.id];
-        const where = placeName(addr, i);
+        const where = placeName(t, addr, i);
+        const whereLower = placeName(t, addr, i, true);
         return (
           <li key={s.id} className="flex w-full flex-col items-center">
             <Wire />
             <div className={`${card} ${locked ? "" : "hover:border-ink/30"}`}>
               <div className="flex items-start justify-between gap-2">
                 <span className={`mb-2 inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium ${k.chip}`}>
-                  <k.icon size={13} /> {k.label}
+                  <k.icon size={13} /> {t(k.label)}
                 </span>
                 {!locked && (
                   <span className="flex gap-1">
-                    <button type="button" aria-label={`Move ${where.toLowerCase()} up`} disabled={pending || i === 0} onClick={() => moveStep(addr, i, -1)} className={iconButton}>
+                    <button type="button" aria-label={t("Move {where} up", { where: whereLower })} disabled={pending || i === 0} onClick={() => moveStep(addr, i, -1)} className={iconButton}>
                       <ArrowUp size={14} />
                     </button>
-                    <button type="button" aria-label={`Move ${where.toLowerCase()} down`} disabled={pending || i === list.length - 1} onClick={() => moveStep(addr, i, 1)} className={iconButton}>
+                    <button type="button" aria-label={t("Move {where} down", { where: whereLower })} disabled={pending || i === list.length - 1} onClick={() => moveStep(addr, i, 1)} className={iconButton}>
                       <ArrowDown size={14} />
                     </button>
                   </span>
@@ -274,16 +310,16 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
               <p className="break-words font-semibold leading-snug">{d.title}</p>
               <p className="text-xs text-muted">{d.sub}</p>
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="num text-xs text-muted">{stat ? `${int(stat.sent)} sent${stat.failed ? `, ${int(stat.failed)} failed` : ""}` : ""}</span>
+                <span className="num text-xs text-muted">{stat ? (stat.failed ? t("{sent} sent, {failed} failed", { sent: int(stat.sent), failed: int(stat.failed) }) : t("{sent} sent", { sent: int(stat.sent) })) : ""}</span>
                 <span className="flex gap-2">
                   {s.type === "email" && (
                     <Link href={`/campaigns/${s.campaignId}`} className="text-[13px] font-semibold text-blue hover:underline">
-                      {locked ? "Open the report" : "Write the email"}
+                      {locked ? t("Open the report") : t("Write the email")}
                     </Link>
                   )}
                   {!locked && (
-                    <button type="button" aria-label={`Edit ${where.toLowerCase()}`} className="text-[13px] font-semibold text-blue hover:underline" onClick={() => setEditing({ addr, index: i, draft: s })}>
-                      {s.type === "email" ? "Step" : "Edit"}
+                    <button type="button" aria-label={t("Edit {where}", { where: whereLower })} className="text-[13px] font-semibold text-blue hover:underline" onClick={() => setEditing({ addr, index: i, draft: s })}>
+                      {s.type === "email" ? t("Step") : t("Edit")}
                     </button>
                   )}
                 </span>
@@ -292,10 +328,10 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
             {s.type === "split" && (
               <div className="mt-0 flex w-full items-start justify-center gap-4">
                 {(["yes", "no"] as const).map((branch) => (
-                  <ol key={branch} aria-label={`${where}, ${branch} branch`} className="flex min-w-[240px] flex-1 flex-col items-center">
+                  <ol key={branch} aria-label={branch === "yes" ? t("{where}, yes branch", { where }) : t("{where}, no branch", { where })} className="flex min-w-[240px] flex-1 flex-col items-center">
                     <li className="flex flex-col items-center">
                       <Wire />
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${branch === "yes" ? "bg-leaf-soft text-leaf" : "bg-mist text-muted"}`}>{s.percent ? `${branch === "yes" ? s.percent : 100 - s.percent}%` : branch === "yes" ? "Yes" : "No"}</span>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${branch === "yes" ? "bg-leaf-soft text-leaf" : "bg-mist text-muted"}`}>{s.percent ? `${branch === "yes" ? s.percent : 100 - s.percent}%` : branch === "yes" ? t("Yes") : t("No")}</span>
                     </li>
                     {stepList(s[branch], [...addr, { at: i, branch }])}
                   </ol>
@@ -309,11 +345,11 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
         <Wire />
         {locked ? (
           <span className="flex items-center gap-1 text-xs text-muted">
-            <Flag size={12} /> {addr.length ? "Then on below" : "End"}
+            <Flag size={12} /> {addr.length ? t("Then on below") : t("End")}
           </span>
         ) : (
           <button type="button" className={quiet + " bg-surface"} onClick={() => setEditing({ addr, index: null, draft: blank[steps.length || addr.length ? "wait" : "email"]() })}>
-            <Plus size={14} /> Add a step
+            <Plus size={14} /> {t("Add a step")}
           </button>
         )}
       </li>
@@ -323,23 +359,23 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
-          <Link href="/flows" aria-label="Back to flows" className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
+          <Link href="/flows" aria-label={t("Back to flows")} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
             <ArrowLeft size={17} />
           </Link>
           <input
-            aria-label="Flow name"
+            aria-label={t("Flow name")}
             value={name}
             disabled={locked}
             onChange={(e) => setName(e.target.value)}
             onBlur={() => name.trim() && name !== flow.name && save({ name })}
             className="min-w-0 rounded-lg bg-transparent px-2 py-1 font-display text-[24px] font-semibold tracking-tight hover:bg-surface focus:bg-surface disabled:hover:bg-transparent"
           />
-          <Badge tone={statusLabel[flow.status][1]}>{statusLabel[flow.status][0]}</Badge>
+          <Badge tone={statusLabel[flow.status][1]}>{t(statusLabel[flow.status][0])}</Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {locked ? (
-            <button type="button" className={quiet} disabled={pending || !canSend} title={canSend ? undefined : SEND_ONLY} onClick={() => setStatus("paused")}>
-              Pause
+            <button type="button" className={quiet} disabled={pending || !canSend} title={canSend ? undefined : t(SEND_ONLY)} onClick={() => setStatus("paused")}>
+              {t("Pause")}
             </button>
           ) : (
             <>
@@ -348,17 +384,17 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
                 className={quiet}
                 disabled={pending}
                 onClick={() => {
-                  if (!confirm(counts.entered ? `Delete this flow? ${int(counts.entered)} people entered it. Their places and the reports of its emails go too.` : "Delete this flow?")) return;
+                  if (!confirm(counts.entered ? t("Delete this flow? {n, plural, one {# person} other {# people}} entered it. Their places and the reports of its emails go too.", { n: counts.entered }) : t("Delete this flow?"))) return;
                   start(async () => {
                     await deleteFlowAction(flow.id);
                     router.push("/flows");
                   });
                 }}
               >
-                <Trash2 size={14} /> Delete
+                <Trash2 size={14} /> {t("Delete")}
               </button>
-              <button type="button" className={primary} disabled={pending || !canSend} title={canSend ? undefined : SEND_ONLY} onClick={() => setStatus("live")}>
-                {flow.status === "paused" ? "Turn on again" : "Turn on"}
+              <button type="button" className={primary} disabled={pending || !canSend} title={canSend ? undefined : t(SEND_ONLY)} onClick={() => setStatus("live")}>
+                {flow.status === "paused" ? t("Turn on again") : t("Turn on")}
               </button>
             </>
           )}
@@ -367,25 +403,25 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
 
       {flow.agentNote && (
         <p className="mb-4 rounded-lg bg-wheat-soft p-3 text-[13.5px]">
-          <span className="font-semibold">{flow.agentNote}</span> Read every step and each email before you turn it on.
+          <span className="font-semibold">{flow.agentNote}</span> {t("Read every step and each email before you turn it on.")}
         </p>
       )}
       <Problem text={error} />
       <p className="mb-4 text-[13px] text-muted">
         {locked
-          ? "This flow is live. Pause it to change it: people in it wait where they are and go on when you turn it on again."
+          ? t("This flow is live. Pause it to change it: people in it wait where they are and go on when you turn it on again.")
           : flow.status === "paused"
-            ? "Paused. Nobody enters and nobody moves on until you turn it on again."
-            : "A draft. Nobody enters until you turn it on."}
+            ? t("Paused. Nobody enters and nobody moves on until you turn it on again.")
+            : t("A draft. Nobody enters until you turn it on.")}
       </p>
 
       <dl className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {(
           [
-            ["Entered", counts.entered],
-            ["In it now", counts.waiting],
-            ["Finished", counts.done],
-            ["Left early", counts.left],
+            [t("Entered"), counts.entered],
+            [t("In it now"), counts.waiting],
+            [t("Finished"), counts.done],
+            [t("Left early"), counts.left],
           ] as const
         ).map(([label, value]) => (
           <div key={label} className="rounded-xl border border-line bg-surface px-4 py-3">
@@ -397,36 +433,40 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
 
       {trigger.type !== "back_in_stock" && <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]">
         <label className="flex items-center gap-2 font-medium">
-          Hold back
+          {t("Hold back")}
           <select
             value={flow.holdoutPercent}
             disabled={locked || pending}
             onChange={(e) => {
               const p = Number(e.target.value);
-              if (flow.holdoutPercent && counts.held + counts.entered && !confirm("Change how many are held back? The comparison below starts over.")) return;
+              if (flow.holdoutPercent && counts.held + counts.entered && !confirm(t("Change how many are held back? The comparison below starts over."))) return;
               save({ holdoutPercent: p });
             }}
             className="h-8 rounded-lg border border-line bg-surface px-2 disabled:opacity-60"
           >
             {[...new Set([...HOLDOUT_CHOICES, flow.holdoutPercent])].sort((a, b) => a - b).map((p) => (
               <option key={p} value={p}>
-                {p ? `${p}% of people` : "Nobody"}
+                {p ? t("{p}% of people", { p }) : t("Nobody")}
               </option>
             ))}
           </select>
         </label>
-        <span className="text-muted">{flow.holdoutPercent ? `They get nothing, always the same people${counts.held ? `: ${int(counts.held)} so far` : ""}. Below you see what both groups spent.` : "Let a share of people get nothing, to see what this flow really adds."}</span>
+        <span className="text-muted">{flow.holdoutPercent
+            ? counts.held
+              ? t("They get nothing, always the same people: {n} so far. Below you see what both groups spent.", { n: int(counts.held) })
+              : t("They get nothing, always the same people. Below you see what both groups spent.")
+            : t("Let a share of people get nothing, to see what this flow really adds.")}</span>
       </div>}
 
       <div className="canvas-dots overflow-x-auto rounded-2xl border border-line px-4 py-8">
-        <ol className="mx-auto flex w-max min-w-full flex-col items-center" aria-label="Steps of the flow">
+        <ol className="mx-auto flex w-max min-w-full flex-col items-center" aria-label={t("Steps of the flow")}>
           <li className="flex w-full justify-center">
             <button type="button" disabled={locked} onClick={() => setTriggerDraft(trigger)} className={`${card} ${locked ? "" : "hover:border-ink/30"}`}>
               <span className="mb-2 inline-flex items-center gap-1.5 rounded-md bg-ink px-1.5 py-0.5 text-xs font-medium text-white">
-                <Zap size={13} /> Start
+                <Zap size={13} /> {t("Start")}
               </span>
-              <p className="font-semibold leading-snug">{describeTrigger(trigger)}</p>
-              <p className="text-xs text-muted">{onceOrAgain(trigger.type)}</p>
+              <p className="font-semibold leading-snug">{describeTrigger(trigger, t)}</p>
+              <p className="text-xs text-muted">{onceOrAgain(t, trigger.type)}</p>
             </button>
           </li>
           {stepList(steps, [])}
@@ -434,7 +474,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
       </div>
 
       {triggerDraft && (
-        <Dialog label="What starts the flow" title="What starts the flow" onClose={close}>
+        <Dialog label={t("What starts the flow")} title={t("What starts the flow")} onClose={close}>
           <form
             className="space-y-3"
             onSubmit={(e) => {
@@ -443,14 +483,14 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
             }}
           >
             <TriggerFields value={triggerDraft} onChange={setTriggerDraft} tags={tags} fields={fields} />
-            {counts.entered > 0 && <p className="text-xs text-muted">People already in the flow stay in it.</p>}
+            {counts.entered > 0 && <p className="text-xs text-muted">{t("People already in the flow stay in it.")}</p>}
             <Problem text={dialogError} />
             <div className="flex justify-end gap-2">
               <button type="button" className={quiet} onClick={close}>
-                Cancel
+                {t("Cancel")}
               </button>
               <button type="submit" className={primary} disabled={pending}>
-                {pending ? "Saving" : "Save"}
+                {pending ? t("Saving") : t("Save")}
               </button>
             </div>
           </form>
@@ -458,7 +498,15 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
       )}
 
       {editing && (
-        <Dialog label={editing.index === null ? "Add a step" : "Change the step"} title={editing.index === null ? (editing.addr.length ? `Add a step to ${placeName(editing.addr, 0).replace(/, step 1$/, "").toLowerCase()}` : "Add a step") : `${placeName(editing.addr, editing.index)}: ${kinds[editing.draft.type].label}`} onClose={close} wide={editing.draft.type === "check" || editing.draft.type === "split"}>
+        <Dialog
+          label={editing.index === null ? t("Add a step") : t("Change the step")}
+          title={
+            editing.index === null
+              ? editing.addr.length
+                ? t("Add a step to {where}", { where: branchName(t, editing.addr, true) })
+                : t("Add a step")
+              : t("{where}: {kind}", { where: placeName(t, editing.addr, editing.index), kind: t(kinds[editing.draft.type].label) })
+          } onClose={close} wide={editing.draft.type === "check" || editing.draft.type === "split"}>
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -468,7 +516,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
           >
             {editing.index === null && (
               <fieldset>
-                <legend className="mb-1.5 text-[13px] font-medium">What happens</legend>
+                <legend className="mb-1.5 text-[13px] font-medium">{t("What happens")}</legend>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {(Object.keys(kinds) as Kind[]).filter((type) => type !== "split" || editing.addr.length < MAX_DEPTH).map((type) => {
                     const k = kinds[type];
@@ -480,8 +528,8 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
                           <k.icon size={13} />
                         </span>
                         <span>
-                          <span className="block text-[13px] font-semibold">{k.label}</span>
-                          <span className="block text-xs text-muted">{k.about}</span>
+                          <span className="block text-[13px] font-semibold">{t(k.label)}</span>
+                          <span className="block text-xs text-muted">{t(k.about)}</span>
                         </span>
                       </label>
                     );
@@ -494,18 +542,18 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
             <div className="flex flex-wrap items-center justify-between gap-2">
               {editing.index !== null ? (
                 <button type="button" className={`${quiet} text-stamp`} disabled={pending} onClick={() => removeStep(editing.addr, editing.index!)}>
-                  <Trash2 size={14} /> Remove step
+                  <Trash2 size={14} /> {t("Remove step")}
                 </button>
               ) : (
                 <span />
               )}
               <span className="flex gap-2">
                 <button type="button" className={quiet} onClick={close}>
-                  Cancel
+                  {t("Cancel")}
                 </button>
                 {!(editing.index !== null && editing.draft.type === "email") && (
                   <button type="submit" className={primary} disabled={pending}>
-                    {pending ? "Saving" : editing.index === null ? "Add step" : "Save"}
+                    {pending ? t("Saving") : editing.index === null ? t("Add step") : t("Save")}
                   </button>
                 )}
               </span>

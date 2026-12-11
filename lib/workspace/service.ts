@@ -11,6 +11,7 @@ import { poolFor } from "@/db/pools";
 import { user } from "@/db/schema/core";
 import { workspaceMembers, workspaces } from "@/db/schema/workspaces";
 import { getEnv } from "@/lib/env";
+import { m } from "@/lib/i18n/translate";
 import { isRole, type Role } from "@/lib/roles";
 import { baseUrlOf, defaultWorkspace, toWorkspace, type Workspace, type WorkspaceRow } from "./context";
 
@@ -20,15 +21,15 @@ type R<T = object> = ({ ok: true } & T) | { error: string };
 const RESERVED = new Set(["www", "api", "app", "admin", "mail", "smtp", "static", "assets", "default", "status", "help"]);
 
 const input = z.object({
-  name: z.string().trim().min(1, "Give the workspace a name.").max(80, "Keep the name under 80 characters."),
+  name: z.string().trim().min(1, m("Give the workspace a name.")).max(80, m("Keep the name under 80 characters.")),
   slug: z
     .string()
     .trim()
     .toLowerCase()
-    .min(3, "The address needs at least 3 characters.")
-    .max(40, "Keep the address under 40 characters.")
-    .regex(/^[a-z0-9](-?[a-z0-9])*$/, "Use lowercase letters, digits and single dashes, starting and ending with a letter or digit.")
-    .refine((s) => !RESERVED.has(s), "This address is reserved. Choose another."),
+    .min(3, m("The address needs at least 3 characters."))
+    .max(40, m("Keep the address under 40 characters."))
+    .regex(/^[a-z0-9](-?[a-z0-9])*$/, m("Use lowercase letters, digits and single dashes, starting and ending with a letter or digit."))
+    .refine((s) => !RESERVED.has(s), m("This address is reserved. Choose another.")),
 });
 
 /**
@@ -62,12 +63,12 @@ export async function migrateWorkspace(database: string): Promise<void> {
  */
 export async function createWorkspace(by: { id: string }, raw: { name: string; slug: string }): Promise<R<{ workspace: Workspace }>> {
   const parsed = input.safeParse(raw);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? m("Check the fields.") };
   const { name, slug } = parsed.data;
   const database = databaseName(slug);
 
   const [row] = await controlDb.insert(workspaces).values({ name, slug, database, createdBy: by.id }).onConflictDoNothing().returning();
-  if (!row) return { error: "Another workspace already has this address." };
+  if (!row) return { error: m("Another workspace already has this address.") };
   try {
     const exists = await controlDb.execute(sql`select 1 from pg_database where datname = ${database}`);
     // Never take over a database that is already there: it may hold someone else's data.
@@ -81,7 +82,10 @@ export async function createWorkspace(by: { id: string }, raw: { name: string; s
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await controlDb.update(workspaces).set({ status: "failed", error: message.slice(0, 500) }).where(eq(workspaces.id, row.id));
-    return { error: `The workspace could not be made: ${message}` };
+    // Imported here: the worker loads this module, and the translations need a request.
+    const { getT } = await import("@/lib/i18n/server");
+    const t = await getT();
+    return { error: t("The workspace could not be made: {message}", { message }) };
   }
 }
 
@@ -94,7 +98,7 @@ export async function removeFailedWorkspace(id: string): Promise<R> {
     .delete(workspaces)
     .where(and(eq(workspaces.id, id), sql`(${workspaces.status} = 'failed' or (${workspaces.status} = 'creating' and ${workspaces.createdAt} < now() - interval '10 minutes'))`))
     .returning({ id: workspaces.id });
-  return done.length ? { ok: true } : { error: "Only a workspace that failed to be made can be removed." };
+  return done.length ? { ok: true } : { error: m("Only a workspace that failed to be made can be removed.") };
 }
 
 export async function listWorkspaces(): Promise<WorkspaceRow[]> {
@@ -141,8 +145,8 @@ const domainInput = z
   .string()
   .trim()
   .toLowerCase()
-  .max(253, "That domain is too long.")
-  .regex(/^(?!-)([a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}$/, "Enter a domain such as mail.yourshop.com, without https://.");
+  .max(253, m("That domain is too long."))
+  .regex(/^(?!-)([a-z0-9-]{1,63}(?<!-)\.)+[a-z]{2,63}$/, m("Enter a domain such as mail.yourshop.com, without https://."));
 
 /**
  * Where a workspace's own domain must point: its subdomain. That proves which workspace the domain is for,
@@ -165,12 +169,12 @@ export async function setCustomDomain(workspaceId: string, raw: string): Promise
     return { ok: true };
   }
   const parsed = domainInput.safeParse(raw);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Enter a domain." };
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? m("Enter a domain.") };
   const domain = parsed.data;
   const app = new URL(getEnv().APP_URL).hostname;
-  if (domain === app || domain.endsWith(`.${app}`)) return { error: "Use a domain of your own, not one under this app's address." };
+  if (domain === app || domain.endsWith(`.${app}`)) return { error: m("Use a domain of your own, not one under this app's address.") };
   const [row] = await controlDb.select().from(workspaces).where(eq(workspaces.id, workspaceId));
-  if (!row) return { error: "This workspace no longer exists." };
+  if (!row) return { error: m("This workspace no longer exists.") };
   if (row.customDomain === domain) return { ok: true };
   const done = await controlDb
     .update(workspaces)
@@ -181,8 +185,8 @@ export async function setCustomDomain(workspaceId: string, raw: string): Promise
       if (e.code === "23505" || e.cause?.code === "23505") return "taken" as const;
       throw e;
     });
-  if (done === "taken") return { error: "Another workspace already uses this domain." };
-  return done.length ? { ok: true } : { error: "This workspace no longer exists." };
+  if (done === "taken") return { error: m("Another workspace already uses this domain.") };
+  return done.length ? { ok: true } : { error: m("This workspace no longer exists.") };
 }
 
 /** A domain that was in use goes on the list of former ones, so links already sent through it keep opening. */

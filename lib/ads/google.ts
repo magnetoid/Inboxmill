@@ -6,6 +6,7 @@ import { callJson, ServiceError } from "@/lib/connectors/http";
 import type { ConnectorDef } from "@/lib/connectors/types";
 import { googleHash } from "./hash";
 import type { AdsClient, Done } from "./types";
+import { m } from "@/lib/i18n/translate";
 
 export const googleBase = () => (process.env.GOOGLE_DATAMANAGER_API_BASE ?? "https://datamanager.googleapis.com/v1").replace(/\/+$/, "");
 const tokenUrl = () => process.env.GOOGLE_OAUTH_TOKEN_URL ?? "https://oauth2.googleapis.com/token";
@@ -28,7 +29,7 @@ export function readKey(secret: string): Key | string {
     return "Paste the whole service account key file: it is JSON and starts with {.";
   }
   const { client_email, private_key, type } = (k ?? {}) as Record<string, unknown>;
-  if (type !== "service_account" || typeof client_email !== "string" || typeof private_key !== "string" || !private_key.includes("PRIVATE KEY")) return "That is not a service account key. In Google Cloud, make a key of type JSON for a service account.";
+  if (type !== "service_account" || typeof client_email !== "string" || typeof private_key !== "string" || !private_key.includes("PRIVATE KEY")) return m("That is not a service account key. In Google Cloud, make a key of type JSON for a service account.");
   return { client_email, private_key };
 }
 
@@ -43,7 +44,7 @@ async function token(key: Key): Promise<string> {
   try {
     signature = b64(createSign("RSA-SHA256").update(`${head}.${claims}`).sign(key.private_key));
   } catch {
-    throw new ServiceError("The service account key could not be used. Make a new JSON key and paste it again.");
+    throw new ServiceError(m("The service account key could not be used. Make a new JSON key and paste it again."));
   }
   try {
     const u = new URL(tokenUrl());
@@ -55,11 +56,11 @@ async function token(key: Key): Promise<string> {
       redirect: "error",
     });
     const data = (await res.json().catch(() => null)) as { access_token?: string } | null;
-    if (!res.ok || typeof data?.access_token !== "string") throw new ServiceError("Google refused the service account key. Check that it was not deleted, and that the Data Manager API is turned on in its project.", res.status, data);
+    if (!res.ok || typeof data?.access_token !== "string") throw new ServiceError(m("Google refused the service account key. Check that it was not deleted, and that the Data Manager API is turned on in its project."), res.status, data);
     return data.access_token;
   } catch (e) {
     if (e instanceof ServiceError) throw e;
-    throw new ServiceError("Could not reach Google.");
+    throw new ServiceError(m("Could not reach Google."));
   }
 }
 
@@ -67,7 +68,7 @@ async function token(key: Key): Promise<string> {
 export function googleWords(e: ServiceError, email: string): string {
   const g = (e.body as { error?: { message?: string; status?: string } } | null)?.error;
   if (e.status === 401 || e.status === 403 || g?.status === "PERMISSION_DENIED") return `Google refused access. Add ${email} as a user on the Google Ads account, with Standard access.`;
-  if (e.status === 429) return "Google is busy. Inboxmill tries again later.";
+  if (e.status === 429) return m("Google is busy. Inboxmill tries again later.");
   const why = typeof g?.message === "string" ? g.message.trim().slice(0, 300) : "";
   return why && e.status !== null && e.status < 500 ? `Google: ${why}` : e.message;
 }
@@ -126,7 +127,7 @@ export function googleClient(customer: string, secret: string): AdsClient {
         json: { displayName: name, description: `Kept in step by Inboxmill (${marker}).`, ingestedUserListInfo: { uploadKeyTypes: ["CONTACT_ID"], contactIdInfo: { dataSourceType: "DATA_SOURCE_TYPE_FIRST_PARTY" } } },
       });
       const id = r.id ?? r.name?.split("/").pop();
-      if (!id) throw new ServiceError("Google did not say which list it made.");
+      if (!id) throw new ServiceError(m("Google did not say which list it made."));
       return String(id);
     },
     add: (listId, hashes, done) => send("ingest", listId, hashes, done),
@@ -148,21 +149,21 @@ export const googleAds: ConnectorDef = {
   id: "google_ads",
   kind: "ads_google",
   label: "Google Ads",
-  group: "Ads audiences",
-  detail: "Send saved filters to a Google Ads account as Customer Match lists",
+  group: m("Ads audiences"),
+  detail: m("Send saved filters to a Google Ads account as Customer Match lists"),
   fields: [
-    { name: "customer_id", label: "Google Ads customer ID", placeholder: "123-456-7890", help: "At the top of Google Ads, beside the account name." },
+    { name: "customer_id", label: m("Google Ads customer ID"), placeholder: "123-456-7890", help: m("At the top of Google Ads, beside the account name.") },
     {
       name: "key",
-      label: "Service account key (JSON)",
+      label: m("Service account key (JSON)"),
       secret: true,
       max: 6000,
-      help: "In Google Cloud, turn on the Data Manager API, make a service account and a JSON key for it, and add the service account's email as a user on the Google Ads account. Inboxmill sends only hashed emails.",
+      help: m("In Google Cloud, turn on the Data Manager API, make a service account and a JSON key for it, and add the service account's email as a user on the Google Ads account. Inboxmill sends only hashed emails."),
     },
   ],
   async verify(config, secret) {
     const customer = googleCustomer(config.customer_id ?? "");
-    if (!customer) return { ok: false, error: "A Google Ads customer ID has ten digits, like 123-456-7890." };
+    if (!customer) return { ok: false, error: m("A Google Ads customer ID has ten digits, like 123-456-7890.") };
     const key = readKey(secret);
     if (typeof key === "string") return { ok: false, error: key };
     try {

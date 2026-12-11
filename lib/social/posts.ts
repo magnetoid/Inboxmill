@@ -5,8 +5,12 @@ import { agentKeys, approvals, socialAccounts, socialPosts, socialPostTargets } 
 import { approve, decline, openApproval, requestApproval, withdraw, type Approval } from "@/lib/approvals";
 import type { Actor } from "@/lib/audit";
 import { getMediaList, type Media } from "@/lib/media/service";
+import { m, makeT, type T } from "@/lib/i18n/translate";
 import { enqueue, JOBS } from "@/lib/queue";
 import { platformLabel, problems } from "./platforms";
+
+/** The reader's language. Loaded only when needed: the worker, which never needs it, cannot load server-only code. */
+const readerT = async () => (await import("@/lib/i18n/server")).getT();
 
 export const APPROVAL = "social_post";
 export type SocialPost = typeof socialPosts.$inferSelect;
@@ -14,8 +18,8 @@ export type SocialTarget = typeof socialPostTargets.$inferSelect & { account: ty
 export type FullPost = SocialPost & { targets: SocialTarget[]; media: Media[] };
 export type R = { ok: true } | { ok: false; error: string };
 
-export const DRAFT_ONLY = "Only a draft can be changed.";
-export const GONE = "This post no longer exists.";
+export const DRAFT_ONLY = m("Only a draft can be changed.");
+export const GONE = m("This post no longer exists.");
 
 export const postInput = z.object({
   text: z.string().max(70_000).default(""),
@@ -60,7 +64,7 @@ async function writeTargets(tx: Tx, postId: string, targets: { accountId: string
   await tx.delete(socialPostTargets).where(eq(socialPostTargets.postId, postId));
   const ids = [...new Set(targets.map((t) => t.accountId))];
   const known = ids.length ? await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(and(inArray(socialAccounts.id, ids), eq(socialAccounts.hidden, false), sql`${socialAccounts.status} <> 'gone'`)) : [];
-  if (known.length !== ids.length) throw new Error("A channel of this post is no longer connected.");
+  if (known.length !== ids.length) throw new Error(m("A channel of this post is no longer connected."));
   if (ids.length) await tx.insert(socialPostTargets).values(ids.map((accountId) => ({ postId, accountId, textOverride: targets.find((t) => t.accountId === accountId)!.textOverride?.trim() || null })));
 }
 
@@ -91,15 +95,19 @@ export async function updatePost(id: string, raw: PostInput, stamp: Date = new D
 
 export async function deletePost(id: string): Promise<R> {
   const rows = await db.delete(socialPosts).where(and(eq(socialPosts.id, id), eq(socialPosts.status, "draft"))).returning({ id: socialPosts.id });
-  return rows.length ? { ok: true } : { ok: false, error: "Only a draft can be deleted." };
+  return rows.length ? { ok: true } : { ok: false, error: m("Only a draft can be deleted.") };
 }
 
-export function postProblems(p: FullPost): string[] {
-  const out = problems({ text: p.text, link: p.link, options: p.options, media: p.media, targets: p.targets.map((t) => ({ platform: t.account.platform, textOverride: t.textOverride })) });
-  if (p.media.length !== p.mediaIds.length) out.push("A file of this post was deleted. Choose another.");
-  for (const t of p.targets) {
-    if (t.account.status === "gone" || t.account.hidden) out.push(`${platformLabel(t.account.platform)} (${t.account.name}) is no longer connected.`);
-    else if (t.account.status === "reconnect") out.push(`${platformLabel(t.account.platform)} (${t.account.name}) wants a new login. Connect it again.`);
+const english = makeT("en", {});
+
+/** What stops the post. `t` gives it in the reader's language; agents get English. */
+export function postProblems(p: FullPost, t: T = english): string[] {
+  const out = problems({ text: p.text, link: p.link, options: p.options, media: p.media, targets: p.targets.map((x) => ({ platform: x.account.platform, textOverride: x.textOverride })) }, t);
+  if (p.media.length !== p.mediaIds.length) out.push(t("A file of this post was deleted. Choose another."));
+  for (const x of p.targets) {
+    const values = { platform: platformLabel(x.account.platform), name: x.account.name };
+    if (x.account.status === "gone" || x.account.hidden) out.push(t("{platform} ({name}) is no longer connected.", values));
+    else if (x.account.status === "reconnect") out.push(t("{platform} ({name}) wants a new login. Connect it again.", values));
   }
   return out;
 }
@@ -109,7 +117,7 @@ const kick = () => enqueue(JOBS.socialPublish, {}, { singletonKey: "round" }).ca
 /** Sends the post on its way: at its time, or at once when it has none. It must still be in state `from`, and unchanged since `version`. */
 async function release(id: string, from: string, at: Date | null, version: Date): Promise<R> {
   const rows = await db.update(socialPosts).set({ status: "scheduled", scheduledAt: at ?? new Date(), declineReason: null }).where(and(eq(socialPosts.id, id), eq(socialPosts.status, from), eq(socialPosts.updatedAt, version))).returning({ at: socialPosts.scheduledAt });
-  if (!rows.length) return { ok: false, error: "This post changed in the meantime. Look at it again." };
+  if (!rows.length) return { ok: false, error: m("This post changed in the meantime. Look at it again.") };
   if (rows[0].at!.getTime() <= Date.now()) await kick();
   return { ok: true };
 }
@@ -118,16 +126,16 @@ async function release(id: string, from: string, at: Date | null, version: Date)
 export async function schedulePost(id: string, at: Date | null, version?: Date): Promise<R> {
   const p = await getPost(id);
   if (!p) return { ok: false, error: GONE };
-  const [first] = postProblems(p);
+  const [first] = postProblems(p, await readerT());
   if (first) return { ok: false, error: first };
-  if (at && at.getTime() < Date.now() - 60_000) return { ok: false, error: "That time has passed. Choose a later one." };
+  if (at && at.getTime() < Date.now() - 60_000) return { ok: false, error: m("That time has passed. Choose a later one.") };
   return release(id, "draft", at, version ?? p.updatedAt);
 }
 
 /** Back to a draft, as long as nothing has gone out. */
 export async function unschedulePost(id: string): Promise<R> {
   const rows = await db.update(socialPosts).set({ status: "draft" }).where(and(eq(socialPosts.id, id), eq(socialPosts.status, "scheduled"))).returning({ id: socialPosts.id });
-  return rows.length ? { ok: true } : { ok: false, error: "It is too late: this post is already on its way." };
+  return rows.length ? { ok: true } : { ok: false, error: m("It is too late: this post is already on its way.") };
 }
 
 /** What the owner approves: everything that decides what people will see, where and when. */
@@ -164,8 +172,8 @@ export async function requestPost(id: string, keyId: string, note?: string): Pro
 
 export async function approvePost(id: string, seenHash: string, actor: Actor): Promise<R> {
   const [p, a] = await Promise.all([getPost(id), openApproval(APPROVAL, id)]);
-  if (!p || !a) return { ok: false, error: "This request is no longer waiting." };
-  const [first] = postProblems(p);
+  if (!p || !a) return { ok: false, error: m("This request is no longer waiting.") };
+  const [first] = postProblems(p, await readerT());
   if (first) return { ok: false, error: first };
   return approve(a.id, { seenHash, current: snapshot(p), actor, apply: () => release(id, "awaiting_approval", p.scheduledAt, p.updatedAt) });
 }
@@ -175,14 +183,14 @@ const backToDraft = (id: string, reason: string | null) => db.update(socialPosts
 export async function declinePost(id: string, reason: string, actor: Actor): Promise<R> {
   const a = await openApproval(APPROVAL, id);
   const done: Approval | null = a && (await decline(a.id, reason, actor));
-  if (!done) return { ok: false, error: "This request is no longer waiting." };
+  if (!done) return { ok: false, error: m("This request is no longer waiting.") };
   await backToDraft(id, done.reason);
   return { ok: true };
 }
 
 export async function withdrawPost(id: string, keyId: string): Promise<R> {
   const a = await openApproval(APPROVAL, id);
-  if (!a || !(await withdraw(a.id, keyId))) return { ok: false, error: "You have no request waiting for this post." };
+  if (!a || !(await withdraw(a.id, keyId))) return { ok: false, error: m("You have no request waiting for this post.") };
   await backToDraft(id, null);
   return { ok: true };
 }
@@ -200,7 +208,7 @@ export async function recoverApprovals(): Promise<void> {
 export async function draftsOfRevokedKey(keyId: string, tx: Tx): Promise<void> {
   await tx
     .update(socialPosts)
-    .set({ status: "draft", declineReason: "The key that asked for this was revoked." })
+    .set({ status: "draft", declineReason: m("The key that asked for this was revoked.") })
     .where(and(eq(socialPosts.status, "awaiting_approval"), inArray(socialPosts.id, tx.select({ id: approvals.subjectId }).from(approvals).where(and(eq(approvals.kind, APPROVAL), eq(approvals.requestedByKeyId, keyId), eq(approvals.status, "pending"))))));
 }
 
@@ -215,7 +223,7 @@ export async function retryTarget(targetId: string): Promise<R> {
     if (t) await tx.update(socialPosts).set({ status: "publishing" }).where(eq(socialPosts.id, t.postId));
     return !!t;
   });
-  if (!ok) return { ok: false, error: "There is nothing to try again." };
+  if (!ok) return { ok: false, error: m("There is nothing to try again.") };
   await kick();
   return { ok: true };
 }

@@ -1,4 +1,5 @@
 // Holding a share of people back, and what the difference in their orders says about a campaign or a flow.
+import { m } from "@/lib/i18n/translate";
 import { eq, sql, type SQL } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { campaignHoldouts, campaigns, flows } from "@/db/schema";
@@ -6,7 +7,7 @@ import { getShop } from "@/lib/shop/connection";
 import { COUNTED } from "@/lib/shop/link";
 import { heldOf } from "./holdout-types";
 
-export const HOLDOUT_INVALID = "Hold back between 0 and 50% of people.";
+export const HOLDOUT_INVALID = m("Hold back between 0 and 50% of people.");
 export const isHoldout = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 0 && (n as number) <= 50;
 
 /**

@@ -5,14 +5,17 @@ import { asc, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { janusMessages } from "@/db/schema";
 import { readSetting, writeSetting } from "@/lib/channels/settings";
+import { getT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 import { janusCredentials } from "./settings";
 
 export type JanusMessage = { id: string; role: "you" | "janus"; text: string; error: boolean; at: Date };
 
-/** Added to a reply that ended before Janus said it was finished. */
 /** Shown when Janus ends a reply without a word. A Janus with no model set up does exactly that. */
-export const NO_WORDS = "Janus finished without saying anything. This usually means Janus has no model set up, or its model key is not accepted. Check Janus's own settings and its log.";
-export const CUT_OFF = "\n\n(The reply stopped before it finished.)";
+export const NO_WORDS = m("Janus finished without saying anything. This usually means Janus has no model set up, or its model key is not accepted. Check Janus's own settings and its log.");
+const STOPPED = m("(The reply stopped before it finished.)");
+/** Added to a reply that ended before Janus said it was finished. */
+export const CUT_OFF = `\n\n${STOPPED}`;
 const MAX_TEXT = 20_000;
 const SHOWN = 200;
 
@@ -82,11 +85,15 @@ const refuse = (status: number, error: string) => Response.json({ error }, { sta
 
 /** Sends one message to Janus. The answer is a text stream for the browser, or JSON `{ error }` with a plain sentence. */
 export async function askJanus(raw: string): Promise<Response> {
+  // Only Inboxmill's own words are in the owner's language. What Janus says, and what it is told, is left as it is.
+  const t = await getT();
+  const noWords = t(NO_WORDS);
+  const cutOff = `\n\n${t(STOPPED)}`;
   const text = String(raw ?? "").trim();
-  if (!text) return refuse(400, "Type a message first.");
-  if (text.length > MAX_TEXT) return refuse(400, "That message is too long. Keep it under 20,000 characters.");
+  if (!text) return refuse(400, t("Type a message first."));
+  if (text.length > MAX_TEXT) return refuse(400, t("That message is too long. Keep it under 20,000 characters."));
   const janus = await janusCredentials();
-  if (!janus) return refuse(503, "Janus is not connected yet. Connect it in Settings.");
+  if (!janus) return refuse(503, t("Janus is not connected yet. Connect it in Settings."));
 
   const session = await sessionId();
   await db.insert(janusMessages).values({ sessionId: session, role: "you", text });
@@ -104,18 +111,18 @@ export async function askJanus(raw: string): Promise<Response> {
       body: JSON.stringify({ model: "janus-agent", stream: true, messages: [{ role: "system", content: INSTRUCTIONS }, { role: "user", content: text }] }),
     });
   } catch {
-    return fail(`Janus can't be reached at ${janus.url}. Check that it is running.`);
+    return fail(t("Janus can't be reached at {url}. Check that it is running.", { url: janus.url }));
   }
-  if (answer.status === 401 || answer.status === 403) return fail("Janus did not accept the key. Check the key in Settings.");
+  if (answer.status === 401 || answer.status === 403) return fail(t("Janus did not accept the key. Check the key in Settings."));
   if (!answer.ok || !answer.body) {
-    let message = answer.statusText || "no reason given";
+    let message = answer.statusText || t("no reason given");
     try {
       const body = await answer.json();
       if (typeof body?.error?.message === "string") message = body.error.message.slice(0, 300);
     } catch {
       // Keep the status text.
     }
-    return fail(`Janus refused the request (${answer.status}): ${message}`);
+    return fail(t("Janus refused the request ({status}): {message}", { status: answer.status, message }));
   }
 
   const replies = replyText(answer.body);
@@ -125,8 +132,8 @@ export async function askJanus(raw: string): Promise<Response> {
   const finish = async (complete: boolean) => {
     if (saved) return;
     saved = true;
-    if (!complete) whole += CUT_OFF;
-    await save(whole, whole === NO_WORDS);
+    if (!complete) whole += cutOff;
+    await save(whole, whole === noWords);
   };
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -139,14 +146,14 @@ export async function askJanus(raw: string): Promise<Response> {
           if (piece) controller.enqueue(encoder.encode(piece));
           return;
         }
-        if (!next.value) controller.enqueue(encoder.encode(CUT_OFF));
+        if (!next.value) controller.enqueue(encoder.encode(cutOff));
         else if (!whole.trim()) {
-          whole = NO_WORDS;
-          controller.enqueue(encoder.encode(NO_WORDS));
+          whole = noWords;
+          controller.enqueue(encoder.encode(noWords));
         }
         await finish(next.value);
       } catch {
-        controller.enqueue(encoder.encode(CUT_OFF));
+        controller.enqueue(encoder.encode(cutOff));
         await finish(false);
       }
       controller.close();

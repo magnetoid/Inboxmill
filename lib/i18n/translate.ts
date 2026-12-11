@@ -1,0 +1,70 @@
+// Turns an English sentence into the reader's language. The English is the key: what has no translation stays English.
+import { createElement, Fragment, type ReactNode } from "react";
+import { IntlMessageFormat } from "intl-messageformat";
+import { INTL_LOCALE, type Locale } from "./locales";
+
+export type Catalog = Record<string, string>;
+export type Values = Record<string, string | number | Date | null | undefined>;
+type RichValues = Record<string, string | number | Date | null | undefined | ((chunks: ReactNode[]) => ReactNode)>;
+
+/**
+ * Marks text that is written in one place and shown in another (a constant, a reason saved in the database, an error a lib
+ * function returns), so the checker finds it. It changes nothing: show it with `t(text)`.
+ */
+export const m = <T extends string>(english: T): T => english;
+
+export type T = {
+  (english: string, values?: Values): string;
+  /** For sentences with parts in tags: `t.rich("Read <a>the guide</a>.", { a: (c) => <a href="…">{c}</a> })`. */
+  rich(english: string, values?: RichValues): ReactNode;
+  locale: Locale;
+};
+
+const compiled = new Map<string, IntlMessageFormat | null>();
+function format(locale: Locale, text: string): IntlMessageFormat | null {
+  const key = `${locale}\u0000${text}`;
+  let f = compiled.get(key);
+  if (f === undefined) {
+    try {
+      f = new IntlMessageFormat(text, INTL_LOCALE[locale], undefined, { ignoreTag: false });
+    } catch {
+      f = null;
+    }
+    if (compiled.size > 20_000) compiled.clear();
+    compiled.set(key, f);
+  }
+  return f;
+}
+
+/** True when the text holds no placeholder, plural or tag, so it can be shown as it is. */
+const plain = (text: string) => !/[{<]/.test(text);
+
+export function makeT(locale: Locale, catalog: Catalog): T {
+  const pick = (english: string) => (locale === "en" ? english : (catalog[english] ?? english));
+  const t = ((english: string, values?: Values) => {
+    const text = pick(english);
+    if (!values && plain(text)) return text;
+    // Text already translated, or not a message at all, comes back as it was.
+    const f = format(locale, text) ?? (text !== english ? format("en", english) : null);
+    if (!f) return text;
+    try {
+      const out = f.format(values ?? {});
+      return Array.isArray(out) ? out.join("") : String(out);
+    } catch {
+      return text;
+    }
+  }) as T;
+  t.rich = (english, values) => {
+    const text = pick(english);
+    const f = format(locale, text);
+    if (!f) return text;
+    try {
+      const out = f.format<ReactNode>(values as Record<string, ReactNode>);
+      return Array.isArray(out) ? createElement(Fragment, null, ...out.map((part, i) => createElement(Fragment, { key: i }, part))) : out;
+    } catch {
+      return text;
+    }
+  };
+  t.locale = locale;
+  return t;
+}

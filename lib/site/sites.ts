@@ -2,6 +2,7 @@ import { currentWorkspace } from "@/lib/workspace/context";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sites } from "@/db/schema";
+import { m } from "@/lib/i18n/translate";
 
 /** The host (with port, if any) of an address the owner typed, or null if it is not a web address. */
 export function hostOf(input: string): string | null {
@@ -33,8 +34,8 @@ export async function listSites(): Promise<string[]> {
 
 export async function addSite(input: string): Promise<{ ok: true; host: string } | { ok: false; error: string }> {
   const host = hostOf(String(input ?? ""));
-  if (!host) return { ok: false, error: "Enter your shop's address, for example shop.example.com." };
-  if ((await listSites()).length >= 20 && !(await listSites()).includes(host)) return { ok: false, error: "You can name at most 20 sites." };
+  if (!host) return { ok: false, error: m("Enter your shop's address, for example shop.example.com.") };
+  if ((await listSites()).length >= 20 && !(await listSites()).includes(host)) return { ok: false, error: m("You can name at most 20 sites.") };
   await db.insert(sites).values({ host }).onConflictDoNothing();
   cache.clear();
   return { ok: true, host };

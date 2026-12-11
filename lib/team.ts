@@ -10,6 +10,8 @@ import { recordAudit } from "./audit";
 import { getActiveProvider } from "./providers";
 import { publicUrl } from "./public-ref";
 import { GIVABLE, isRole, ROLE_LABEL, type GivableRole, type Role } from "./roles";
+import { isLocale } from "./i18n/locales";
+import { m, makeT, type T } from "./i18n/translate";
 
 export type Member = { id: string; name: string; email: string; role: Role; createdAt: Date };
 export type PendingInvitation = { id: string; email: string; role: GivableRole; expiresAt: Date; createdAt: Date; invitedBy: string | null };
@@ -19,8 +21,8 @@ type R<T = object> = ({ ok: true } & T) | { error: string };
 const INVITE_DAYS = 7;
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 const inviteInput = z.object({
-  email: z.string().trim().toLowerCase().email("Enter a valid email address."),
-  role: z.enum(GIVABLE, { message: "Choose a role." }),
+  email: z.string().trim().toLowerCase().email(m("Enter a valid email address.")),
+  role: z.enum(GIVABLE, { message: m("Choose a role.") }),
 });
 
 /** Invitations to `ws`. Like accounts, they are kept in the control database. */
@@ -62,11 +64,11 @@ export async function listInvitations(): Promise<PendingInvitation[]> {
  */
 export async function invite(by: Actor, raw: { email: string; role: string }): Promise<R<{ link: string; emailed: boolean }>> {
   const parsed = inviteInput.safeParse(raw);
-  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the fields." };
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? m("Check the fields.") };
   const { email, role } = parsed.data;
   const ws = await currentWorkspace();
-  const [existing] = await controlDb.select({ id: user.id }).from(user).where(eq(user.email, email));
-  if (existing && (await roleIn(ws, existing.id))) return { error: "This person is already in this workspace." };
+  const [existing] = await controlDb.select({ id: user.id, locale: user.locale }).from(user).where(eq(user.email, email));
+  if (existing && (await roleIn(ws, existing.id))) return { error: m("This person is already in this workspace.") };
 
   const token = randomBytes(32).toString("base64url");
   await controlDb.transaction(async (tx) => {
@@ -77,20 +79,29 @@ export async function invite(by: Actor, raw: { email: string; role: string }): P
   await recordAudit({ kind: "user", id: by.id }, "member.invited", email, `Invited ${email} as ${ROLE_LABEL[role]}`);
 
   const link = await publicUrl(`/invite/${token}`);
-  const emailed = await sendInvitation(email, role, link, ws.id ? ws.name : null, !!existing).catch(() => false);
+  // In the language the invited person chose, if they have an account and chose one; else in the inviter's.
+  const { catalogFor, getLocale } = await import("./i18n/server");
+  const locale = isLocale(existing?.locale) ? existing.locale : await getLocale();
+  const emailed = await sendInvitation(email, role, link, ws.id ? ws.name : null, !!existing, makeT(locale, catalogFor(locale))).catch(() => false);
   return { ok: true, link, emailed };
 }
 
-async function sendInvitation(to: string, role: GivableRole, link: string, workspace: string | null, hasAccount: boolean): Promise<boolean> {
+async function sendInvitation(to: string, role: GivableRole, link: string, workspace: string | null, hasAccount: boolean, t: T): Promise<boolean> {
   const active = await getActiveProvider();
   if (!active) return false;
-  const where = workspace ? `the ${workspace} workspace on Inboxmill` : "Inboxmill";
-  const act = hasAccount ? "Join" : "Make your account";
+  const days = INVITE_DAYS;
+  const invited = workspace
+    ? t("You are invited to the {workspace} workspace on Inboxmill as {role, select, admin {admin} editor {editor} other {viewer}}.", { workspace, role })
+    : t("You are invited to Inboxmill as {role, select, admin {admin} editor {editor} other {viewer}}.", { role });
+  const act = hasAccount ? t("Join") : t("Make your account");
+  const within = hasAccount
+    ? t("Join here within {days, plural, one {# day} other {# days}}:", { days })
+    : t("Make your account here within {days, plural, one {# day} other {# days}}:", { days });
   const r = await active.provider.send({
     to,
-    subject: workspace ? `You are invited to ${workspace} on Inboxmill` : "You are invited to Inboxmill",
-    html: `<p>You are invited to ${where} as ${ROLE_LABEL[role].toLowerCase()}.</p><p><a href="${link}">${act}</a>. The link works for ${INVITE_DAYS} days.</p>`,
-    text: `You are invited to ${where} as ${ROLE_LABEL[role].toLowerCase()}.\n\n${act} here within ${INVITE_DAYS} days:\n${link}`,
+    subject: workspace ? t("You are invited to {workspace} on Inboxmill", { workspace }) : t("You are invited to Inboxmill"),
+    html: `<p>${invited}</p><p><a href="${link}">${act}</a>. ${t("The link works for {days, plural, one {# day} other {# days}}.", { days })}</p>`,
+    text: `${invited}\n\n${within}\n${link}`,
     headers: {},
   });
   return r.ok;
@@ -117,14 +128,14 @@ export async function revokeInvitation(by: Actor, id: string): Promise<void> {
 
 /** Why `by` may not change `target`, or null when they may. */
 function refuse(by: Actor, target: { id: string; role: Role } | undefined): string | null {
-  if (!target) return "This person no longer has an account.";
-  if (target.id === by.id) return "You cannot change your own account here.";
-  if (target.role === "owner") return "Nobody can change or remove the owner.";
+  if (!target) return m("This person no longer has an account.");
+  if (target.id === by.id) return m("You cannot change your own account here.");
+  if (target.role === "owner") return m("Nobody can change or remove the owner.");
   return null;
 }
 
 export async function setRole(by: Actor, memberId: string, role: string): Promise<R> {
-  if (!(GIVABLE as readonly string[]).includes(role)) return { error: "Choose admin, editor or viewer." };
+  if (!(GIVABLE as readonly string[]).includes(role)) return { error: m("Choose admin, editor or viewer.") };
   const target = (await listMembers()).find((m) => m.id === memberId);
   const no = refuse(by, target);
   if (no) return { error: no };
@@ -137,7 +148,7 @@ export async function setRole(by: Actor, memberId: string, role: string): Promis
         .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.userId, memberId), sql`${workspaceMembers.role} <> 'owner'`))
         .returning({ id: workspaceMembers.userId })
     : await controlDb.update(user).set({ role, updatedAt: new Date() }).where(and(eq(user.id, memberId), sql`${user.role} <> 'owner'`)).returning({ id: user.id });
-  if (!done.length) return { error: "Nobody can change or remove the owner." };
+  if (!done.length) return { error: m("Nobody can change or remove the owner.") };
   // Someone who may no longer invite should not keep links that make admins.
   if (role !== "admin") await withdrawInvitationsBy(memberId);
   await recordAudit({ kind: "user", id: by.id }, "member.role", memberId, `${target!.email} is now ${ROLE_LABEL[role as GivableRole]}`);
@@ -160,7 +171,7 @@ export async function removeMember(by: Actor, memberId: string): Promise<R> {
         .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.userId, memberId), sql`${workspaceMembers.role} <> 'owner'`))
         .returning({ id: workspaceMembers.userId })
     : await controlDb.update(user).set({ role: NO_ROLE, updatedAt: new Date() }).where(and(eq(user.id, memberId), sql`${user.role} <> 'owner'`)).returning({ id: user.id });
-  if (!done.length) return { error: "Nobody can change or remove the owner." };
+  if (!done.length) return { error: m("Nobody can change or remove the owner.") };
   await controlDb.delete(user).where(
     and(
       eq(user.id, memberId),
@@ -189,6 +200,7 @@ export type ActivityRow = { id: string; at: Date; who: string; action: string; s
 
 /** The latest entries of the activity log, with a readable name for each actor. */
 export async function activity(limit = 200): Promise<ActivityRow[]> {
+  const t = await (await import("./i18n/server")).getT();
   const rows = await db
     .select({
       id: auditLog.id,
@@ -211,6 +223,6 @@ export async function activity(limit = 200): Promise<ActivityRow[]> {
     at: r.at,
     action: r.action,
     summary: r.summary,
-    who: r.kind === "user" ? (r.actorId && names.get(r.actorId)) || "A removed person" : r.kind === "agent" ? (r.key ? `Agent key "${r.key}"` : "An agent key") : "Inboxmill",
+    who: r.kind === "user" ? (r.actorId && names.get(r.actorId)) || t("A removed person") : r.kind === "agent" ? (r.key ? t("Agent key \"{name}\"", { name: r.key }) : t("An agent key")) : "Inboxmill",
   }));
 }

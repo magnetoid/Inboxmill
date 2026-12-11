@@ -4,6 +4,7 @@ import { settings } from "@/db/schema";
 import { getConnection, removeConnection, saveConnection, secretOf, type Connection } from "@/lib/connectors/store";
 import { normalizePhone, type TextChannel } from "./consent";
 import { sendText } from "./twilio";
+import { m } from "@/lib/i18n/translate";
 
 export async function readSetting<T>(key: string): Promise<T | null> {
   const [r] = await db.select().from(settings).where(eq(settings.key, key));
@@ -30,18 +31,18 @@ export async function textCredentials(): Promise<(TextSettings & { authToken: st
 /** Saves the Twilio account. An empty token keeps the saved one. */
 export async function saveTextSettings(input: { accountSid: string; authToken: string; smsFrom: string; whatsappFrom: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   const accountSid = String(input.accountSid ?? "").trim();
-  if (!/^AC[0-9a-zA-Z]{20,40}$/.test(accountSid)) return { ok: false, error: "Enter the Account SID from your Twilio console. It starts with AC." };
-  const from = (raw: string, what: string) => {
+  if (!/^AC[0-9a-zA-Z]{20,40}$/.test(accountSid)) return { ok: false, error: m("Enter the Account SID from your Twilio console. It starts with AC.") };
+  const from = (raw: string, error: string) => {
     if (!String(raw ?? "").trim()) return { ok: true as const, value: "" };
     const p = normalizePhone(raw);
-    return p ? { ok: true as const, value: p } : { ok: false as const, error: `Enter the ${what} sender number with its country code, for example +15005550006.` };
+    return p ? { ok: true as const, value: p } : { ok: false as const, error };
   };
-  const sms = from(input.smsFrom, "SMS");
+  const sms = from(input.smsFrom, m("Enter the SMS sender number with its country code, for example +15005550006."));
   if (!sms.ok) return sms;
-  const wa = from(input.whatsappFrom, "WhatsApp");
+  const wa = from(input.whatsappFrom, m("Enter the WhatsApp sender number with its country code, for example +15005550006."));
   if (!wa.ok) return wa;
   const plain = String(input.authToken ?? "").trim();
-  if (!plain && !(await getConnection("text"))) return { ok: false, error: "Enter the auth token." };
+  if (!plain && !(await getConnection("text"))) return { ok: false, error: m("Enter the auth token.") };
   await saveConnection({ kind: "text", connector: "twilio", config: { accountSid, smsFrom: sms.value, whatsappFrom: wa.value }, secret: plain || null });
   return { ok: true };
 }
@@ -55,11 +56,14 @@ export async function removeTextSettings(): Promise<void> {
 /** One message to a number the owner typed, to prove the account works. */
 export async function sendTestText(channel: TextChannel, to: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const creds = await textCredentials();
-  if (!creds) return { ok: false, error: "Connect Twilio first." };
+  if (!creds) return { ok: false, error: m("Connect Twilio first.") };
   const phone = normalizePhone(to);
-  if (!phone) return { ok: false, error: "Enter the number with its country code, for example +353 86 123 4567." };
-  if (!(channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: channel === "sms" ? "Enter an SMS sender number first." : "Enter a WhatsApp sender number first." };
-  const r = await sendText(creds, channel, phone, "This is a test message from Inboxmill.");
+  if (!phone) return { ok: false, error: m("Enter the number with its country code, for example +353 86 123 4567.") };
+  if (!(channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: channel === "sms" ? m("Enter an SMS sender number first.") : m("Enter a WhatsApp sender number first.") };
+  // Imported here: the worker loads this module, and the translations need a request.
+  const { getT } = await import("@/lib/i18n/server");
+  const t = await getT();
+  const r = await sendText(creds, channel, phone, t("This is a test message from Inboxmill."));
   return r.ok ? { ok: true } : { ok: false, error: r.error };
 }
 
@@ -71,7 +75,7 @@ export async function setQuietZone(timeZone: string): Promise<{ ok: true } | { o
   try {
     new Intl.DateTimeFormat("en", { timeZone }).format();
   } catch {
-    return { ok: false, error: "That is not a time zone." };
+    return { ok: false, error: m("That is not a time zone.") };
   }
   await writeSetting("quiet", { timeZone });
   return { ok: true };

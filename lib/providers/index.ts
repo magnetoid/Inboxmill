@@ -7,6 +7,7 @@ import { createResendProvider } from "./resend";
 import { createMailgunProvider } from "./mailgun";
 import { createSendgridProvider } from "./sendgrid";
 import type { MailProvider, ProviderInput, ProviderKind, Sender } from "./types";
+import { m } from "@/lib/i18n/translate";
 
 export type { MailProvider, OutgoingEmail, ProviderInput, ProviderKind, SendResult } from "./types";
 
@@ -15,12 +16,12 @@ type Config = Record<string, never>;
 
 /** For each provider: which field is the secret, what is safe to show, and how to talk to it. */
 const KINDS: { [K in ProviderKind]: { label: string; secret: string; missing: string; shown: string[]; make(c: Config, secret: string, sender: Sender, keepOpen: boolean): MailProvider } } = {
-  smtp: { label: "SMTP", secret: "password", missing: "Enter the SMTP password.", shown: ["host", "port", "secure", "user"], make: (c, password, s, keepOpen) => createSmtpProvider({ kind: "smtp", host: c.host, port: c.port, secure: c.secure, user: c.user, password }, s, { keepOpen }) },
-  ses: { label: "Amazon SES", secret: "secretAccessKey", missing: "Enter the secret access key.", shown: ["region", "accessKeyId", "configurationSet"], make: (c, secretAccessKey, s) => createSesProvider({ kind: "ses", region: c.region, accessKeyId: c.accessKeyId, secretAccessKey, configurationSet: c.configurationSet }, s) },
-  postmark: { label: "Postmark", secret: "serverToken", missing: "Enter the server token.", shown: ["messageStream"], make: (c, serverToken, s) => createPostmarkProvider({ kind: "postmark", serverToken, messageStream: c.messageStream }, s) },
-  resend: { label: "Resend", secret: "apiKey", missing: "Enter the API key.", shown: [], make: (_, apiKey, s) => createResendProvider({ kind: "resend", apiKey }, s) },
-  mailgun: { label: "Mailgun", secret: "apiKey", missing: "Enter the API key.", shown: ["domain", "region"], make: (c, apiKey, s) => createMailgunProvider({ kind: "mailgun", domain: c.domain, region: c.region, apiKey }, s) },
-  sendgrid: { label: "SendGrid", secret: "apiKey", missing: "Enter the API key.", shown: [], make: (_, apiKey, s) => createSendgridProvider({ kind: "sendgrid", apiKey }, s) },
+  smtp: { label: "SMTP", secret: "password", missing: m("Enter the SMTP password."), shown: ["host", "port", "secure", "user"], make: (c, password, s, keepOpen) => createSmtpProvider({ kind: "smtp", host: c.host, port: c.port, secure: c.secure, user: c.user, password }, s, { keepOpen }) },
+  ses: { label: "Amazon SES", secret: "secretAccessKey", missing: m("Enter the secret access key."), shown: ["region", "accessKeyId", "configurationSet"], make: (c, secretAccessKey, s) => createSesProvider({ kind: "ses", region: c.region, accessKeyId: c.accessKeyId, secretAccessKey, configurationSet: c.configurationSet }, s) },
+  postmark: { label: "Postmark", secret: "serverToken", missing: m("Enter the server token."), shown: ["messageStream"], make: (c, serverToken, s) => createPostmarkProvider({ kind: "postmark", serverToken, messageStream: c.messageStream }, s) },
+  resend: { label: "Resend", secret: "apiKey", missing: m("Enter the API key."), shown: [], make: (_, apiKey, s) => createResendProvider({ kind: "resend", apiKey }, s) },
+  mailgun: { label: "Mailgun", secret: "apiKey", missing: m("Enter the API key."), shown: ["domain", "region"], make: (c, apiKey, s) => createMailgunProvider({ kind: "mailgun", domain: c.domain, region: c.region, apiKey }, s) },
+  sendgrid: { label: "SendGrid", secret: "apiKey", missing: m("Enter the API key."), shown: [], make: (_, apiKey, s) => createSendgridProvider({ kind: "sendgrid", apiKey }, s) },
 };
 export const PROVIDER_KINDS = Object.keys(KINDS) as ProviderKind[];
 export const providerLabel = (k: ProviderKind) => KINDS[k].label;

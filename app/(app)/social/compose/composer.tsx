@@ -5,6 +5,7 @@ import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ImagePlus, X } from "lucide-react";
+import { useT } from "@/components/i18n";
 import { MediaPicker, Thumb } from "@/components/media-picker";
 import { Panel } from "@/components/ui";
 import type { MediaView } from "@/lib/media/service";
@@ -18,9 +19,12 @@ type Post = { id: string; text: string; link: string; options: SocialOptions; me
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const localInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** The start of a web address: the same in every language. */
+const WEB = "https://";
 const area = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13.5px]";
 
 export function Composer({ channels, post, day }: { channels: Channel[]; post: Post | null; day: string | null }) {
+  const t = useT();
   const canSend = useCan("send");
   const router = useRouter();
   const [text, setText] = useState(post?.text ?? "");
@@ -45,14 +49,14 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
 
   const chosen = channels.filter((c) => c.id in targets);
   const uses = (what: "title" | "firstComment" | "story") => chosen.some((c) => PLATFORMS[c.platform]?.[what]);
-  const found = problems({ text, link: link.trim(), options, media, targets: chosen.map((c) => ({ platform: c.platform, textOverride: targets[c.id] })) });
+  const found = problems({ text, link: link.trim(), options, media, targets: chosen.map((c) => ({ platform: c.platform, textOverride: targets[c.id] })) }, t);
 
   const save = (go: boolean) =>
     start(async () => {
       setError(null);
       setSaved(false);
       const when = later && at ? new Date(at) : null;
-      if (go && when && when.getTime() < Date.now()) return setError("That time has passed. Choose a later one.");
+      if (go && when && when.getTime() < Date.now()) return setError(t("That time has passed. Choose a later one."));
       const r = await savePostAction(post?.id ?? null, { text, link: link.trim(), options, mediaIds: media.map((m) => m.id), targets: chosen.map((c) => ({ accountId: c.id, textOverride: targets[c.id] })), scheduledAt: when }, go);
       if (!("id" in r)) return setError(r.error);
       if (r.error) setError(r.error);
@@ -64,10 +68,16 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
   return (
     <div className="grid items-start gap-5 lg:grid-cols-[1fr_360px]">
       <div className="space-y-5">
-        <Panel title="Where">
+        <Panel title={t("Where")}>
           {channels.length === 0 ? (
             <p className="text-[13px] text-muted">
-              No channels yet. <Link href="/social" className="font-medium text-blue hover:underline">Connect one</Link> first.
+              {t.rich("No channels yet. <a>Connect one</a> first.", {
+                a: (c) => (
+                  <Link href="/social" className="font-medium text-blue hover:underline">
+                    {c}
+                  </Link>
+                ),
+              })}
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -81,36 +91,36 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
                     }
                   />
                   <span className="font-medium">{platformLabel(c.platform)}</span> <span className="text-muted">{c.name}</span>
-                  {c.status === "reconnect" && <span className="text-stamp">log in again</span>}
+                  {c.status === "reconnect" && <span className="text-stamp">{t("log in again")}</span>}
                 </label>
               ))}
             </div>
           )}
         </Panel>
 
-        <Panel title="What">
+        <Panel title={t("What")}>
           <div className="space-y-4">
             <label className="block text-[13px] font-medium">
-              Text
+              {t("Text")}
               <textarea rows={7} className={`${area} mt-1`} value={text} onChange={(e) => setText(e.target.value)} />
             </label>
             <label className="block text-[13px] font-medium">
-              Link
-              <input className={`${field} mt-1`} type="url" placeholder="https://" value={link} onChange={(e) => setLink(e.target.value)} />
+              {t("Link")}
+              <input className={`${field} mt-1`} type="url" placeholder={WEB} value={link} onChange={(e) => setLink(e.target.value)} />
             </label>
             <div>
-              <p className="text-[13px] font-medium">Pictures and videos</p>
+              <p className="text-[13px] font-medium">{t("Pictures and videos")}</p>
               <ul className="mt-1 flex flex-wrap gap-2">
                 {media.map((m) => (
                   <li key={m.id} className="relative h-20 w-20 overflow-hidden rounded-lg border border-line bg-mist">
                     <Thumb m={m} />
-                    <button type="button" aria-label={`Remove ${m.filename}`} onClick={() => setMedia((l) => l.filter((x) => x.id !== m.id))} className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-ink/70 text-white">
+                    <button type="button" aria-label={t("Remove {name}", { name: m.filename })} onClick={() => setMedia((l) => l.filter((x) => x.id !== m.id))} className="absolute right-1 top-1 grid h-5 w-5 place-items-center rounded-full bg-ink/70 text-white">
                       <X size={12} />
                     </button>
                   </li>
                 ))}
                 <li>
-                  <button type="button" onClick={() => setPicking(true)} aria-label="Add a file" className="grid h-20 w-20 place-items-center rounded-lg border border-dashed border-line text-muted hover:bg-mist">
+                  <button type="button" onClick={() => setPicking(true)} aria-label={t("Add a file")} className="grid h-20 w-20 place-items-center rounded-lg border border-dashed border-line text-muted hover:bg-mist">
                     <ImagePlus size={20} />
                   </button>
                 </li>
@@ -118,27 +128,27 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
             </div>
             {uses("title") && (
               <label className="block text-[13px] font-medium">
-                Title for YouTube and Pinterest
+                {t("Title for YouTube and Pinterest")}
                 <input className={`${field} mt-1`} maxLength={100} value={options.title ?? ""} onChange={(e) => setOptions((o) => ({ ...o, title: e.target.value }))} />
               </label>
             )}
             {uses("firstComment") && (
               <label className="block text-[13px] font-medium">
-                First comment
+                {t("First comment")}
                 <input className={`${field} mt-1`} maxLength={2000} value={options.firstComment ?? ""} onChange={(e) => setOptions((o) => ({ ...o, firstComment: e.target.value }))} />
-                <span className="mt-1 block text-xs font-normal text-muted">Posted under it by your own account, where the network allows it.</span>
+                <span className="mt-1 block text-xs font-normal text-muted">{t("Posted under it by your own account, where the network allows it.")}</span>
               </label>
             )}
             {uses("story") && (
               <label className="flex items-center gap-2 text-[13px] font-medium">
-                <input type="checkbox" checked={!!options.story} onChange={(e) => setOptions((o) => ({ ...o, story: e.target.checked }))} /> Post as a story on Instagram and Facebook
+                <input type="checkbox" checked={!!options.story} onChange={(e) => setOptions((o) => ({ ...o, story: e.target.checked }))} /> {t("Post as a story on Instagram and Facebook")}
               </label>
             )}
           </div>
         </Panel>
 
         {chosen.length > 0 && (
-          <Panel title="On each channel">
+          <Panel title={t("On each channel")}>
             <ul className="space-y-4">
               {chosen.map((c) => {
                 const own = targets[c.id];
@@ -155,14 +165,14 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
                       </span>
                     </div>
                     {own === null ? (
-                      <button type="button" className="text-xs font-medium text-blue hover:underline" onClick={() => setTargets((t) => ({ ...t, [c.id]: text }))}>
-                        Use a different text here
+                      <button type="button" className="text-xs font-medium text-blue hover:underline" onClick={() => setTargets((x) => ({ ...x, [c.id]: text }))}>
+                        {t("Use a different text here")}
                       </button>
                     ) : (
                       <>
-                        <textarea rows={4} aria-label={`Text for ${platformLabel(c.platform)} ${c.name}`} className={`${area} mt-1`} value={own} onChange={(e) => setTargets((t) => ({ ...t, [c.id]: e.target.value }))} />
-                        <button type="button" className="text-xs font-medium text-blue hover:underline" onClick={() => setTargets((t) => ({ ...t, [c.id]: null }))}>
-                          Use the shared text
+                        <textarea rows={4} aria-label={t("Text for {platform} {name}", { platform: platformLabel(c.platform), name: c.name })} className={`${area} mt-1`} value={own} onChange={(e) => setTargets((x) => ({ ...x, [c.id]: e.target.value }))} />
+                        <button type="button" className="text-xs font-medium text-blue hover:underline" onClick={() => setTargets((x) => ({ ...x, [c.id]: null }))}>
+                          {t("Use the shared text")}
                         </button>
                       </>
                     )}
@@ -174,46 +184,46 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
         )}
       </div>
 
-      <Panel title="When" className="lg:sticky lg:top-5">
+      <Panel title={t("When")} className="lg:sticky lg:top-5">
         <div className="space-y-4">
           <fieldset className="space-y-2 text-[13px]">
-            <legend className="sr-only">When to post</legend>
+            <legend className="sr-only">{t("When to post")}</legend>
             <label className="flex items-center gap-2">
-              <input type="radio" name="when" checked={!later} onChange={() => setLater(false)} /> Now
+              <input type="radio" name="when" checked={!later} onChange={() => setLater(false)} /> {t("Now")}
             </label>
             <label className="flex items-center gap-2">
-              <input type="radio" name="when" checked={later} onChange={() => setLater(true)} /> Later
+              <input type="radio" name="when" checked={later} onChange={() => setLater(true)} /> {t("Later")}
             </label>
             {later && (
               <div>
-                <input type="datetime-local" aria-label="Date and time" className={`${field} num`} value={at} onChange={(e) => setAt(e.target.value)} />
-                <p className="mt-1 text-xs text-muted">{zone} time</p>
+                <input type="datetime-local" aria-label={t("Date and time")} className={`${field} num`} value={at} onChange={(e) => setAt(e.target.value)} />
+                <p className="mt-1 text-xs text-muted">{t("{zone} time", { zone })}</p>
               </div>
             )}
           </fieldset>
           {found.length > 0 && (
-            <ul aria-label="Before this can be posted" className="space-y-1 rounded-lg bg-mist p-3 text-[13px] text-muted">
+            <ul aria-label={t("Before this can be posted")} className="space-y-1 rounded-lg bg-mist p-3 text-[13px] text-muted">
               {found.map((f) => (
                 <li key={f}>{f}</li>
               ))}
             </ul>
           )}
-          {chosen.some((c) => c.platform === "tiktok") && <p className="text-xs text-muted">By posting to TikTok you agree to its music usage rules. The post is public and open to comments.</p>}
+          {chosen.some((c) => c.platform === "tiktok") && <p className="text-xs text-muted">{t("By posting to TikTok you agree to its music usage rules. The post is public and open to comments.")}</p>}
           {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
-          {saved && <p role="status" className="text-[13px] text-leaf">Saved.</p>}
+          {saved && <p role="status" className="text-[13px] text-leaf">{t("Saved.")}</p>}
           <div className="flex flex-wrap gap-2">
-            <button className={primary} disabled={pending || found.length > 0 || (later && !at) || !canSend} title={canSend ? undefined : SEND_ONLY} onClick={() => save(true)}>
-              {pending ? "Working" : later ? "Schedule" : "Post now"}
+            <button className={primary} disabled={pending || found.length > 0 || (later && !at) || !canSend} title={canSend ? undefined : t(SEND_ONLY)} onClick={() => save(true)}>
+              {pending ? t("Working") : later ? t("Schedule") : t("Post now")}
             </button>
             <button className={quiet} disabled={pending} onClick={() => save(false)}>
-              Save draft
+              {t("Save draft")}
             </button>
             {post && (
               <button
                 className={quiet}
                 disabled={pending}
                 onClick={() => {
-                  if (!confirm("Delete this draft?")) return;
+                  if (!confirm(t("Delete this draft?"))) return;
                   start(async () => {
                     const r = await deletePostAction(post.id);
                     if ("error" in r) setError(r.error);
@@ -221,7 +231,7 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
                   });
                 }}
               >
-                Delete
+                {t("Delete")}
               </button>
             )}
           </div>

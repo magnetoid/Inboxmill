@@ -3,11 +3,12 @@ import { z } from "zod";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
 import { cents, quantity, ShopError, shopFetch, text, TOO_SLOW, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { m } from "@/lib/i18n/translate";
 
 export { ShopError, TOO_SLOW, type ShopKeys };
-export const NOT_A_SHOP = "That address did not answer like a WooCommerce shop.";
-const REFUSED = "The shop refused these keys. Check the consumer key and secret.";
-const TOO_OLD = 'This shop ignores the question "what changed since". Update WooCommerce to version 5.8 or newer.';
+export const NOT_A_SHOP = m("That address did not answer like a WooCommerce shop.");
+const REFUSED = m("The shop refused these keys. Check the consumer key and secret.");
+const TOO_OLD = m('This shop ignores the question "what changed since". Update WooCommerce to version 5.8 or newer.');
 
 /** The shop's address as stored: no trailing slash. HTTPS only, except on this machine for development. */
 export function normalizeShopUrl(input: string): { ok: true; url: string } | { ok: false; error: string } {

@@ -8,7 +8,9 @@ import { matchProduct } from "@/lib/shop/personal";
 import { signToken, verifyToken } from "@/lib/crypto";
 import { publicUrl } from "@/lib/workspace/context";
 import { escapeHtml } from "@/lib/email/merge";
-import { INVALID_EMAIL, normalizeEmail, upsertContact } from "@/lib/contacts/service";
+import { normalizeEmail, upsertContact } from "@/lib/contacts/service";
+import { customerT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 import { removeSuppression } from "@/lib/contacts/suppression";
 import { getActiveProvider } from "@/lib/providers";
 import { emitContact } from "@/lib/events/emit";
@@ -17,8 +19,12 @@ import { cleanProduct, identify, recordEvent, keepZone } from "./events";
 import { enterFlows } from "@/lib/flows/enter";
 import { getForm } from "./forms";
 
-export const INVALID_PHONE = "Enter your number with its country code, for example +353 86 123 4567.";
-const NOT_AVAILABLE = "This form is not available.";
+export const INVALID_PHONE = m("Enter your number with its country code, for example +353 86 123 4567.");
+const INVALID_EMAIL = m("Enter a valid email address.");
+const NOT_AVAILABLE = m("This form is not available.");
+const TOO_LATE = m("That took too long. Reload the page to sign up again.");
+/** The visitor reads the error in the form on the shop's site: in the customer language. */
+const failure = async (english: string): Promise<{ ok: false; error: string }> => ({ ok: false, error: (await customerT())(english) });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** A public form can be fed any address. These limits keep it from being used to flood strangers with mail. */
 const CONFIRMS_PER_HOUR = 300;
@@ -31,15 +37,16 @@ async function sendConfirm(contact: { id: string; email: string }, nonce: string
   if (!active) return;
   const link = await publicUrl(`/c/${signToken({ k: "s", s: contact.id, l: nonce })}`);
   const shop = active.fromName;
+  const t = await customerT();
   const html =
-    `<!doctype html><html><body style="margin:0;padding:32px 16px;background:#f3f5f8;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#14213d">` +
+    `<!doctype html><html lang="${t.locale}"><body style="margin:0;padding:32px 16px;background:#f3f5f8;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#14213d">` +
     `<div style="max-width:480px;margin:0 auto;background:#ffffff;border-radius:16px;padding:32px">` +
-    `<h1 style="margin:0 0 12px;font-size:20px">Confirm your subscription</h1>` +
-    `<p style="margin:0 0 20px;font-size:15px;line-height:1.5">You asked to get email from ${escapeHtml(shop)}. Press the button to confirm. If this was not you, ignore this email and you will hear nothing more.</p>` +
-    `<a href="${link}" style="display:inline-block;background:#1f44d6;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:10px">Yes, subscribe me</a>` +
+    `<h1 style="margin:0 0 12px;font-size:20px">${escapeHtml(t("Confirm your subscription"))}</h1>` +
+    `<p style="margin:0 0 20px;font-size:15px;line-height:1.5">${escapeHtml(t("You asked to get email from {shop}. Press the button to confirm. If this was not you, ignore this email and you will hear nothing more.", { shop }))}</p>` +
+    `<a href="${link}" style="display:inline-block;background:#1f44d6;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:10px">${escapeHtml(t("Yes, subscribe me"))}</a>` +
     `</div></body></html>`;
-  const text = `You asked to get email from ${shop}. Open this link to confirm:\n${link}\n\nIf this was not you, ignore this email and you will hear nothing more.`;
-  const r = await active.provider.send({ to: contact.email, subject: `Confirm your subscription to ${shop}`, html, text, headers: {} });
+  const text = `${t("You asked to get email from {shop}. Open this link to confirm:", { shop })}\n${link}\n\n${t("If this was not you, ignore this email and you will hear nothing more.")}`;
+  const r = await active.provider.send({ to: contact.email, subject: t("Confirm your subscription to {shop}", { shop }), html, text, headers: {} });
   if (!r.ok) console.error("[site] confirmation email was not accepted for contact", contact.id);
 }
 
@@ -93,14 +100,14 @@ export type SignupResult = { ok: true; prize?: Prize; ticket?: string } | { ok: 
  */
 export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string; phone?: string; /** The sold-out product of a back-in-stock form, as the page names it. */ product?: unknown; timeZone?: unknown; /** Which version of a form under an A/B test was filled in. */ side?: unknown }): Promise<SignupResult> {
   const email = normalizeEmail(input.email);
-  if (!email) return { ok: false, error: INVALID_EMAIL };
+  if (!email) return failure(INVALID_EMAIL);
   const form = UUID.test(input.formId) ? await getForm(input.formId) : null;
-  if (!form || form.status !== "live") return { ok: false, error: NOT_AVAILABLE };
+  if (!form || form.status !== "live") return failure(NOT_AVAILABLE);
 
   const side: FormSide = input.side === "b" && form.contentB ? "b" : "a";
   const content = side === "b" ? form.contentB! : form.content;
   const phone = content.askPhone && input.phone?.trim() ? normalizePhone(input.phone) : null;
-  if (content.askPhone && input.phone?.trim() && !phone) return { ok: false, error: INVALID_PHONE };
+  if (content.askPhone && input.phone?.trim() && !phone) return failure(INVALID_PHONE);
 
   const [before] = await db.select().from(contacts).where(eq(contacts.email, email));
   const firstName = input.firstName?.trim().slice(0, 200) || undefined;
@@ -155,12 +162,12 @@ const TICKET_MS = 3_600_000;
 export async function completeSignup(input: { ticket: string; firstName?: string; phone?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   const t = verifyToken(input.ticket);
   const [formId, at, side] = (t?.k === "f" ? (t.l ?? "") : "").split(".");
-  if (!t || !UUID.test(formId ?? "") || !(Date.now() - parseInt(at, 36) < TICKET_MS)) return { ok: false, error: "That took too long. Reload the page to sign up again." };
+  if (!t || !UUID.test(formId ?? "") || !(Date.now() - parseInt(at, 36) < TICKET_MS)) return failure(TOO_LATE);
   const form = await getForm(formId);
-  if (!form || form.status !== "live") return { ok: false, error: NOT_AVAILABLE };
+  if (!form || form.status !== "live") return failure(NOT_AVAILABLE);
   const content = (side === "b" ? form.contentB : null) ?? form.content;
   const phone = content.askPhone && input.phone?.trim() ? normalizePhone(input.phone) : null;
-  if (content.askPhone && input.phone?.trim() && !phone) return { ok: false, error: INVALID_PHONE };
+  if (content.askPhone && input.phone?.trim() && !phone) return failure(INVALID_PHONE);
   const [contact] = await db.select().from(contacts).where(eq(contacts.id, t.s));
   if (!contact) return { ok: true };
   const firstName = content.askFirstName ? input.firstName?.trim().slice(0, 200) : undefined;

@@ -1,5 +1,6 @@
 // What every shop gives Inboxmill, whichever shop software it runs on.
 import type { OrderItem } from "@/db/schema";
+import { m } from "@/lib/i18n/translate";
 
 export type ShopPlatform = "woocommerce" | "shopify" | "vendure" | "medusa";
 export const PLATFORMS: ShopPlatform[] = ["woocommerce", "shopify", "vendure", "medusa"];
@@ -55,7 +56,7 @@ export type NewCoupon = { code: string; type: "percent" | "fixed"; amount: numbe
 /** A problem talking to the shop, in words the owner can act on. */
 export class ShopError extends Error {}
 
-export const TOO_SLOW = "The shop took too long to answer. Inboxmill tries again by itself.";
+export const TOO_SLOW = m("The shop took too long to answer. Inboxmill tries again by itself.");
 
 // Small readers shared by the connectors.
 export const cents = (v: unknown, minor = false): number | null => {
@@ -98,7 +99,7 @@ export function webAddress(input: string, example: string): { ok: true; url: URL
   }
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
   if (!local && !u.hostname.includes(".")) return bad;
-  if (u.protocol !== "https:" && !local) return { ok: false, error: "The shop's address must start with https://." };
+  if (u.protocol !== "https:" && !local) return { ok: false, error: m("The shop's address must start with https://.") };
   if (u.username || u.password) return bad;
   return { ok: true, url: u };
 }
@@ -110,11 +111,11 @@ export async function shopFetch(url: string | URL, init: RequestInit & { timeout
     res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 45_000), cache: "no-store" });
   } catch (e) {
     if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
-    throw new ShopError(words.unreachable ?? "Could not reach the shop. Check the address.");
+    throw new ShopError(words.unreachable ?? m("Could not reach the shop. Check the address."));
   }
   if (res.status === 401 || res.status === 403) throw new ShopError(words.refused);
   if (res.status === 404) throw new ShopError(words.notShop);
-  if (res.status === 429) throw new ShopError("The shop asked Inboxmill to slow down. It tries again by itself.");
+  if (res.status === 429) throw new ShopError(m("The shop asked Inboxmill to slow down. It tries again by itself."));
   if (!res.ok) throw new ShopError(`The shop answered with an error (${res.status}).`);
   try {
     return await res.json();

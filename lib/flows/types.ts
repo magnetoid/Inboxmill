@@ -1,5 +1,8 @@
 // Flow types, safe to import in browser code (no database imports).
 import type { Filter } from "@/lib/contacts/filter-types";
+import { makeT, type T } from "@/lib/i18n/translate";
+
+const english = makeT("en", {});
 
 export type Trigger =
   | { type: "subscribed" }
@@ -29,30 +32,35 @@ export type FlowStatus = "draft" | "live" | "paused";
 export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event", "back_in_stock", "price_drop"];
 export const MAX_DEPTH = 3;
 
-export function describeTrigger(t: Trigger): string {
-  switch (t.type) {
+/** What starts the flow, in a sentence. Without `t` it is English, as agents and the API read it. */
+export function describeTrigger(tr: Trigger, t: T = english): string {
+  switch (tr.type) {
     case "subscribed":
-      return "When someone subscribes";
+      return t("When someone subscribes");
     case "tag_added":
-      return `When someone gets the tag "${t.tag}"`;
+      return t('When someone gets the tag "{tag}"', { tag: tr.tag });
     case "order_placed":
-      return "When someone places an order";
+      return t("When someone places an order");
     case "no_order":
-      return `When someone has not ordered for ${t.days} days`;
+      return t("When someone has not ordered for {n, plural, one {# day} other {# days}}", { n: tr.days });
     case "cart_abandoned":
-      return `When someone leaves items in their cart for ${t.hours} ${t.hours === 1 ? "hour" : "hours"}`;
+      return t("When someone leaves items in their cart for {n, plural, one {# hour} other {# hours}}", { n: tr.hours });
     case "browse_abandoned":
-      return `When someone looks at a product and does not buy within ${t.hours} ${t.hours === 1 ? "hour" : "hours"}`;
-    case "date": {
-      const what = t.field === "created_at" ? "the anniversary of signing up" : `the date in "${t.field}"`;
-      return t.daysBefore ? `${t.daysBefore} ${t.daysBefore === 1 ? "day" : "days"} before ${what}, every year` : `On ${what}, every year`;
-    }
+      return t("When someone looks at a product and does not buy within {n, plural, one {# hour} other {# hours}}", { n: tr.hours });
+    case "date":
+      if (tr.field === "created_at")
+        return tr.daysBefore
+          ? t("{n, plural, one {# day} other {# days}} before the anniversary of signing up, every year", { n: tr.daysBefore })
+          : t("On the anniversary of signing up, every year");
+      return tr.daysBefore
+        ? t('{n, plural, one {# day} other {# days}} before the date in "{field}", every year', { n: tr.daysBefore, field: tr.field })
+        : t('On the date in "{field}", every year', { field: tr.field });
     case "event":
-      return `When the event "${t.name}" happens`;
+      return t('When the event "{name}" happens', { name: tr.name });
     case "back_in_stock":
-      return "When a product someone waits for is back in stock";
+      return t("When a product someone waits for is back in stock");
     case "price_drop":
-      return `When a product someone looked at gets at least ${t.percent}% cheaper`;
+      return t("When a product someone looked at gets at least {percent}% cheaper", { percent: tr.percent });
   }
 }
 

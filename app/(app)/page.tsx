@@ -16,22 +16,26 @@ import { listStats, overviewStats } from "@/lib/campaigns/stats";
 import { getActiveProviderRow } from "@/lib/providers";
 import { NewCampaignButton } from "./campaigns/list-client";
 import { HomeSales, RANGES, type Range } from "./home-sales";
+import { getFormat, getT } from "@/lib/i18n/server";
+import { m } from "@/lib/i18n/translate";
 
 const statusLabel: Record<CampaignStatus, [string, Tone]> = {
-  draft: ["Draft", "grey"],
-  scheduled: ["Scheduled", "wheat"],
-  sending: ["Sending", "blue"],
-  paused: ["Paused", "wheat"],
-  sent: ["Sent", "leaf"],
-  cancelled: ["Cancelled", "grey"],
-  awaiting_approval: ["Waiting for approval", "wheat"],
+  draft: [m("Draft"), "grey"],
+  scheduled: [m("Scheduled"), "wheat"],
+  sending: [m("Sending"), "blue"],
+  paused: [m("Paused"), "wheat"],
+  sent: [m("Sent"), "leaf"],
+  cancelled: [m("Cancelled"), "grey"],
+  awaiting_approval: [m("Waiting for approval"), "wheat"],
 };
-const int = (n: number) => n.toLocaleString("en-IE");
-const pct = (part: number, whole: number) => (whole ? `${((part / whole) * 100).toFixed(1)}%` : "–");
-const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-IE", { day: "numeric", month: "short", timeZone: "UTC" });
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
   const owner = await requireUser("view");
+  const t = await getT();
+  const f = await getFormat();
+  const int = (n: number) => f.number(n);
+  const pct = (part: number, whole: number) => (whole ? f.percent(part / whole) : "–");
+  const shortDay = (iso: string) => f.dateWith(`${iso}T00:00:00Z`, { day: "numeric", month: "short", timeZone: "UTC" });
   const asked = Number((await searchParams).days);
   const days: Range = RANGES.find((d) => d === asked) ?? 30;
   const first = owner.name.split(/\s+/)[0];
@@ -53,69 +57,69 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   const repliesWaiting = await suggestedReplies();
 
   const steps = [
-    { done: !!provider, title: "Connect a mail provider", body: "SMTP or Amazon SES. Nothing is sent until you do.", href: "/settings", action: "Open Settings" },
-    { done: contactCount > 0, title: "Import contacts", body: "Upload a CSV file of people who agreed to hear from you.", href: "/audience/import", action: "Import a CSV" },
-    { done: started, title: "Send a campaign", body: "Write it, send yourself a test, then send it to everyone or to a saved filter.", href: "/campaigns", action: "Go to Campaigns" },
+    { done: !!provider, title: t("Connect a mail provider"), body: t("SMTP or Amazon SES. Nothing is sent until you do."), href: "/settings", action: t("Open Settings") },
+    { done: contactCount > 0, title: t("Import contacts"), body: t("Upload a CSV file of people who agreed to hear from you."), href: "/audience/import", action: t("Import a CSV") },
+    { done: started, title: t("Send a campaign"), body: t("Write it, send yourself a test, then send it to everyone or to a saved filter."), href: "/campaigns", action: t("Go to Campaigns") },
   ];
   const funnel = [
-    { label: "Sent", value: o.sent, hint: "emails" },
-    { label: "Delivered", value: o.delivered, hint: "of sent" },
-    { label: "Opened", value: o.opened, hint: "of delivered" },
-    { label: "Clicked", value: o.clicked, hint: "of opened" },
+    { label: t("Sent"), value: o.sent, hint: m("emails") },
+    { label: t("Delivered"), value: o.delivered, hint: m("<b>{pct}</b> of sent") },
+    { label: t("Opened"), value: o.opened, hint: m("<b>{pct}</b> of delivered") },
+    { label: t("Clicked"), value: o.clicked, hint: m("<b>{pct}</b> of opened") },
   ].map((s) => ({ ...s, display: int(s.value) }));
   const labelAt = [0, 7, 14, 21, 29].map((i) => shortDay(o.byDay[Math.min(i, o.byDay.length - 1)].day));
 
   return (
     <>
       <PageHeader
-        title={first ? `Hello, ${first}` : "Hello"}
+        title={first ? t("Hello, {name}", { name: first }) : t("Hello")}
         lead={
           started
-            ? `${int(o.sent)} emails sent in the last 30 days to an audience of ${int(subscribed)} subscribed contacts.`
-            : "Three steps to your first campaign."
+            ? t("{sent, plural, one {{count} email} other {{count} emails}} sent in the last 30 days to an audience of {subscribed, plural, one {{people} subscribed contact} other {{people} subscribed contacts}}.", { sent: o.sent, count: int(o.sent), subscribed, people: int(subscribed) })
+            : t("Three steps to your first campaign.")
         }
         actions={<NewCampaignButton />}
       />
 
       {requests > 0 && (
         <Link href="/settings" className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] hover:underline">
-          <span className="font-semibold">{requests === 1 ? "1 connection change waits for your approval" : `${requests} connection changes wait for your approval`}</span>
-          <span className="text-muted">An agent asked. Nothing changes until you approve it in Settings.</span>
+          <span className="font-semibold">{t("{n, plural, one {1 connection change waits} other {{count} connection changes wait}} for your approval", { n: requests, count: int(requests) })}</span>
+          <span className="text-muted">{t("An agent asked. Nothing changes until you approve it in Settings.")}</span>
         </Link>
       )}
 
       {repliesWaiting > 0 && (
         <Link href="/social/inbox" className="mb-5 block rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] font-semibold hover:underline">
-          {repliesWaiting === 1 ? "1 suggested answer waits for your approval" : `${repliesWaiting} suggested answers wait for your approval`}
+          {t("{n, plural, one {1 suggested answer waits} other {{count} suggested answers wait}} for your approval", { n: repliesWaiting, count: int(repliesWaiting) })}
         </Link>
       )}
       {boostsWaiting > 0 && (
         <Link href="/social/boosts" className="mb-5 block rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] font-semibold hover:underline">
-          {boostsWaiting === 1 ? "1 boost waits for your approval" : `${boostsWaiting} boosts wait for your approval`}
+          {t("{n, plural, one {1 boost waits} other {{count} boosts wait}} for your approval", { n: boostsWaiting, count: int(boostsWaiting) })}
         </Link>
       )}
       {socialWaiting > 0 && (
         <Link href="/social?status=approval" className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] hover:underline">
-          <span className="font-semibold">{socialWaiting === 1 ? "1 social post waits for your approval" : `${socialWaiting} social posts wait for your approval`}</span>
-          <span className="text-muted">An agent asked to post. Nothing goes out until you approve.</span>
+          <span className="font-semibold">{t("{n, plural, one {1 social post waits} other {{count} social posts wait}} for your approval", { n: socialWaiting, count: int(socialWaiting) })}</span>
+          <span className="text-muted">{t("An agent asked to post. Nothing goes out until you approve.")}</span>
         </Link>
       )}
 
       {waiting > 0 && (
         <Link href="/campaigns?status=approval" className="mb-5 flex items-center justify-between gap-3 rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] hover:underline">
-          <span className="font-semibold">{waiting === 1 ? "1 campaign waits for your approval" : `${waiting} campaigns wait for your approval`}</span>
-          <span className="text-muted">An agent asked to send. Nothing goes out until you approve.</span>
+          <span className="font-semibold">{t("{n, plural, one {1 campaign waits} other {{count} campaigns wait}} for your approval", { n: waiting, count: int(waiting) })}</span>
+          <span className="text-muted">{t("An agent asked to send. Nothing goes out until you approve.")}</span>
         </Link>
       )}
 
       {!started && (
-        <Panel title="Get started" className="mb-5" flush>
+        <Panel title={t("Get started")} className="mb-5" flush>
           <ol className="mt-2 divide-y divide-line">
             {steps.map((s, i) => (
               <li key={s.title} className="flex flex-wrap items-center gap-4 px-5 py-4">
                 <span
                   className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-[13px] font-semibold ${s.done ? "bg-leaf text-white" : "border border-line text-muted"}`}
-                  aria-label={s.done ? "Done" : `Step ${i + 1}`}
+                  aria-label={s.done ? t("Done") : t("Step {n}", { n: i + 1 })}
                 >
                   {s.done ? <Check size={16} /> : i + 1}
                 </span>
@@ -136,38 +140,38 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
 
       {started && (
         <>
-          <Panel title="From sent to clicked" aside={<span className="text-xs text-muted">Email, last 30 days</span>} className="mb-5">
-            {o.sent > 0 ? <Funnel steps={funnel} /> : <p className="text-[13px] text-muted">Nothing was sent in the last 30 days.</p>}
+          <Panel title={t("From sent to clicked")} aside={<span className="text-xs text-muted">{t("Email, last 30 days")}</span>} className="mb-5">
+            {o.sent > 0 ? <Funnel steps={funnel} /> : <p className="text-[13px] text-muted">{t("Nothing was sent in the last 30 days.")}</p>}
           </Panel>
 
           <div className="mb-5 grid gap-5 xl:grid-cols-[1fr_1fr]">
             <Panel
-              title="Email activity"
-              aside={<Legend items={[{ name: "Sent", color: "#b4bfd0" }, { name: "Opened", color: "#2347e6" }, { name: "Clicked", color: "#e9a93a" }]} />}
+              title={t("Email activity")}
+              aside={<Legend items={[{ name: t("Sent"), color: "#b4bfd0" }, { name: t("Opened"), color: "#2347e6" }, { name: t("Clicked"), color: "#e9a93a" }]} />}
             >
               {o.sent + o.opened + o.clicked > 0 ? (
                 <LineChart
                   labels={labelAt}
                   series={[
-                    { name: "Sent", color: "#b4bfd0", values: o.byDay.map((d) => d.sent) },
-                    { name: "Opened", color: "#2347e6", values: o.byDay.map((d) => d.opened), fill: true },
-                    { name: "Clicked", color: "#e9a93a", values: o.byDay.map((d) => d.clicked) },
+                    { name: t("Sent"), color: "#b4bfd0", values: o.byDay.map((d) => d.sent) },
+                    { name: t("Opened"), color: "#2347e6", values: o.byDay.map((d) => d.opened), fill: true },
+                    { name: t("Clicked"), color: "#e9a93a", values: o.byDay.map((d) => d.clicked) },
                   ]}
                 />
               ) : (
-                <p className="text-[13px] text-muted">Nothing was sent in the last 30 days.</p>
+                <p className="text-[13px] text-muted">{t("Nothing was sent in the last 30 days.")}</p>
               )}
-              <p className="mt-3 text-xs text-muted">Per day, in UTC. Opens include automatic opens by some mail apps.</p>
+              <p className="mt-3 text-xs text-muted">{t("Per day, in UTC. Opens include automatic opens by some mail apps.")}</p>
             </Panel>
 
-            <Panel title="Latest campaigns" aside={<Link href="/campaigns" className="text-[13px] font-semibold text-blue hover:underline">All campaigns</Link>} flush>
+            <Panel title={t("Latest campaigns")} aside={<Link href="/campaigns" className="text-[13px] font-semibold text-blue hover:underline">{t("All campaigns")}</Link>} flush>
               <table className="mt-2 w-full">
                 <thead>
                   <tr className="border-y border-line bg-mist/50">
-                    <th className={th}>Campaign</th>
-                    <th className={th}>Status</th>
-                    <th className={`${th} text-right`}>Opened</th>
-                    <th className={`${th} text-right`}>Clicked</th>
+                    <th className={th}>{t("Campaign")}</th>
+                    <th className={th}>{t("Status")}</th>
+                    <th className={`${th} text-right`}>{t("Opened")}</th>
+                    <th className={`${th} text-right`}>{t("Clicked")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -180,9 +184,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
                           <Link href={c.status === "draft" ? `/campaigns/${c.id}/edit` : `/campaigns/${c.id}`} className="font-medium hover:text-blue">
                             {c.name}
                           </Link>
-                          <p className="num text-xs text-muted">{st.recipients ? `${int(st.recipients)} recipients` : "Not sent yet"}</p>
+                          <p className="num text-xs text-muted">{st.recipients ? t("{n, plural, one {{count} recipient} other {{count} recipients}}", { n: st.recipients, count: int(st.recipients) }) : t("Not sent yet")}</p>
                         </td>
-                        <td className={td}><Badge tone={tone}>{label}</Badge></td>
+                        <td className={td}><Badge tone={tone}>{t(label)}</Badge></td>
                         <td className={`${td} num text-right`}>{pct(st.opened, st.delivered)}</td>
                         <td className={`${td} num text-right`}>{pct(st.clicked, st.delivered)}</td>
                       </tr>

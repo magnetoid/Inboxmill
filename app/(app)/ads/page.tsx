@@ -8,76 +8,103 @@ import { describeFilter } from "@/lib/contacts/filter-types";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
 import { requireUser } from "@/lib/session";
 import { AudienceButtons, NewAudience } from "./buttons";
+import { getFormat, getT } from "@/lib/i18n/server";
+import { m, type T } from "@/lib/i18n/translate";
+import type { Format } from "@/lib/format";
 
-const STATUS: Record<string, [string, Tone]> = { active: ["Syncing nightly", "leaf"], paused: ["Paused", "grey"], awaiting_approval: ["Waits for your approval", "wheat"], declined: ["Not used", "grey"] };
-const when = (d: Date | null) => (d ? d.toLocaleString("en-IE", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC" : "Not yet");
-const n = (v: unknown) => (typeof v === "number" ? v.toLocaleString("en-IE") : null);
+const STATUS: Record<string, [string, Tone]> = { active: [m("Syncing nightly"), "leaf"], paused: [m("Paused"), "grey"], awaiting_approval: [m("Waits for your approval"), "wheat"], declined: [m("Not used"), "grey"] };
 
 /** What the network says about the list, in a line. */
-function networkSays(platform: string, r: Record<string, unknown> | null): string | null {
+function networkSays(platform: string, r: Record<string, unknown> | null, t: T, f: Format): string | null {
   if (!r) return null;
+  const n = (v: unknown) => (typeof v === "number" ? f.number(v) : null);
   if (platform === "meta") {
     const low = n(r.sizeLow);
-    const size = low === null ? "not counted yet" : r.sizeLow === r.sizeHigh ? `about ${low}` : `between ${low} and ${n(r.sizeHigh)}`;
-    return `Meta counts ${size}.${r.usable ? "" : ` Not usable for ads yet${r.note ? `: ${String(r.note)}` : "."}`}`;
+    const size = low === null ? t("Meta counts not counted yet.") : r.sizeLow === r.sizeHigh ? t("Meta counts about {low}.", { low }) : t("Meta counts between {low} and {high}.", { low, high: n(r.sizeHigh) });
+    return r.usable ? size : `${size} ${r.note ? t("Not usable for ads yet: {note}", { note: String(r.note) }) : t("Not usable for ads yet.")}`;
   }
   const search = n(r.search);
-  return `${search === null ? "Google has not counted it yet." : `Google can reach ${search} on Search and ${n(r.display)} on Display.`}${r.matchRate !== null && r.matchRate !== undefined ? ` Match rate ${r.matchRate}%.` : ""}`;
+  const reach = search === null ? t("Google has not counted it yet.") : t("Google can reach {search} on Search and {display} on Display.", { search, display: n(r.display) });
+  return r.matchRate !== null && r.matchRate !== undefined ? `${reach} ${t("Match rate {rate}%.", { rate: String(r.matchRate) })}` : reach;
 }
 
 export default async function AdAudiences() {
   await requireUser("view");
+  const t = await getT();
+  const f = await getFormat();
+  const when = (d: Date | null) => (d ? `${f.dateWith(d, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC` : t("Not yet"));
   const [rows, filters, meta, google] = await Promise.all([listAudiences(), listSavedFilters(), adAccount("meta"), adAccount("google")]);
-  const networks = [meta && { id: "meta", label: PLATFORMS.meta.label, account: meta.name }, google && { id: "google", label: PLATFORMS.google.label, account: google.name }].filter(Boolean) as { id: string; label: string; account: string }[];
+  const networks = [meta && { id: "meta", label: t(PLATFORMS.meta.label), account: meta.name }, google && { id: "google", label: PLATFORMS.google.label, account: google.name }].filter(Boolean) as { id: string; label: string; account: string }[];
   const changed = await Promise.all(rows.map(newerFilter));
-  const filterName = new Map(filters.map((f) => [f.id, f.name]));
+  const filterName = new Map(filters.map((x) => [x.id, x.name]));
   return (
     <>
       <PageHeader
-        title="Ad audiences"
-        lead="Show ads to the people who read your emails, or leave them out. A saved filter's subscribed people are sent to your ad account as hashed emails and kept in step every night."
-        actions={<NewAudience networks={networks} filters={filters.map((f) => ({ id: f.id, name: f.name, people: f.count, words: describeFilter(f.filter), hash: fingerprint(f.filter) }))} />}
+        title={t("Ad audiences")}
+        lead={t("Show ads to the people who read your emails, or leave them out. A saved filter's subscribed people are sent to your ad account as hashed emails and kept in step every night.")}
+        actions={<NewAudience networks={networks} filters={filters.map((x) => ({ id: x.id, name: x.name, people: x.count, words: describeFilter(x.filter, t), hash: fingerprint(x.filter) }))} />}
       />
       {!networks.length && (
         <Panel>
           <p className="text-[13.5px]">
-            Connect Meta ads or Google Ads in <Link href="/settings" className="underline">Settings</Link> first. You use your own ad account; Inboxmill sends only hashed emails.
+            {t.rich("Connect Meta ads or Google Ads in <a>Settings</a> first. You use your own ad account; Inboxmill sends only hashed emails.", {
+              a: (c) => (
+                <Link href="/settings" className="underline">
+                  {c}
+                </Link>
+              ),
+            })}
           </p>
         </Panel>
       )}
       {networks.length > 0 && !filters.length && (
         <Panel>
           <p className="text-[13.5px]">
-            Save a filter in <Link href="/audience" className="underline">Audience</Link> first: it says who goes into the ad audience.
+            {t.rich("Save a filter in <a>Audience</a> first: it says who goes into the ad audience.", {
+              a: (c) => (
+                <Link href="/audience" className="underline">
+                  {c}
+                </Link>
+              ),
+            })}
           </p>
         </Panel>
       )}
       {rows.length === 0 ? (
         networks.length > 0 && filters.length > 0 && (
           <Panel>
-            <p className="text-[13.5px] text-muted">No ad audiences yet.</p>
+            <p className="text-[13.5px] text-muted">{t("No ad audiences yet.")}</p>
           </Panel>
         )
       ) : (
         <div className="space-y-5">
           {rows.map((a, i) => {
             const [label, tone] = STATUS[a.status] ?? [a.status, "grey" as Tone];
-            const net = isPlatform(a.platform) ? PLATFORMS[a.platform].label : a.platform;
-            const says = networkSays(a.platform, a.remote ?? null);
+            const net = isPlatform(a.platform) ? t(PLATFORMS[a.platform].label) : a.platform;
+            const says = networkSays(a.platform, a.remote ?? null, t, f);
             const lines: [string, string][] = [
-              ["Sent to", `${net}, account ${a.platform === "google" ? a.account.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3") : a.account}`],
-              ["Who", `Subscribed people who match: ${describeFilter(parseFilter(a.filter))}`],
-              ["From the saved filter", a.savedFilterId ? (filterName.get(a.savedFilterId) ?? "Deleted") : "Deleted"],
-              ...(a.status !== "awaiting_approval" ? ([["Last sync", a.syncedAt ? `${when(a.syncedAt)}: ${a.members.toLocaleString("en-IE")} in it, ${a.added} added, ${a.removed} taken out` : "Not yet"]] as [string, string][]) : []),
-              ...(says ? ([["The network says", says]] as [string, string][]) : []),
+              [t("Sent to"), t("{network}, account {account}", { network: net, account: a.platform === "google" ? a.account.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3") : a.account })],
+              [t("Who"), t("Subscribed people who match: {words}", { words: describeFilter(parseFilter(a.filter), t) })],
+              [t("From the saved filter"), a.savedFilterId ? (filterName.get(a.savedFilterId) ?? t("Deleted")) : t("Deleted")],
+              ...(a.status !== "awaiting_approval"
+                ? ([
+                    [
+                      t("Last sync"),
+                      a.syncedAt
+                        ? t("{when}: {members} in it, {added} added, {removed} taken out", { when: when(a.syncedAt), members: f.number(a.members), added: String(a.added), removed: String(a.removed) })
+                        : t("Not yet"),
+                    ],
+                  ] as [string, string][])
+                : []),
+              ...(says ? ([[t("The network says"), says]] as [string, string][]) : []),
             ];
             return (
               <section key={a.id} aria-label={a.name} className="rounded-xl border border-line bg-surface p-5">
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <h2 className="min-w-0 truncate font-display text-base font-semibold">{a.name}</h2>
-                  <Badge tone={tone}>{label}</Badge>
+                  <Badge tone={tone}>{t(label)}</Badge>
                 </div>
-                {a.status === "awaiting_approval" && <p className="mb-3 text-[13.5px]">An agent suggests this audience. Nothing is sent until you approve it.</p>}
+                {a.status === "awaiting_approval" && <p className="mb-3 text-[13.5px]">{t("An agent suggests this audience. Nothing is sent until you approve it.")}</p>}
                 <dl className="grid gap-x-4 gap-y-1.5 text-[13.5px] sm:grid-cols-[170px_1fr]">
                   {lines.map(([k, v]) => (
                     <div key={k} className="contents">
@@ -88,11 +115,14 @@ export default async function AdAudiences() {
                 </dl>
                 {changed[i] && (
                   <p className="mt-3 text-[13px]">
-                    The saved filter changed since. This audience still uses it as it was, and is kept in step with that. The new version: subscribed people who match {describeFilter(changed[i]!.filter)} ({changed[i]!.people.toLocaleString("en-IE")} now).
+                    {t("The saved filter changed since. This audience still uses it as it was, and is kept in step with that. The new version: subscribed people who match {words} ({count} now).", {
+                      words: describeFilter(changed[i]!.filter, t),
+                      count: f.number(changed[i]!.people),
+                    })}
                   </p>
                 )}
-                {a.syncedAt && a.members < SMALLEST && <p className="mt-3 text-[13px] text-muted">The networks show ads only to audiences of at least {SMALLEST} people they can match.</p>}
-                {a.lastError && <p className="mt-3 text-[13px] text-stamp">{a.lastError}</p>}
+                {a.syncedAt && a.members < SMALLEST && <p className="mt-3 text-[13px] text-muted">{t("The networks show ads only to audiences of at least {n} people they can match.", { n: String(SMALLEST) })}</p>}
+                {a.lastError && <p className="mt-3 text-[13px] text-stamp">{t(a.lastError)}</p>}
                 <AudienceButtons id={a.id} status={a.status} seenHash={audienceHash(a)} newFilter={changed[i]?.hash ?? null} canTake={a.status === "active" || a.status === "paused"} google={a.platform === "google"} />
               </section>
             );

@@ -8,6 +8,7 @@ import { publicUrl } from "@/lib/workspace/context";
 import { enqueue, JOBS } from "@/lib/queue";
 import { shopConnector } from "./connectors";
 import { isPlatform, ShopError, webAddress, type ShopKeys, type ShopPlatform } from "./types";
+import { m } from "@/lib/i18n/translate";
 
 export type Shop = typeof shops.$inferSelect;
 export const webhookUrl = () => publicUrl("/api/webhooks/shop");
@@ -20,7 +21,7 @@ export async function getShop(): Promise<Shop | null> {
 /** For talking to the shop only. */
 export async function shopKeys(s: Shop): Promise<ShopKeys> {
   const c = await getConnection("shop");
-  if (!c || c.id !== s.connectionId) throw new ShopError("The keys for this shop are missing. Connect it again.");
+  if (!c || c.id !== s.connectionId) throw new ShopError(m("The keys for this shop are missing. Connect it again."));
   const storefront = typeof c.config.storefront === "string" && c.config.storefront ? c.config.storefront : undefined;
   return { url: s.url, key: String(c.config.consumerKey ?? c.config.clientId ?? ""), secret: secretOf(c), ...(storefront ? { storefront } : {}) };
 }
@@ -45,9 +46,9 @@ export async function connectShop(input: ConnectInput): Promise<{ ok: true } | {
   if (!n.ok) return n;
   const key = String(input.key ?? "").trim();
   const secret = String(input.secret ?? "").trim();
-  if (platform === "woocommerce" && (!key || !secret)) return { ok: false, error: "Enter the consumer key and the consumer secret." };
-  if (platform === "shopify" && (!key || !secret)) return { ok: false, error: "Enter the app's client ID and client secret." };
-  if (!secret) return { ok: false, error: platform === "vendure" ? "Enter the API key." : "Enter the secret API key." };
+  if (platform === "woocommerce" && (!key || !secret)) return { ok: false, error: m("Enter the consumer key and the consumer secret.") };
+  if (platform === "shopify" && (!key || !secret)) return { ok: false, error: m("Enter the app's client ID and client secret.") };
+  if (!secret) return { ok: false, error: platform === "vendure" ? m("Enter the API key.") : m("Enter the secret API key.") };
   let storefront: string | undefined;
   if (input.storefront?.trim()) {
     const s = webAddress(input.storefront, "https://shop.example.com");
@@ -59,7 +60,7 @@ export async function connectShop(input: ConnectInput): Promise<{ ok: true } | {
   try {
     currency = (await connector.check(keys)).currency;
   } catch (e) {
-    return { ok: false, error: e instanceof ShopError ? e.message : "Could not reach the shop. Check the address." };
+    return { ok: false, error: e instanceof ShopError ? e.message : m("Could not reach the shop. Check the address.") };
   }
   const webhooks = connector.webhooks ? await connector.webhooks.register(keys, await webhookUrl(), connector.webhooks.secret(keys, madeSecret(n.url))) : false;
   await db.transaction(async (tx) => {

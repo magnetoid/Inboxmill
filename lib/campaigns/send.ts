@@ -1,3 +1,5 @@
+import { m } from "@/lib/i18n/translate";
+import { customerLocale, customerT } from "@/lib/i18n/server";
 import { baseUrl } from "@/lib/workspace/context";
 import { and, eq, inArray, isNull, sql, lte } from "drizzle-orm";
 import { db, type Tx } from "@/db";
@@ -47,8 +49,8 @@ type From = ("draft" | "scheduled" | "awaiting_approval")[];
 
 /** What the owner had on screen when approving: which request, and how many people. */
 export type Seen = { requestedAt: Date; recipients: number };
-export const REQUEST_CHANGED = "This request changed since you opened it. Look at it again before you approve.";
-export const PEOPLE_CHANGED = "The people who would get this changed since you opened it. Look at it again before you approve.";
+export const REQUEST_CHANGED = m("This request changed since you opened it. Look at it again before you approve.");
+export const PEOPLE_CHANGED = m("The people who would get this changed since you opened it. Look at it again before you approve.");
 /** Opens a flow's email for sending: its links are recorded for click tracking and it takes people one at a time. */
 export async function openFlowEmail(campaignId: string): Promise<void> {
   const c = await getCampaign(campaignId);
@@ -162,26 +164,26 @@ async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<{ matche
 
 /** Everything that must be true before a campaign can go out. Returns the recipient count, or why not. */
 export async function checkReady(c: Campaign | null, from: From, at?: Date): Promise<{ ok: true; recipients: number } | { ok: false; error: string }> {
-  if (!c) return { ok: false, error: "This campaign no longer exists." };
+  if (!c) return { ok: false, error: m("This campaign no longer exists.") };
   if (c.flowId) return { ok: false, error: FLOW_EMAIL };
   if (!from.includes(c.status as From[number])) return { ok: false, error: c.status === "awaiting_approval" ? WAITING : ALREADY_SENT };
   if (isText(c)) {
-    if (!c.text.trim()) return { ok: false, error: "Write the message first." };
+    if (!c.text.trim()) return { ok: false, error: m("Write the message first.") };
     const creds = await textCredentials();
-    if (!creds) return { ok: false, error: "Connect Twilio in Settings first." };
+    if (!creds) return { ok: false, error: m("Connect Twilio in Settings first.") };
     if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
   } else {
     if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
-    if (!c.subject.trim()) return { ok: false, error: "Add a subject line." };
+    if (!c.subject.trim()) return { ok: false, error: m("Add a subject line.") };
   }
   const recipients = await countCampaignRecipients(c);
-  if (recipients === 0) return { ok: false, error: "Nobody matches. Choose who gets this campaign." };
+  if (recipients === 0) return { ok: false, error: m("Nobody matches. Choose who gets this campaign.") };
   if (testing(c)) {
-    if (c.sendTime !== "once") return { ok: false, error: "An A/B test compares people who get the email at the same time. Turn the test off, or send to everyone at once." };
-    if (!c.abTest.subjectB.trim()) return { ok: false, error: "Write the second subject line for the A/B test." };
+    if (c.sendTime !== "once") return { ok: false, error: m("An A/B test compares people who get the email at the same time. Turn the test off, or send to everyone at once.") };
+    if (!c.abTest.subjectB.trim()) return { ok: false, error: m("Write the second subject line for the A/B test.") };
     if (recipients - heldOf(recipients, c.holdoutPercent) < AB_MIN_RECIPIENTS) return { ok: false, error: `An A/B test needs at least ${AB_MIN_RECIPIENTS} people. Turn the test off, or choose more people.` };
   }
-  if (at && at.getTime() <= Date.now()) return { ok: false, error: "Choose a time in the future." };
+  if (at && at.getTime() <= Date.now()) return { ok: false, error: m("Choose a time in the future.") };
   return { ok: true, recipients };
 }
 
@@ -377,7 +379,7 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
   const active = await getActiveProvider({ keepOpen: true });
   if (!active) {
     // Nothing can go out. Pause, so the owner sees it and can resume after connecting a provider.
-    return pauseCampaign(id, "No mail provider is connected.");
+    return pauseCampaign(id, m("No mail provider is connected."));
   }
   try {
     await sendLoop(c, active, opts, sleep);
@@ -394,7 +396,7 @@ async function addLinks(campaignId: string, html: string, known: Map<string, str
   for (const l of await db.select({ id: links.id, url: links.url }).from(links).where(and(eq(links.campaignId, campaignId), inArray(links.url, fresh)))) known.set(l.url, l.id);
 }
 
-const NOT_MADE = "Inboxmill could not put the message together.";
+const NOT_MADE = m("Inboxmill could not put the message together.");
 /** A message that could not be put together was not sent: the person is tried again like after any other failure. */
 async function unmade(row: Claimed, e: unknown): Promise<void> {
   console.error("[send] could not make the message", row.id, e);
@@ -432,7 +434,9 @@ async function sendLoop(
     return v === "b" && testing(c) ? { subject: c.abTest.subjectB, previewText: c.abTest.previewTextB.trim() ? c.abTest.previewTextB : c.previewText, blocks: otherBlocks ?? c.blocks } : { subject: c.subject, previewText: c.previewText, blocks: c.blocks };
   };
   const personal = c.mode === "blocks" && isPersonal([...c.blocks, ...(otherBlocks ?? [])]);
-  const finder = productFinder();
+  // The words Inboxmill adds to each email (the footer, prices) are in the customer language, read once for the run.
+  const [locale, footer] = [await customerLocale(), await customerT()];
+  const finder = productFinder(new Date(), locale);
   /** Emails already rendered: the same blocks and words give the same HTML. */
   const rendered = new Map<string, string>();
   const htmlOf = async ({ previewText, blocks: own }: { previewText: string; blocks: Campaign["blocks"] }, who: Who): Promise<string> => {
@@ -440,7 +444,7 @@ async function sendLoop(
     const key = personal || otherBlocks ? JSON.stringify([previewText, blocks]) : previewText;
     const hit = rendered.get(key);
     if (hit !== undefined) return hit;
-    const html = await campaignHtml({ ...c, previewText }, { blocks });
+    const html = await campaignHtml({ ...c, previewText }, { blocks, locale });
     if (rendered.size >= 200) rendered.clear();
     rendered.set(key, html);
     return html;
@@ -487,7 +491,7 @@ async function sendLoop(
 
       // The list was fixed a while ago, and they have opened the first one since.
       if (c.resendOf && !(await stillQuiet(c.resendOf, row.contact_id!))) {
-        await db.update(sends).set({ status: "skipped", error: "Opened the earlier email before this one went out." }).where(mine);
+        await db.update(sends).set({ status: "skipped", error: m("Opened the earlier email before this one went out.") }).where(mine);
         continue;
       }
       if (limitHours && (await hadEmailLately(row.contact_id!, c, limitHours, clock()))) {
@@ -504,7 +508,7 @@ async function sendLoop(
         const product = about || usesProduct(v.subject, html) ? await finder.subject(who) : null;
         if (about && !product) {
           // "It is back" or "it costs less", about something that sold out or was withdrawn since.
-          await db.update(sends).set({ status: "skipped", error: "The product can no longer be bought." }).where(mine);
+          await db.update(sends).set({ status: "skipped", error: m("The product can no longer be bought.") }).where(mine);
           continue;
         }
         const linked = fillProductLink(html, product?.url);
@@ -513,6 +517,7 @@ async function sendLoop(
         if (personal || changed) await addLinks(id, html, linkIds);
         email = prepareForRecipient({
           base: await baseUrl(),
+          t: footer,
           subject: v.subject,
           html,
           contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product },
@@ -627,11 +632,11 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
   const id = c.id;
   const now = opts.now ?? (() => new Date());
   const creds = await textCredentials();
-  if (!creds || !(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return pauseCampaign(id, creds ? senderMissing(c.channel) : "Twilio is not connected.");
+  if (!creds || !(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return pauseCampaign(id, creds ? senderMissing(c.channel) : m("Twilio is not connected."));
   const zone = await quietZone();
   const consent = c.channel === "sms" ? contacts.smsConsentAt : contacts.whatsappConsentAt;
   const started = Date.now();
-  const finder = productFinder();
+  const finder = productFinder(new Date(), await customerLocale());
   const aboutProduct = usesProduct(c.text);
   let failuresInARow = 0;
 

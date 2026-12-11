@@ -6,14 +6,15 @@ import { contacts, contactTags, customEvents, tags } from "@/db/schema";
 import { emitContact, type EventType } from "@/lib/events/emit";
 import { filterToSql, type Filter } from "./filter";
 import { addSuppression, getSuppression, isSuppressed, removeSuppression } from "./suppression";
+import { m } from "@/lib/i18n/translate";
 
 export { isSuppressed };
 export type Contact = typeof contacts.$inferSelect;
 export type ContactStatus = Contact["status"];
 export type ContactRow = Contact & { tags: string[] };
 
-export const INVALID_EMAIL = "Enter a valid email address.";
-export const COMPLAINED_LOCKED = "A contact who reported spam cannot be re-subscribed.";
+export const INVALID_EMAIL = m("Enter a valid email address.");
+export const COMPLAINED_LOCKED = m("A contact who reported spam cannot be re-subscribed.");
 
 export function normalizeEmail(raw: string): string | null {
   const e = (raw ?? "").trim().toLowerCase();
@@ -120,14 +121,14 @@ export async function updateContactDetails(id: string, input: { firstName?: stri
  */
 export async function setStatus(contactId: string, status: ContactStatus, opts: { campaignId?: string; byOwner?: boolean } = {}) {
   const [c] = await db.select().from(contacts).where(eq(contacts.id, contactId));
-  if (!c) throw new Error("Contact not found.");
+  if (!c) throw new Error(m("Contact not found."));
   if (status === "subscribed") {
     if (c.status === "subscribed") return;
     if (c.status === "complained") throw new Error(COMPLAINED_LOCKED);
-    if (!opts.byOwner) throw new Error("Only the owner can re-subscribe a contact.");
+    if (!opts.byOwner) throw new Error(m("Only the owner can re-subscribe a contact."));
     await removeSuppression(c.email);
   } else if (status === "pending") {
-    throw new Error("Only a website signup can put a contact in waiting.");
+    throw new Error(m("Only a website signup can put a contact in waiting."));
   } else {
     if (c.status === "complained" && status !== "complained") return; // a complaint is final
     await addSuppression(c.email, status, opts.campaignId);

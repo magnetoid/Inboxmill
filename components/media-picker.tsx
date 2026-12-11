@@ -5,6 +5,8 @@ import { FileText, Film, Upload } from "lucide-react";
 import { listMediaAction } from "@/app/(app)/media/actions";
 import { Dialog, field, primary } from "@/app/(app)/forms/forms-client";
 import type { MediaView } from "@/lib/media/service";
+import { useT } from "@/components/i18n";
+import { m } from "@/lib/i18n/translate";
 
 const ACCEPT = { image: "image/jpeg,image/png,image/gif,image/webp", any: "image/jpeg,image/png,image/gif,image/webp,video/mp4,video/quicktime,application/pdf" };
 
@@ -13,11 +15,12 @@ export async function uploadFile(file: File): Promise<{ media: MediaView } | { e
     const res = await fetch(`/api/media?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": file.type || "application/octet-stream" }, body: file });
     return await res.json();
   } catch {
-    return { error: "The upload did not finish. Try again." };
+    return { error: m("The upload did not finish. Try again.") };
   }
 }
 
 export function UploadButton({ onDone, imagesOnly = false }: { onDone: (m: MediaView) => void; imagesOnly?: boolean }) {
+  const t = useT();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +31,7 @@ export function UploadButton({ onDone, imagesOnly = false }: { onDone: (m: Media
         type="file"
         multiple
         hidden
-        aria-label="Choose files"
+        aria-label={t("Choose files")}
         accept={imagesOnly ? ACCEPT.image : ACCEPT.any}
         onChange={async (e) => {
           const files = [...(e.target.files ?? [])];
@@ -37,14 +40,14 @@ export function UploadButton({ onDone, imagesOnly = false }: { onDone: (m: Media
           setError(null);
           for (const f of files) {
             const r = await uploadFile(f);
-            if ("error" in r) setError(`${f.name}: ${r.error}`);
+            if ("error" in r) setError(`${f.name}: ${t(r.error)}`);
             else onDone(r.media);
           }
           setBusy(false);
         }}
       />
       <button type="button" className={primary} disabled={busy} onClick={() => input.current?.click()}>
-        <Upload size={15} /> {busy ? "Uploading" : "Upload"}
+        <Upload size={15} /> {busy ? t("Uploading") : t("Upload")}
       </button>
       {error && (
         <p role="alert" className="text-[13px] text-stamp">
@@ -67,30 +70,31 @@ export function Thumb({ m }: { m: MediaView }) {
 
 /** Pick an uploaded file, or upload one. */
 export function MediaPicker({ onPick, onClose, imagesOnly = false }: { onPick: (m: MediaView) => void; onClose: () => void; imagesOnly?: boolean }) {
+  const t = useT();
   const [items, setItems] = useState<MediaView[] | null>(null);
   const [query, setQuery] = useState("");
   useEffect(() => {
     let current = true;
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       const r = await listMediaAction(query, imagesOnly ? "image" : undefined);
       if (current) setItems(r);
     }, 200);
     return () => {
       current = false;
-      clearTimeout(t);
+      clearTimeout(timer);
     };
   }, [query, imagesOnly]);
   return (
-    <Dialog label="Choose a file" title={imagesOnly ? "Choose a picture" : "Choose a file"} onClose={onClose} wide>
+    <Dialog label={t("Choose a file")} title={imagesOnly ? t("Choose a picture") : t("Choose a file")} onClose={onClose} wide>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <input className={`${field} max-w-xs`} aria-label="Search files" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input className={`${field} max-w-xs`} aria-label={t("Search files")} placeholder={t("Search by name")} value={query} onChange={(e) => setQuery(e.target.value)} />
         <UploadButton imagesOnly={imagesOnly} onDone={(m) => setItems((l) => [m, ...(l ?? [])])} />
       </div>
-      {items?.length === 0 && <p className="py-6 text-center text-[13px] text-muted">{query ? "Nothing with that name." : "Nothing uploaded yet."}</p>}
+      {items?.length === 0 && <p className="py-6 text-center text-[13px] text-muted">{query ? t("Nothing with that name.") : t("Nothing uploaded yet.")}</p>}
       <ul className="grid max-h-[50vh] grid-cols-3 gap-3 overflow-y-auto sm:grid-cols-4">
         {items?.map((m) => (
           <li key={m.id}>
-            <button type="button" onClick={() => onPick(m)} aria-label={`Choose ${m.filename}`} className="block w-full overflow-hidden rounded-lg border border-line text-left hover:border-blue">
+            <button type="button" onClick={() => onPick(m)} aria-label={t("Choose {name}", { name: m.filename })} className="block w-full overflow-hidden rounded-lg border border-line text-left hover:border-blue">
               <span className="block aspect-square bg-mist">
                 <Thumb m={m} />
               </span>

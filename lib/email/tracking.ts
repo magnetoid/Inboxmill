@@ -1,8 +1,12 @@
 import { signToken } from "@/lib/crypto";
-import { applyMerge, type MergeContact } from "./merge";
+import { applyMerge, escapeHtml, type MergeContact } from "./merge";
 import { htmlToText } from "./render";
+import { makeT, type T } from "@/lib/i18n/translate";
 
 export type { MergeContact };
+
+/** English, for when no translator is given. */
+const ENGLISH = makeT("en", {});
 
 const HREF = /(<a\b[^>]*?\bhref\s*=\s*)(["'])(.*?)\2/gi;
 
@@ -30,6 +34,8 @@ export function prepareForRecipient(args: {
   linkIds: Map<string, string>;
   /** The workspace's base URL (baseUrl()): tracking and unsubscribe links point there. */
   base: string;
+  /** The words added under the email, in the customer language (`await customerT()`, once per campaign). English when left out. */
+  t?: T;
 }): { html: string; text: string; subject: string; headers: Record<string, string> } {
   const app = args.base;
   const unsubToken = signToken({ k: "u", s: args.sendId });
@@ -49,9 +55,10 @@ export function prepareForRecipient(args: {
   html = applyMerge(html, args.contact, "html");
 
   if (!hasUnsub) {
+    const t = args.t ?? ENGLISH;
     html = beforeBodyEnd(
       html,
-      `<p style="font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6b7689;text-align:center;margin:16px 0">You get this email because you subscribed. <a href="${unsubUrl}" style="color:#6b7689">Unsubscribe</a></p>`,
+      `<p style="font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6b7689;text-align:center;margin:16px 0">${escapeHtml(t("You get this email because you subscribed."))} <a href="${unsubUrl}" style="color:#6b7689">${escapeHtml(t("Unsubscribe"))}</a></p>`,
     );
   }
   const text = htmlToText(html);

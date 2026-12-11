@@ -2,6 +2,7 @@ import { asc, eq, isNull, lt, or } from "drizzle-orm";
 import { db } from "@/db";
 import { sendingDomains } from "@/db/schema";
 import { checkDomain, systemResolver, type Resolver } from "./check";
+import { m } from "@/lib/i18n/translate";
 
 export type SendingDomain = typeof sendingDomains.$inferSelect;
 
@@ -19,11 +20,16 @@ async function check(row: SendingDomain, dns: Resolver): Promise<SendingDomain> 
 /** Adds a domain and checks it at once. Throws a sentence for the owner when it cannot be added. */
 export async function addDomain(input: { name: string; selector?: string | null }, dns: Resolver = systemResolver()): Promise<SendingDomain> {
   const name = input.name.trim().toLowerCase().replace(/\.$/, "");
-  if (!HOST.test(name)) throw new Error("Enter a domain such as mail.example.com.");
+  if (!HOST.test(name)) throw new Error(m("Enter a domain such as mail.example.com."));
   const selector = input.selector?.trim().toLowerCase().replace(/\._domainkey.*$/, "") || null;
-  if (selector && !SELECTOR.test(selector)) throw new Error("The DKIM name is the short part before ._domainkey, such as s1.");
+  if (selector && !SELECTOR.test(selector)) throw new Error(m("The DKIM name is the short part before ._domainkey, such as s1."));
   const [row] = await db.insert(sendingDomains).values({ name, dkimSelector: selector }).onConflictDoNothing().returning();
-  if (!row) throw new Error(`${name} is already on the list.`);
+  if (!row) {
+    // Imported here: the worker loads this module, and the translations need a request.
+    const { getT } = await import("@/lib/i18n/server");
+    const t = await getT();
+    throw new Error(t("{domain} is already on the list.", { domain: name }));
+  }
   return check(row, dns);
 }
 

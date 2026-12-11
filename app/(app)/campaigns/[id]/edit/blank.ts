@@ -1,59 +1,62 @@
 import { isProductLink } from "@/lib/email/merge";
 import { Code, Columns2, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Share2, ShoppingBag, Sparkles, Type } from "lucide-react";
-import type { Block, ProductSource } from "@/lib/email/blocks";
+import type { Block, Leaf, ProductSource } from "@/lib/email/blocks";
+import type { Template } from "@/lib/email/templates";
+import { m, type T } from "@/lib/i18n/translate";
 
 export const newId = () => Math.random().toString(36).slice(2, 10);
 
-export const blank: Record<Block["type"], () => Block> = {
+/** New blocks. What they put in the email is the owner's own text from then on, so it is written in the owner's language. */
+export const blank: Record<Block["type"], (t: T) => Block> = {
   heading: () => ({ id: newId(), type: "heading", text: "", align: "left" }),
   text: () => ({ id: newId(), type: "text", text: "" }),
   image: () => ({ id: newId(), type: "image", src: "", alt: "" }),
-  button: () => ({ id: newId(), type: "button", label: "Shop now", href: "" }),
+  button: (t) => ({ id: newId(), type: "button", label: t("Shop now"), href: "" }),
   columns: () => ({ id: newId(), type: "columns", columns: [[], []] }),
-  product: () => ({ id: newId(), type: "product", name: "", price: "", href: "", label: "Shop now" }),
-  products: () => ({ id: newId(), type: "products", source: "for_you", max: 4, perRow: 2, label: "Shop now" }),
+  product: (t) => ({ id: newId(), type: "product", name: "", price: "", href: "", label: t("Shop now") }),
+  products: (t) => ({ id: newId(), type: "products", source: "for_you", max: 4, perRow: 2, label: t("Shop now") }),
   social: () => ({ id: newId(), type: "social", links: [] }),
   divider: () => ({ id: newId(), type: "divider" }),
   spacer: () => ({ id: newId(), type: "spacer", size: "m" }),
   html: () => ({ id: newId(), type: "html", html: "" }),
 };
 export const blockMeta: Record<Block["type"], [string, typeof Type]> = {
-  heading: ["Heading", Heading],
-  text: ["Text", Type],
-  image: ["Image", ImageIcon],
-  button: ["Button", RectangleHorizontal],
-  columns: ["Columns", Columns2],
-  product: ["Product", ShoppingBag],
-  products: ["Products for each person", Sparkles],
-  social: ["Social links", Share2],
-  divider: ["Divider", Minus],
-  spacer: ["Space", MoveVertical],
+  heading: [m("Heading"), Heading],
+  text: [m("Text"), Type],
+  image: [m("Image"), ImageIcon],
+  button: [m("Button"), RectangleHorizontal],
+  columns: [m("Columns"), Columns2],
+  product: [m("Product"), ShoppingBag],
+  products: [m("Products for each person"), Sparkles],
+  social: [m("Social links"), Share2],
+  divider: [m("Divider"), Minus],
+  spacer: [m("Space"), MoveVertical],
   html: ["HTML", Code],
 };
 
 /** What a "products" block can show: its name, and what to know about it. */
 export const SOURCES: Record<ProductSource, [string, string]> = {
-  for_you: ["Picks for them", "What people with the same taste bought, then best sellers. Leaves out what they already have."],
-  cart: ["Their cart", "What they put in the cart in the last 7 days and did not buy. Needs the site script."],
-  subject: ["The flow's product", "For back-in-stock and price-drop flows: the product it is about."],
-  viewed: ["What they looked at", "From the last 30 days, newest first. Needs the site script."],
-  best_sellers: ["Best sellers", "Most sold in the last 90 days, without what they already have."],
-  newest: ["New products", "The newest in your shop, without what they already have."],
+  for_you: [m("Picks for them"), m("What people with the same taste bought, then best sellers. Leaves out what they already have.")],
+  cart: [m("Their cart"), m("What they put in the cart in the last 7 days and did not buy. Needs the site script.")],
+  subject: [m("The flow's product"), m("For back-in-stock and price-drop flows: the product it is about.")],
+  viewed: [m("What they looked at"), m("From the last 30 days, newest first. Needs the site script.")],
+  best_sellers: [m("Best sellers"), m("Most sold in the last 90 days, without what they already have.")],
+  newest: [m("New products"), m("The newest in your shop, without what they already have.")],
 };
 
 export const isUrl = (u: string | undefined) => !!u && /^https?:\/\/\S+$/i.test(u);
 const isLink = (u: string | undefined) => isUrl(u) || (!!u && isProductLink(u));
-/** What a block still needs before it can be saved, or null. */
+/** What a block still needs before it can be saved, or null. Show it with t(). */
 export function missing(b: Block): string | null {
   switch (b.type) {
     case "image":
-      return !isUrl(b.src) ? "Choose a picture." : b.href && !isLink(b.href) ? "The link must start with https://." : null;
+      return !isUrl(b.src) ? m("Choose a picture.") : b.href && !isLink(b.href) ? m("The link must start with https://.") : null;
     case "button":
-      return !b.label.trim() ? "Give the button a label." : !isLink(b.href) ? "Give the button a link that starts with https://." : null;
+      return !b.label.trim() ? m("Give the button a label.") : !isLink(b.href) ? m("Give the button a link that starts with https://.") : null;
     case "product":
-      return !b.name.trim() ? "Choose a product." : !isLink(b.href) ? "Give the product a link that starts with https://." : b.image && !isUrl(b.image) ? "The picture's address must start with https://." : null;
+      return !b.name.trim() ? m("Choose a product.") : !isLink(b.href) ? m("Give the product a link that starts with https://.") : b.image && !isUrl(b.image) ? m("The picture's address must start with https://.") : null;
     case "social":
-      return b.links.every((l) => isUrl(l.url)) ? null : "Give every network a link that starts with https://.";
+      return b.links.every((l) => isUrl(l.url)) ? null : m("Give every network a link that starts with https://.");
     case "columns":
       return b.columns.flat().map(missing).find(Boolean) ?? null;
     default:
@@ -66,3 +69,11 @@ export function putIn(el: HTMLInputElement, text: string, tag: string): string {
   const at = Math.min(el.selectionStart ?? text.length, text.length);
   return text.slice(0, at) + tag + text.slice(Math.min(el.selectionEnd ?? at, text.length));
 }
+
+const NAME_TAG = "{{first_name|there}}";
+/** Starter text, with the first-name field kept out of the sentence so the sentence can be translated. */
+const say = (t: T, text: string) => (text.includes(NAME_TAG) ? t(text.split(NAME_TAG).join("{name}"), { name: `{{first_name|${t("there")}}}` }) : t(text));
+const localLeaf = (t: T, b: Block): Block =>
+  b.type === "heading" || b.type === "text" ? { ...b, text: say(t, b.text) } : b.type === "button" ? { ...b, label: say(t, b.label) } : b.type === "columns" ? { ...b, columns: b.columns.map((c) => c.map((x) => localLeaf(t, x) as Leaf)) } : b;
+/** A starter layout in the owner's language: once used, its words are the owner's own. The owner's own templates stay as they are. */
+export const localStarter = (t: T, tpl: Template): Template => (tpl.id.startsWith("starter:") ? { ...tpl, name: t(tpl.name), blocks: tpl.blocks.map((b) => localLeaf(t, b)) } : tpl);

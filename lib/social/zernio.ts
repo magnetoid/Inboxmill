@@ -2,8 +2,9 @@
 import { callJson, ServiceError } from "@/lib/connectors/http";
 import { getConnection, noteError, secretOf, type Connection } from "@/lib/connectors/store";
 import { zernioBase, zernioWords } from "@/lib/connectors/zernio";
+import { m } from "@/lib/i18n/translate";
 
-export const NOT_CONNECTED = "Connect Zernio in Settings first.";
+export const NOT_CONNECTED = m("Connect Zernio in Settings first.");
 
 type Call = { method?: string; query?: Record<string, string | number | undefined>; json?: unknown; idempotencyKey?: string; timeoutMs?: number };
 

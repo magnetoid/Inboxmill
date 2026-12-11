@@ -1,4 +1,5 @@
 /** Who may do what. Pure: safe to import in client components. See docs/superpowers/specs/2026-12-10-team-accounts.md. */
+import { m } from "@/lib/i18n/translate";
 
 export const ROLES = ["owner", "admin", "editor", "viewer"] as const;
 export type Role = (typeof ROLES)[number];
@@ -15,12 +16,12 @@ const GRANTS: Record<Role, readonly Permission[]> = {
   viewer: ["view"],
 };
 
-export const ROLE_LABEL: Record<Role, string> = { owner: "Owner", admin: "Admin", editor: "Editor", viewer: "Viewer" };
+export const ROLE_LABEL: Record<Role, string> = { owner: m("Owner"), admin: m("Admin"), editor: m("Editor"), viewer: m("Viewer") };
 export const ROLE_HINT: Record<Role, string> = {
-  owner: "Everything. There is one owner.",
-  admin: "Everything except changing the owner: sending, settings and the team.",
-  editor: "Writes campaigns, flows, forms, posts and contacts. Cannot send, publish or change settings.",
-  viewer: "Sees everything, changes nothing.",
+  owner: m("Everything. There is one owner."),
+  admin: m("Everything except changing the owner: sending, settings and the team."),
+  editor: m("Writes campaigns, flows, forms, posts and contacts. Cannot send, publish or change settings."),
+  viewer: m("Sees everything, changes nothing."),
 };
 
 export function isRole(v: unknown): v is Role {

@@ -4,6 +4,7 @@ import { useCan } from "@/components/role";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Pause, Play, Square, Undo2 } from "lucide-react";
+import { useT } from "@/components/i18n";
 import { campaignControlAction, resendAction } from "../actions";
 
 type ControlsProps = { id: string; status: string; flow: boolean; /** Some people got it and did not open it. */ again?: boolean };
@@ -12,8 +13,8 @@ type ControlsProps = { id: string; status: string; flow: boolean; /** Some peopl
 export function AutoRefresh() {
   const router = useRouter();
   useEffect(() => {
-    const t = setInterval(() => router.refresh(), 5000);
-    return () => clearInterval(t);
+    const timer = setInterval(() => router.refresh(), 5000);
+    return () => clearInterval(timer);
   }, [router]);
   return null;
 }
@@ -38,6 +39,7 @@ function useControl(id: string) {
 }
 
 function StatusControlsInner({ id, status, flow, again }: ControlsProps) {
+  const t = useT();
   const canEdit = useCan("edit");
   const [resendError, setResendError] = useState<string | null>(null);
   const [copying, startCopy] = useTransition();
@@ -48,23 +50,23 @@ function StatusControlsInner({ id, status, flow, again }: ControlsProps) {
       {error && <span role="alert" className="text-[13px] text-stamp">{error}</span>}
       {status === "sending" && (
         <button disabled={pending} onClick={() => run("pause")} className={quiet}>
-          <Pause size={14} /> Pause
+          <Pause size={14} /> {t("Pause")}
         </button>
       )}
       {status === "paused" && !flow && (
         <button
           disabled={pending}
           onClick={() => {
-            if (confirm("Stop this campaign for good? People who have not had it yet will not get it, and it cannot be resumed.")) run("stop");
+            if (confirm(t("Stop this campaign for good? People who have not had it yet will not get it, and it cannot be resumed."))) run("stop");
           }}
           className={quiet}
         >
-          <Square size={14} /> Stop for good
+          <Square size={14} /> {t("Stop for good")}
         </button>
       )}
       {status === "paused" && (
         <button disabled={pending} onClick={() => run("resume")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50">
-          <Play size={14} /> Resume
+          <Play size={14} /> {t("Resume")}
         </button>
       )}
       {resendError && <span role="alert" className="text-[13px] text-stamp">{resendError}</span>}
@@ -80,12 +82,12 @@ function StatusControlsInner({ id, status, flow, again }: ControlsProps) {
           }
           className={quiet}
         >
-          <Undo2 size={14} /> Send again to people who did not open
+          <Undo2 size={14} /> {t("Send again to people who did not open")}
         </button>
       )}
       {status === "scheduled" && (
         <button disabled={pending} onClick={() => run("cancel", () => router.push(`/campaigns/${id}/edit`))} className={quiet}>
-          <Undo2 size={14} /> Cancel schedule and edit
+          <Undo2 size={14} /> {t("Cancel schedule and edit")}
         </button>
       )}
     </span>
@@ -93,25 +95,25 @@ function StatusControlsInner({ id, status, flow, again }: ControlsProps) {
 }
 
 function ResendUnconfirmedInner({ id, count }: { id: string; count: number }) {
+  const t = useT();
   const { pending, error, run } = useControl(id);
-  const people = `${count.toLocaleString("en-IE")} ${count === 1 ? "person" : "people"}`;
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-wheat/50 bg-wheat-soft px-5 py-4">
       <p className="max-w-[70ch] text-[13.5px]">
-        <span className="font-semibold">
-          {count.toLocaleString("en-IE")} {count === 1 ? "email" : "emails"} may or may not have gone out
-        </span>{" "}
-        because sending was interrupted. Sending again could give {count === 1 ? "this person" : "some of them"} the email twice.
+        {t.rich("<b>{n, plural, one {# email} other {# emails}} may or may not have gone out</b> because sending was interrupted. Sending again could give {n, plural, one {this person} other {some of them}} the email twice.", {
+          n: count,
+          b: (c) => <span className="font-semibold">{c}</span>,
+        })}
         {error && <span role="alert" className="mt-1 block text-stamp">{error}</span>}
       </p>
       <button
         disabled={pending}
         onClick={() => {
-          if (confirm(`Send this campaign again to ${people}? Some may already have it.`)) run("resend");
+          if (confirm(t("Send this campaign again to {n, plural, one {# person} other {# people}}? Some may already have it.", { n: count }))) run("resend");
         }}
         className={quiet}
       >
-        Re-send to {count === 1 ? "this" : "these"} {people}
+        {t("Re-send to {n, plural, one {this # person} other {these # people}}", { n: count })}
       </button>
     </div>
   );

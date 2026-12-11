@@ -8,6 +8,9 @@ import { z } from "zod";
 import { can } from "@/lib/roles";
 import { listMembers } from "@/lib/team";
 import { requireUser } from "@/lib/session";
+import { getT } from "@/lib/i18n/server";
+import type { T } from "@/lib/i18n/translate";
+import { showMessage } from "@/lib/campaigns/messages";
 import { createCampaign, deleteCampaign, duplicateCampaign, getCampaign, resendDraft, sendTests, sendTextTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
 import { getTextSettings } from "@/lib/channels/settings";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
@@ -19,12 +22,14 @@ import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, start
 import { getActiveProviderRow } from "@/lib/providers";
 import { countLimited, sendingRules } from "@/lib/campaigns/timing";
 
-const msg = (e: unknown) =>
-  e instanceof z.ZodError ? (e.issues[0]?.message ?? "Check the content.") : e instanceof Error ? e.message : "Something went wrong.";
+/** Errors from lib functions are English, marked with m() where they are written: shown here in the reader's language. */
+const msg = (t: T, e: unknown) =>
+  e instanceof z.ZodError ? (e.issues[0]?.message ? showMessage(t, e.issues[0].message) : t("Check the content.")) : e instanceof Error ? showMessage(t, e.message) : t("Something went wrong.");
 
 export async function newCampaignAction(name: string, channel: "email" | "sms" | "whatsapp" = "email"): Promise<{ id: string } | { error: string }> {
   await requireUser("edit");
-  if (!name.trim()) return { error: "Give the campaign a name." };
+  const t = await getT();
+  if (!name.trim()) return { error: t("Give the campaign a name.") };
   const c = await createCampaign(name, ["sms", "whatsapp"].includes(channel) ? channel : "email");
   revalidatePath("/campaigns");
   return { id: c.id };
@@ -34,34 +39,36 @@ export type DraftPatch = { name?: string; subject?: string; previewText?: string
 
 export async function saveDraftAction(id: string, patch: DraftPatch): Promise<{ ok: true } | { error: string }> {
   const me = await requireUser("edit");
+  const t = await getT();
   try {
     // A scheduled campaign goes out as it is: only those who may send can change it.
     await updateCampaign(id, patch as never, can(me.role, "send") ? {} : { allowed: ["draft"] });
     return { ok: true };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
 export async function sendTestAction(id: string, to?: string): Promise<{ ok: string } | { error: string }> {
   const owner = await requireUser("edit");
+  const t = await getT();
   try {
     const c = await getCampaign(id);
     if (c && c.channel !== "email") {
       // A text test goes to any number and costs money.
       await requireUser("send");
-      const t = await sendTextTest(id, to ?? "");
-      return t.ok ? { ok: `Test sent to ${t.to}.` } : { error: t.error };
+      const sent = await sendTextTest(id, to ?? "");
+      return sent.ok ? { ok: t("Test sent to {to}.", { to: sent.to }) } : { error: showMessage(t, sent.error) };
     }
     // Those who may not send can test only on the team's own addresses.
     if (!can(owner.role, "send") && to?.trim()) {
       const team = new Set((await listMembers()).map((m) => m.email.toLowerCase()));
-      if (to.split(/[\s,;]+/).filter(Boolean).some((a) => !team.has(a.toLowerCase()))) return { error: "Editors can send tests only to people on the team." };
+      if (to.split(/[\s,;]+/).filter(Boolean).some((a) => !team.has(a.toLowerCase()))) return { error: t("Editors can send tests only to people on the team.") };
     }
     const r = await sendTests(id, to?.trim() ? to : owner.email);
-    return r.ok ? { ok: `Test sent to ${r.to.join(", ")}.` } : { error: r.error };
+    return r.ok ? { ok: t("Test sent to {to}.", { to: r.to.join(", ") }) } : { error: showMessage(t, r.error) };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
@@ -81,35 +88,38 @@ export async function previewAction(input: { mode: "blocks" | "html"; blocks: un
 
 export async function duplicateAction(id: string): Promise<{ id: string } | { error: string }> {
   await requireUser("edit");
+  const t = await getT();
   try {
     const c = await duplicateCampaign(id);
     revalidatePath("/campaigns");
     return { id: c.id };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
 /** A draft for the people who got this campaign and did not open it. */
 export async function resendAction(id: string): Promise<{ id: string } | { error: string }> {
   await requireUser("edit");
+  const t = await getT();
   try {
     const c = await resendDraft(id);
     revalidatePath("/campaigns");
     return { id: c.id };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
 export async function deleteAction(id: string): Promise<{ ok: true } | { error: string }> {
   await requireUser("edit");
+  const t = await getT();
   try {
     await deleteCampaign(id);
     revalidatePath("/campaigns");
     return { ok: true };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
@@ -133,47 +143,51 @@ export async function sendInfoAction(id: string): Promise<{ recipients: number; 
 
 export async function startCampaignAction(id: string, at?: string): Promise<{ ok: true; recipients: number; scheduled: boolean } | { error: string }> {
   await requireUser("send");
+  const t = await getT();
   const when = at ? new Date(at) : undefined;
-  if (when && Number.isNaN(when.getTime())) return { error: "Choose a date and time." };
+  if (when && Number.isNaN(when.getTime())) return { error: t("Choose a date and time.") };
   try {
     const r = await startCampaign(id, { at: when });
-    if (!r.ok) return { error: r.error };
+    if (!r.ok) return { error: showMessage(t, r.error) };
     revalidatePath("/campaigns");
     return { ok: true, recipients: r.recipients, scheduled: !!when && when.getTime() > Date.now() };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
 export async function approveRequestAction(id: string, sendNow: boolean, seen: { requestedAt: string; recipients: number }): Promise<{ ok: true; scheduled: boolean } | { error: string }> {
   await requireUser("send");
+  const t = await getT();
   try {
-    if (!seen || typeof seen.requestedAt !== "string" || !Number.isInteger(seen.recipients) || Number.isNaN(Date.parse(seen.requestedAt))) return { error: "Open the campaign again and approve from there." };
+    if (!seen || typeof seen.requestedAt !== "string" || !Number.isInteger(seen.recipients) || Number.isNaN(Date.parse(seen.requestedAt))) return { error: t("Open the campaign again and approve from there.") };
     const r = await approveRequest(id, { sendNow, seen });
     revalidatePath("/campaigns");
     revalidatePath(`/campaigns/${id}`);
     revalidatePath("/");
-    return r.ok ? { ok: true, scheduled: r.scheduled } : { error: r.error };
+    return r.ok ? { ok: true, scheduled: r.scheduled } : { error: showMessage(t, r.error) };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
 export async function declineRequestAction(id: string, reason: string): Promise<{ ok: true } | { error: string }> {
   await requireUser("send");
+  const t = await getT();
   try {
     const r = await declineRequest(id, reason);
     revalidatePath("/campaigns");
     revalidatePath(`/campaigns/${id}`);
     revalidatePath("/");
-    return r.ok ? { ok: true } : { error: r.error };
+    return r.ok ? { ok: true } : { error: showMessage(t, r.error) };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
 export async function campaignControlAction(id: string, what: "pause" | "resume" | "stop" | "cancel" | "resend"): Promise<{ ok: true } | { error: string }> {
   await requireUser("send");
+  const t = await getT();
   try {
     if (what === "pause") await pauseCampaign(id);
     else if (what === "resume") await resumeCampaign(id);
@@ -184,7 +198,7 @@ export async function campaignControlAction(id: string, what: "pause" | "resume"
     revalidatePath(`/campaigns/${id}`);
     return { ok: true };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 
@@ -199,11 +213,12 @@ export async function listTemplatesAction(): Promise<{ own: Template[]; starters
 }
 export async function saveTemplateAction(name: string, blocks: unknown[], styles: ThemePatch | null): Promise<{ ok: true } | { error: string }> {
   await requireUser("edit");
+  const t = await getT();
   try {
     await saveTemplate(String(name), blocks, styles);
     return { ok: true };
   } catch (e) {
-    return { error: msg(e) };
+    return { error: msg(t, e) };
   }
 }
 export async function deleteTemplateAction(id: string): Promise<void> {

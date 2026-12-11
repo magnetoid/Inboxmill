@@ -40,16 +40,29 @@ import { workspaces as workspacesTable } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { activity, listInvitations, listMembers } from "@/lib/team";
 import { can } from "@/lib/roles";
+import { LanguagePanel } from "./language-panel";
+import { customerLocale, getFormat, getT } from "@/lib/i18n/server";
+import { isLocale, type Locale } from "@/lib/i18n/locales";
+import { user as userTable } from "@/db/schema";
 
-const at = (d: Date) => d.toLocaleString("en-IE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+async function Language({ meId, canManage }: { meId: string; canManage: boolean }) {
+  const [[row], customer] = await Promise.all([controlDb.select({ locale: userTable.locale }).from(userTable).where(eq(userTable.id, meId)), customerLocale()]);
+  const t = await getT();
+  return (
+    <Panel id="language" title={t("Language")} className="mb-5" flush>
+      <LanguagePanel mine={isLocale(row?.locale) ? (row.locale as Locale) : null} customer={canManage ? customer : null} />
+    </Panel>
+  );
+}
 
 /** The main workspace lists every workspace; any other shows its own address and domain. */
 async function WorkspaceSettings() {
   const ws = await currentWorkspace();
+  const t = await getT();
   if (!ws.id) {
     const rows = (await listWorkspaces()).map((w) => ({ id: w.id, name: w.name, url: baseUrlOf(w), status: w.status, error: w.error, domain: w.customDomain, domainStatus: w.domainStatus }));
     return (
-      <Panel id="workspaces" title="Workspaces" aside={<Badge tone="grey">{rows.length + 1} in all</Badge>} className="mb-5" flush>
+      <Panel id="workspaces" title={t("Workspaces")} aside={<Badge tone="grey">{t("{n, number} in all", { n: rows.length + 1 })}</Badge>} className="mb-5" flush>
         <WorkspacesPanel rows={rows} host={new URL(ws.baseUrl).host} />
       </Panel>
     );
@@ -57,7 +70,7 @@ async function WorkspaceSettings() {
   const [row] = await controlDb.select().from(workspacesTable).where(eq(workspacesTable.id, ws.id));
   if (!row) return null;
   return (
-    <Panel id="address" title="Address" aside={row.customDomain ? row.domainStatus === "active" ? <Badge tone="leaf">Own domain</Badge> : <Badge tone="wheat">Domain not pointing here</Badge> : <Badge tone="grey">Subdomain</Badge>} className="mb-5" flush>
+    <Panel id="address" title={t("Address")} aside={row.customDomain ? row.domainStatus === "active" ? <Badge tone="leaf">{t("Own domain")}</Badge> : <Badge tone="wheat">{t("Domain not pointing here")}</Badge> : <Badge tone="grey">{t("Subdomain")}</Badge>} className="mb-5" flush>
       <AddressPanel url={ws.baseUrl} subdomainUrl={baseUrlOf({ slug: row.slug, customDomain: null, domainStatus: "none" })} domain={row.customDomain} domainStatus={row.domainStatus} target={cnameTarget(row)} canManage />
     </Panel>
   );
@@ -66,8 +79,9 @@ async function WorkspaceSettings() {
 async function Team({ meId, canManage }: { meId: string; canManage: boolean }) {
   const members: MemberRow[] = (await listMembers()).map((m) => ({ id: m.id, name: m.name, email: m.email, role: m.role, you: m.id === meId }));
   const invitations: InvitationRow[] = canManage ? (await listInvitations()).map((i) => ({ id: i.id, email: i.email, role: i.role, expiresAt: i.expiresAt.toISOString(), invitedBy: i.invitedBy })) : [];
+  const t = await getT();
   return (
-    <Panel id="team" title="Team" aside={<Badge tone="grey">{members.length === 1 ? "1 person" : `${members.length} people`}</Badge>} className="mb-5" flush>
+    <Panel id="team" title={t("Team")} aside={<Badge tone="grey">{t("{n, plural, one {# person} other {# people}}", { n: members.length })}</Badge>} className="mb-5" flush>
       <TeamPanel members={members} invitations={invitations} canManage={canManage} />
     </Panel>
   );
@@ -75,15 +89,16 @@ async function Team({ meId, canManage }: { meId: string; canManage: boolean }) {
 
 async function Activity() {
   const rows = await activity(200);
+  const [t, f] = await Promise.all([getT(), getFormat()]);
   return (
-    <Panel id="activity" title="Activity" aside={<span className="text-xs text-muted">Latest {rows.length}</span>} className="mt-5" flush>
+    <Panel id="activity" title={t("Activity")} aside={<span className="text-xs text-muted">{t("Latest {n, number}", { n: rows.length })}</span>} className="mt-5" flush>
       {rows.length === 0 ? (
-        <p className="p-5 text-[13.5px] text-muted">Nothing yet. Invitations, role changes, approvals and connections show here.</p>
+        <p className="p-5 text-[13.5px] text-muted">{t("Nothing yet. Invitations, role changes, approvals and connections show here.")}</p>
       ) : (
         <ul className="max-h-[420px] divide-y divide-line overflow-y-auto">
           {rows.map((r) => (
             <li key={r.id} className="grid grid-cols-[110px_1fr] gap-3 px-5 py-2.5 text-[13px] sm:grid-cols-[110px_180px_1fr]">
-              <span className="num text-muted">{at(r.at)}</span>
+              <span className="num text-muted">{f.dateTime(r.at)}</span>
               <span className="truncate font-medium">{r.who}</span>
               <span className="col-span-2 text-muted sm:col-span-1">{r.summary || r.action}</span>
             </li>
@@ -97,10 +112,12 @@ async function Activity() {
 
 export default async function Settings() {
   const me = await requireUser("view");
+  const t = await getT();
   if (!can(me.role, "manage"))
     return (
       <>
-        <PageHeader title="Settings" lead="Only the owner and admins change settings. Here is who is on the team." />
+        <PageHeader title={t("Settings")} lead={t("Only the owner and admins change settings. Here is who is on the team.")} />
+        <Language meId={me.id} canManage={false} />
         <Team meId={me.id} canManage={false} />
       </>
     );
@@ -140,65 +157,66 @@ export default async function Settings() {
   const connections: ConnectionRow[] = CONNECTORS.map((c) => ({ id: c.id, label: c.label, group: c.group, detail: c.detail, panel: c.panel ?? null, fields: c.fields ?? [], connected: connected.has(c.id), config: (c.fields ? connected.get(c.id)?.config : null) ?? {}, error: connected.get(c.id)?.lastError ?? null }));
   return (
     <>
-      <PageHeader title="Settings" lead="Connect your shop, choose who delivers your messages, and manage sending domains." />
+      <PageHeader title={t("Settings")} lead={t("Connect your shop, choose who delivers your messages, and manage sending domains.")} />
 
       {requests.length > 0 && (
-        <Panel title="Waiting for your approval" aside={<Badge tone="wheat">{requests.length === 1 ? "1 request" : `${requests.length} requests`}</Badge>} className="mb-5" flush>
+        <Panel title={t("Waiting for your approval")} aside={<Badge tone="wheat">{t("{n, plural, one {# request} other {# requests}}", { n: requests.length })}</Badge>} className="mb-5" flush>
           <RequestsPanel requests={requests} />
         </Panel>
       )}
 
+      <Language meId={me.id} canManage />
       <Team meId={me.id} canManage />
       <WorkspaceSettings />
 
-      <Panel id="mail" title="Mail provider" aside={row ? <Badge tone="leaf">Connected</Badge> : <Badge tone="wheat">Not connected</Badge>} className="mb-5" flush>
+      <Panel id="mail" title={t("Mail provider")} aside={row ? <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="wheat">{t("Not connected")}</Badge>} className="mb-5" flush>
         <ProviderPanel saved={saved} webhookUrl={`${base}/api/webhooks/ses`} hookUrls={hookUrls} />
       </Panel>
 
-      <Panel id="sending" title="Sending rules" className="mb-5" flush>
+      <Panel id="sending" title={t("Sending rules")} className="mb-5" flush>
         <SendingPanel view={{ limitHours: rules.limitHours, warmup }} />
       </Panel>
 
-      <Panel id="shop" title="Shop" aside={shop.connected ? shop.lastError ? <Badge tone="wheat">Needs a look</Badge> : <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
+      <Panel id="shop" title={t("Shop")} aside={shop.connected ? shop.lastError ? <Badge tone="wheat">{t("Needs a look")}</Badge> : <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="grey">{t("Not connected")}</Badge>} className="mb-5" flush>
         <ShopPanel shop={shop.connected ? { platform: shop.platform, url: shop.url!, currency: shop.currency, webhooks: shop.webhooks, lastSyncAt: shop.lastSyncAt?.toISOString() ?? null, lastError: shop.lastError, products: shop.products, orders: shop.allOrders } : null} />
       </Panel>
 
-      <Panel id="site" title="Site tracking and popups" aside={seen.hosts.length ? <Badge tone="leaf">Recording</Badge> : sites.length ? <Badge tone="wheat">No activity yet</Badge> : <Badge tone="grey">Not set up</Badge>} className="mb-5" flush>
+      <Panel id="site" title={t("Site tracking and popups")} aside={seen.hosts.length ? <Badge tone="leaf">{t("Recording")}</Badge> : sites.length ? <Badge tone="wheat">{t("No activity yet")}</Badge> : <Badge tone="grey">{t("Not set up")}</Badge>} className="mb-5" flush>
         <div className="flex flex-wrap items-center justify-between gap-3 p-5">
           <p className="max-w-[60ch] text-[13.5px] text-muted">
             {sites.length
-              ? `One script on ${sites.join(", ")} records what visitors look at and shows your live forms and popups.`
-              : "One script on your shop records what visitors look at and shows your live forms and popups. Add your shop's address to start recording."}
+              ? t("One script on {sites} records what visitors look at and shows your live forms and popups.", { sites: sites.join(", ") })
+              : t("One script on your shop records what visitors look at and shows your live forms and popups. Add your shop's address to start recording.")}
           </p>
-          <InstallButton label="Set up site tracking" appUrl={base} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
+          <InstallButton label={t("Set up site tracking")} appUrl={base} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
         </div>
       </Panel>
 
-      <Panel id="text" title="Text messages and notifications" aside={text ? <Badge tone="leaf">Twilio connected</Badge> : <Badge tone="grey">Twilio not connected</Badge>} className="mb-5" flush>
+      <Panel id="text" title={t("Text messages and notifications")} aside={text ? <Badge tone="leaf">{t("Twilio connected")}</Badge> : <Badge tone="grey">{t("Twilio not connected")}</Badge>} className="mb-5" flush>
         <ChannelsPanel view={{ text, hookUrl: `${base}/api/webhooks/twilio`, push, workerLine: pushWorkerLine(base), timeZone, zones }} />
       </Panel>
 
-      <Panel title="Janus" aside={janus.hasKey ? <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
+      <Panel title="Janus" aside={janus.hasKey ? <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="grey">{t("Not connected")}</Badge>} className="mb-5" flush>
         <JanusPanel url={janus.url} hasKey={janus.hasKey} door={`${base}/api/mcp`} />
       </Panel>
 
-      <Panel id="agents" title="Agent and API access" aside={active ? <Badge tone="leaf">{active === 1 ? "1 key" : `${active} keys`}</Badge> : <Badge tone="grey">No keys</Badge>} className="mb-5" flush>
+      <Panel id="agents" title={t("Agent and API access")} aside={active ? <Badge tone="leaf">{t("{n, plural, one {# key} other {# keys}}", { n: active })}</Badge> : <Badge tone="grey">{t("No keys")}</Badge>} className="mb-5" flush>
         <AgentAccessPanel keys={keys} address={`${base}/api/mcp`} api={`${base}/api/v1`} />
       </Panel>
 
-      <Panel id="webhooks" title="Webhooks" aside={webhooks.length ? <Badge tone="leaf">{webhooks.length === 1 ? "1 address" : `${webhooks.length} addresses`}</Badge> : <Badge tone="grey">None</Badge>} className="mb-5" flush>
+      <Panel id="webhooks" title={t("Webhooks")} aside={webhooks.length ? <Badge tone="leaf">{t("{n, plural, one {# address} other {# addresses}}", { n: webhooks.length })}</Badge> : <Badge tone="grey">{t("None")}</Badge>} className="mb-5" flush>
         <WebhooksPanel rows={webhooks} choices={Object.entries(EVENT_TYPES).map(([type, help]) => ({ type, help }))} />
       </Panel>
 
-      <Panel id="brand" title="Brand" className="mb-5" flush>
+      <Panel id="brand" title={t("Brand")} className="mb-5" flush>
         <BrandPanel brand={await getBrand()} />
       </Panel>
 
-      <Panel id="domains" title="Sending domains" className="mb-5" flush>
+      <Panel id="domains" title={t("Sending domains")} className="mb-5" flush>
         <DomainsPanel rows={domains} fromDomain={row?.fromEmail.split("@")[1]?.toLowerCase() ?? null} />
       </Panel>
 
-      <Panel id="connections" title="Connections" flush>
+      <Panel id="connections" title={t("Connections")} flush>
         <ConnectionsPanel rows={connections} />
       </Panel>
 

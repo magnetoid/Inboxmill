@@ -3,9 +3,10 @@
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
 import { cents, idOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { m } from "@/lib/i18n/translate";
 
-const REFUSED = "Medusa refused this secret API key. Check it in Settings → Secret API Keys.";
-const NOT_MEDUSA = "That address did not answer like a Medusa server. Use the address of the Medusa backend, not the shop's storefront.";
+const REFUSED = m("Medusa refused this secret API key. Check it in Settings → Secret API Keys.");
+const NOT_MEDUSA = m("That address did not answer like a Medusa server. Use the address of the Medusa backend, not the shop's storefront.");
 
 function normalizeUrl(input: string): { ok: true; url: string } | { ok: false; error: string } {
   const a = webAddress(input, "https://api.shop.example.com");

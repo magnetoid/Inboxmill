@@ -3,10 +3,12 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, Plus, Trash2, X } from "lucide-react";
+import { useT } from "@/components/i18n";
 import { Button } from "@/components/ui";
 import { deleteAction, duplicateAction, newCampaignAction } from "./actions";
 
 export function NewCampaignButton() {
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -21,14 +23,14 @@ export function NewCampaignButton() {
   return (
     <>
       <Button onClick={() => setOpen(true)}>
-        <Plus size={15} /> New campaign
+        <Plus size={15} /> {t("New campaign")}
       </Button>
       {open && (
         <div className="fixed inset-0 z-20 grid place-items-center bg-ink/40 p-4" onClick={() => setOpen(false)}>
           <form
             role="dialog"
             aria-modal="true"
-            aria-label="New campaign"
+            aria-label={t("New campaign")}
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
@@ -44,22 +46,22 @@ export function NewCampaignButton() {
             className="w-full max-w-md space-y-4 rounded-2xl bg-surface p-6 text-left shadow-xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-semibold">New campaign</h2>
-              <button type="button" aria-label="Close" onClick={() => setOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
+              <h2 className="font-display text-xl font-semibold">{t("New campaign")}</h2>
+              <button type="button" aria-label={t("Close")} onClick={() => setOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
                 <X size={17} />
               </button>
             </div>
             <label className="block">
-              <span className="mb-1 block text-[13px] font-medium">Name</span>
-              <input name="name" required autoFocus placeholder="Winter tea letter" className="h-9 w-full rounded-lg border border-line px-3" />
-              <span className="mt-1 block text-xs text-muted">Only you see this name.</span>
+              <span className="mb-1 block text-[13px] font-medium">{t("Name")}</span>
+              <input name="name" required autoFocus placeholder={t("Winter tea letter")} className="h-9 w-full rounded-lg border border-line px-3" />
+              <span className="mt-1 block text-xs text-muted">{t("Only you see this name.")}</span>
             </label>
             <fieldset>
-              <legend className="mb-1 block text-[13px] font-medium">Send as</legend>
+              <legend className="mb-1 block text-[13px] font-medium">{t("Send as")}</legend>
               <div className="grid grid-cols-3 gap-2">
                 {(
                   [
-                    ["email", "Email"],
+                    ["email", t("Email")],
                     ["sms", "SMS"],
                     ["whatsapp", "WhatsApp"],
                   ] as const
@@ -70,11 +72,11 @@ export function NewCampaignButton() {
                   </label>
                 ))}
               </div>
-              <span className="mt-1 block text-xs text-muted">SMS and WhatsApp go through Twilio, to people who agreed to that channel.</span>
+              <span className="mt-1 block text-xs text-muted">{t("SMS and WhatsApp go through Twilio, to people who agreed to that channel.")}</span>
             </fieldset>
             {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
             <button disabled={pending} className="inline-flex h-9 items-center rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50">
-              {pending ? "Creating" : "Create and edit"}
+              {pending ? t("Creating") : t("Create and edit")}
             </button>
           </form>
         </div>
@@ -84,14 +86,15 @@ export function NewCampaignButton() {
 }
 
 export function RowActions({ id, canDelete }: { id: string; canDelete: boolean }) {
+  const t = useT();
   const router = useRouter();
   const [pending, start] = useTransition();
   const btn = "grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist hover:text-ink disabled:opacity-40";
   return (
     <span className="inline-flex gap-1">
       <button
-        aria-label="Duplicate"
-        title="Duplicate"
+        aria-label={t("Duplicate")}
+        title={t("Duplicate")}
         disabled={pending}
         className={btn}
         onClick={() =>
@@ -105,12 +108,12 @@ export function RowActions({ id, canDelete }: { id: string; canDelete: boolean }
       </button>
       {canDelete && (
         <button
-          aria-label="Delete"
-          title="Delete"
+          aria-label={t("Delete")}
+          title={t("Delete")}
           disabled={pending}
           className={btn}
           onClick={() => {
-            if (confirm("Delete this draft? This cannot be undone.")) start(async () => void (await deleteAction(id)));
+            if (confirm(t("Delete this draft? This cannot be undone."))) start(async () => void (await deleteAction(id)));
           }}
         >
           <Trash2 size={15} />

@@ -1,6 +1,11 @@
+"use client";
+
+import { useFormat, useT } from "@/components/i18n";
+
 type Series = { name: string; color: string; values: number[]; fill?: boolean };
 
 export function LineChart({ series, height = 220, labels }: { series: Series[]; height?: number; labels?: string[] }) {
+  const f = useFormat();
   const w = 800;
   const h = height;
   const pad = 6;
@@ -12,7 +17,7 @@ export function LineChart({ series, height = 220, labels }: { series: Series[]; 
 
   return (
     <div>
-      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="block w-full" style={{ height }} role="img" aria-label={series.map((s) => s.name).join(" and ")}>
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="block w-full" style={{ height }} role="img" aria-label={f.list(series.map((s) => s.name))}>
         {[0.25, 0.5, 0.75].map((g) => (
           <line key={g} x1="0" x2={w} y1={h * g} y2={h * g} stroke="#dce2ea" strokeDasharray="3 5" vectorEffect="non-scaling-stroke" />
         ))}
@@ -62,6 +67,8 @@ export function Spark({ values, color = "#2347e6" }: { values: number[]; color?:
 
 /** The mill stream: messages go in on the left, orders come out on the right. */
 export function MillStream({ steps }: { steps: { label: string; value: number; display: string }[] }) {
+  const t = useT();
+  const f = useFormat();
   const w = 1000;
   const h = 150;
   const mid = h / 2;
@@ -84,7 +91,7 @@ export function MillStream({ steps }: { steps: { label: string; value: number; d
 
   return (
     <div>
-      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="block h-[150px] w-full" role="img" aria-label="From messages sent to orders placed">
+      <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="block h-[150px] w-full" role="img" aria-label={t("From messages sent to orders placed")}>
         <defs>
           <linearGradient id="stream" x1="0" x2="1">
             <stop offset="0" stopColor="#2347e6" />
@@ -103,7 +110,7 @@ export function MillStream({ steps }: { steps: { label: string; value: number; d
             <p className="text-xs text-muted">{s.label}</p>
             <p className="num font-display text-lg font-semibold">{s.display}</p>
             {i > 0 && (
-              <p className="num text-xs text-muted">{steps[i - 1].value ? `${((s.value / steps[i - 1].value) * 100).toFixed(1)}% of previous` : "–"}</p>
+              <p className="num text-xs text-muted">{steps[i - 1].value ? t("{pct} of previous", { pct: f.percent(s.value / steps[i - 1].value) }) : "–"}</p>
             )}
           </div>
         ))}

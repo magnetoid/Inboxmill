@@ -5,15 +5,16 @@ import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, webhookDeliveries, webhookEndpoints } from "@/db/schema";
 import { enqueue, JOBS } from "@/lib/queue";
+import { m } from "@/lib/i18n/translate";
 
 export const EVENT_TYPES = {
-  "contact.subscribed": "Someone is subscribed: added with consent, confirmed a signup, or re-subscribed by you.",
-  "contact.unsubscribed": "Someone unsubscribed, or was unsubscribed.",
-  "contact.bounced": "Email to someone bounced for good.",
-  "contact.complained": "Someone reported an email as spam.",
-  "form.submitted": "Someone signed up through one of your forms (they may still have to confirm).",
-  "campaign.sent": "A campaign finished sending.",
-  "event.tracked": "An event about a contact came in through the API.",
+  "contact.subscribed": m("Someone is subscribed: added with consent, confirmed a signup, or re-subscribed by you."),
+  "contact.unsubscribed": m("Someone unsubscribed, or was unsubscribed."),
+  "contact.bounced": m("Email to someone bounced for good."),
+  "contact.complained": m("Someone reported an email as spam."),
+  "form.submitted": m("Someone signed up through one of your forms (they may still have to confirm)."),
+  "campaign.sent": m("A campaign finished sending."),
+  "event.tracked": m("An event about a contact came in through the API."),
 } as const;
 export type EventType = keyof typeof EVENT_TYPES;
 export const isEventType = (t: string): t is EventType => t in EVENT_TYPES;

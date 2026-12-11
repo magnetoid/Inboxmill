@@ -1,6 +1,7 @@
 // What a sending domain's DNS says about SPF, DKIM and DMARC. Gmail and Yahoo ask bulk senders
 // for all three; without them mail lands in spam or is refused.
 import { Resolver as DnsResolver } from "node:dns/promises";
+import { m } from "@/lib/i18n/translate";
 
 export type Resolver = { resolveTxt(name: string): Promise<string[][]> };
 export type Status = "pass" | "warn" | "fail" | "unknown";
@@ -31,16 +32,16 @@ async function txt(dns: Resolver, name: string): Promise<string[] | null> {
   }
 }
 
-const NO_ANSWER: Check = { status: "unknown", note: "DNS did not answer. Inboxmill tries again later." };
+const NO_ANSWER: Check = { status: "unknown", note: m("DNS did not answer. Inboxmill tries again later.") };
 
 async function spf(dns: Resolver, domain: string): Promise<Check> {
   const all = await txt(dns, domain);
   if (!all) return NO_ANSWER;
   const found = all.filter((t) => /^v=spf1(\s|$)/i.test(t.trim()));
-  if (found.length > 1) return { status: "fail", note: "There are two SPF records. Mail servers then ignore both: merge them into one.", record: found.join(" | ") };
-  if (!found.length) return { status: "warn", note: "No SPF record. Most providers send from their own return address, so this often does not matter; add the one your provider gives you if it asks." };
-  if (/\s\+all\b/i.test(` ${found[0]}`)) return { status: "warn", note: "This SPF record lets any server send as you. End it with ~all or -all.", record: found[0] };
-  return { status: "pass", note: "SPF record found.", record: found[0] };
+  if (found.length > 1) return { status: "fail", note: m("There are two SPF records. Mail servers then ignore both: merge them into one."), record: found.join(" | ") };
+  if (!found.length) return { status: "warn", note: m("No SPF record. Most providers send from their own return address, so this often does not matter; add the one your provider gives you if it asks.") };
+  if (/\s\+all\b/i.test(` ${found[0]}`)) return { status: "warn", note: m("This SPF record lets any server send as you. End it with ~all or -all."), record: found[0] };
+  return { status: "pass", note: m("SPF record found."), record: found[0] };
 }
 
 const hasKey = (t: string) => /(^|;)\s*p=[A-Za-z0-9+/=]{16,}/.test(t);
@@ -59,7 +60,7 @@ async function dkim(dns: Resolver, domain: string, selector: string | null): Pro
     if (key) return { status: "pass", note: `DKIM key found under ${COMMON_SELECTORS[i]}.`, selector: COMMON_SELECTORS[i], record: key.slice(0, 120) };
   }
   if (found.some((all) => !all)) return NO_ANSWER;
-  return { status: "warn", note: "No DKIM key found under the common names. Enter the name your provider gave you (the part before ._domainkey)." };
+  return { status: "warn", note: m("No DKIM key found under the common names. Enter the name your provider gave you (the part before ._domainkey).") };
 }
 
 async function dmarc(dns: Resolver, domain: string): Promise<DomainReport["dmarc"]> {
@@ -68,7 +69,7 @@ async function dmarc(dns: Resolver, domain: string): Promise<DomainReport["dmarc
   const rec = all.find((t) => /^v=DMARC1/i.test(t.trim()));
   if (!rec) return { status: "fail", note: `No DMARC record. Gmail and Yahoo require one from bulk senders. Add a TXT record at _dmarc.${domain}, for a start: v=DMARC1; p=none` };
   const policy = /(^|;)\s*p=([a-z]+)/i.exec(rec)?.[2]?.toLowerCase() ?? "none";
-  return { status: "pass", policy, record: rec, note: policy === "none" ? "DMARC policy none: it only reports, and does not stop anyone sending as you. Enough to start." : `DMARC policy ${policy}.` };
+  return { status: "pass", policy, record: rec, note: policy === "none" ? m("DMARC policy none: it only reports, and does not stop anyone sending as you. Enough to start.") : `DMARC policy ${policy}.` };
 }
 
 export async function checkDomain(domain: string, selector: string | null, dns: Resolver = systemResolver()): Promise<DomainReport> {
