@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { getShop } from "@/lib/shop/connection";
-import { COUNTED } from "@/lib/shop/link";
+import { ATTRIBUTION_DAYS, COUNTED } from "@/lib/shop/link";
 
 export type CampaignStats = {
   recipients: number;
@@ -115,7 +115,8 @@ export async function listRecipients(id: string, outcome: Outcome, page: number,
 export type Funnel = { sent: number; delivered: number; opened: number; clicked: number; ordered: number };
 /**
  * The same emails followed from sent to ordered, for one campaign or for everything sent in the last `days` days.
- * A click counts as an open too: many mail apps hide opens. Ordered: the person ordered within 5 days after the click, and the order is this email's.
+ * A click counts as an open too: many mail apps hide opens. Ordered: an order is this email's when its click was the last one before it,
+ * at most 5 days earlier, as in `attribute`. A flow can write the same person twice, and only one of the two led to the order.
  */
 export async function funnel(of: { campaignId: string } | { days: number }): Promise<Funnel> {
   const currency = (await getShop())?.currency ?? "EUR";
@@ -126,7 +127,9 @@ export async function funnel(of: { campaignId: string } | { days: number }): Pro
       count(*) filter (where s.status <> 'bounced' and (s.first_opened_at is not null or s.first_clicked_at is not null))::int as opened,
       count(*) filter (where s.status <> 'bounced' and s.first_clicked_at is not null)::int as clicked,
       count(*) filter (where s.status <> 'bounced' and s.first_clicked_at is not null and exists (
-        select 1 from orders o where o.contact_id = s.contact_id and o.campaign_id = s.campaign_id and o.placed_at >= s.first_clicked_at
+        select 1 from orders o where o.contact_id = s.contact_id and o.campaign_id = s.campaign_id
+          and s.id = (select e.send_id from events e join sends x on x.id = e.send_id where x.contact_id = o.contact_id and e.campaign_id = o.campaign_id and e.kind = 'click'
+            and e.created_at <= o.placed_at and e.created_at > o.placed_at - make_interval(days => ${ATTRIBUTION_DAYS}) order by e.created_at desc limit 1)
           and o.currency = ${currency} and o.status in (${sql.join(COUNTED.map((x) => sql`${x}`), sql`, `)})))::int as ordered
     from sends s where s.status in ('sent', 'bounced', 'complained') and ${where}`);
   return r.rows[0];

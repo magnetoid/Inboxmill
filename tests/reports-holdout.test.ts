@@ -108,6 +108,25 @@ describe("reports and holdouts", () => {
       expect((await startCampaign(tooSmall.id)).ok).toBe(false);
     });
 
+    it("draws the test group again when the share or the test changes on a fixed list", async () => {
+      await makeContacts(100);
+      const ab = { subjectB: "B", previewTextB: "", testPercent: 50, waitHours: 1, metric: "opens" as const };
+      const groups = async (patch: object) => {
+        const c = await draft({ abTest: ab });
+        await startCampaign(c.id, { at: new Date(Date.now() + DAY), fixRecipientsNow: true });
+        expect((await listed(c.id)).filter((s) => s.variant)).toHaveLength(50);
+        await updateCampaign(c.id, patch);
+        // The moment has come.
+        await db.update(campaigns).set({ scheduledAt: new Date(Date.now() - 1000) }).where(eq(campaigns.id, c.id));
+        await runCampaign(c.id, { sleep: async () => {}, maxBatches: 0 });
+        const rows = await listed(c.id);
+        return [(await heldIds(c.id)).length, ...["a", "b", null].map((v) => rows.filter((s) => s.variant === v).length)];
+      };
+      expect(await groups({ holdoutPercent: 50 })).toEqual([50, 13, 13, 24]);
+      expect(await groups({ abTest: { ...ab, testPercent: 20 } })).toEqual([0, 10, 10, 80]);
+      expect(await groups({ abTest: null })).toEqual([0, 0, 0, 100]);
+    });
+
     it("refuses a share that is not one, and one on a flow's email", async () => {
       await expect(draft({ holdoutPercent: 60 })).rejects.toThrow("between 0 and 50%");
       await expect(draft({ holdoutPercent: 1.5 })).rejects.toThrow("between 0 and 50%");
@@ -221,7 +240,8 @@ describe("reports and holdouts", () => {
     const [a, b, d, e] = await makeContacts(4);
     const t = new Date(Date.now() - DAY);
     const row = (p: { id: string; email: string }, more: object) => ({ campaignId: c.id, contactId: p.id, email: p.email, status: "sent" as const, sentAt: t, ...more });
-    await db.insert(sends).values([row(a, { firstClickedAt: t }), row(b, { firstOpenedAt: t, firstClickedAt: t }), row(d, { firstOpenedAt: t }), row(e, { status: "bounced" as const, firstOpenedAt: t })]);
+    const rows = await db.insert(sends).values([row(a, { firstClickedAt: t }), row(b, { firstOpenedAt: t, firstClickedAt: t }), row(d, { firstOpenedAt: t }), row(e, { status: "bounced" as const, firstOpenedAt: t })]).returning();
+    await db.insert(events).values(rows.slice(0, 2).map((s) => ({ sendId: s.id, campaignId: c.id, kind: "click" as const, createdAt: t })));
     await order(a.id, new Date(), 1000, { campaignId: c.id });
     await order(b.id, new Date(), 1000, { campaignId: c.id, status: "refunded" });
     await order(d.id, new Date(), 1000);
@@ -229,6 +249,26 @@ describe("reports and holdouts", () => {
     expect(await funnel({ campaignId: c.id })).toEqual(want);
     expect(await funnel({ days: 30 })).toEqual(want);
     expect((await funnel({ campaignId: (await draft()).id })).sent).toBe(0);
+  });
+
+  it("counts an order for the one email that led to it, when a flow wrote the same person twice", async () => {
+    const c = await draft();
+    const p = await makeContact();
+    const ago = (days: number) => new Date(Date.now() - days * DAY);
+    const write = async (days: number) => {
+      const [s] = await db.insert(sends).values({ campaignId: c.id, contactId: p.id, email: p.email, entryKey: `k${days}`, status: "sent", sentAt: ago(days), firstClickedAt: ago(days) }).returning();
+      await db.insert(events).values({ sendId: s.id, campaignId: c.id, kind: "click", createdAt: ago(days) });
+    };
+    await write(9);
+    await write(3);
+    await write(2);
+    await order(p.id, ago(1), 1000, { campaignId: c.id });
+    expect(await funnel({ campaignId: c.id })).toMatchObject({ sent: 3, clicked: 3, ordered: 1 });
+    // A second order after the same click is still one email that led to an order; one after an earlier click is another.
+    await order(p.id, ago(0.5), 1000, { campaignId: c.id });
+    expect((await funnel({ campaignId: c.id })).ordered).toBe(1);
+    await order(p.id, ago(8), 1000, { campaignId: c.id });
+    expect((await funnel({ campaignId: c.id })).ordered).toBe(2);
   });
 
   it("puts the clicks on the links, apart for each version", async () => {

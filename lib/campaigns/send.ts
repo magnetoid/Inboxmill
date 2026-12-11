@@ -102,10 +102,11 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
   // On schedule, people's own times count from the scheduled moment, so a worker that is late does not move anyone to the next day.
   const start = byOwner ? new Date() : (c.scheduledAt ?? new Date());
   if (c.recipientsFixedAt) {
+    // The owner may have changed the share held back or the A/B test since. Nothing has gone out yet, so the test group is drawn
+    // again from whoever is on the list now.
+    await tx.update(sends).set({ variant: null }).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`));
     await holdBack(tx, c);
-    // The owner may have added an A/B test to the approved schedule: pick its test group now.
-    const [picked] = await tx.select({ id: sends.id }).from(sends).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`)).limit(1);
-    if (!picked) await assignVariants(tx, c);
+    await assignVariants(tx, c);
     // The owner may have changed when people get it since, or starts it earlier, and some may be back on the list because fewer are
     // held back now: everyone's time is worked out again.
     await retime(tx, c, start);
