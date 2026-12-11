@@ -56,3 +56,11 @@ body {
     transition: none !important;
   }
 }
+
+/* Text written in the visual email editor. */
+.rich p { margin: 0 0 16px; min-height: 1em; }
+.rich ul, .rich ol { margin: 0 0 16px; padding-left: 24px; }
+.rich ul { list-style: disc; }
+.rich ol { list-style: decimal; }
+.rich li p { margin: 0 0 4px; }
+.rich a { color: var(--rich-link); text-decoration: underline; }

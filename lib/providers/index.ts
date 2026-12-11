@@ -1,65 +1,63 @@
-import { eq } from "drizzle-orm";
-import { db } from "@/db";
-import { providers } from "@/db/schema";
-import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { getConnection, saveConnection } from "@/lib/connectors/store";
+import { decryptSecret } from "@/lib/crypto";
 import { createSmtpProvider } from "./smtp";
 import { createSesProvider } from "./ses";
-import type { MailProvider, ProviderInput } from "./types";
+import { createPostmarkProvider } from "./postmark";
+import { createResendProvider } from "./resend";
+import { createMailgunProvider } from "./mailgun";
+import { createSendgridProvider } from "./sendgrid";
+import type { MailProvider, ProviderInput, ProviderKind, Sender } from "./types";
 
-export type { MailProvider, OutgoingEmail, ProviderInput, SendResult } from "./types";
+export type { MailProvider, OutgoingEmail, ProviderInput, ProviderKind, SendResult } from "./types";
 
 type SaveInput = ProviderInput & { fromName: string; fromEmail: string; ratePerSecond: number };
+type Config = Record<string, never>;
 
-/** Settings safe to show on screen; the secret never leaves this module. */
-function publicConfig(input: ProviderInput): Record<string, unknown> {
-  if (input.kind === "smtp") return { host: input.host, port: input.port, secure: input.secure, user: input.user };
-  return { region: input.region, accessKeyId: input.accessKeyId, configurationSet: input.configurationSet ?? "" };
-}
+/** For each provider: which field is the secret, what is safe to show, and how to talk to it. */
+const KINDS: { [K in ProviderKind]: { label: string; secret: string; missing: string; shown: string[]; make(c: Config, secret: string, sender: Sender, keepOpen: boolean): MailProvider } } = {
+  smtp: { label: "SMTP", secret: "password", missing: "Enter the SMTP password.", shown: ["host", "port", "secure", "user"], make: (c, password, s, keepOpen) => createSmtpProvider({ kind: "smtp", host: c.host, port: c.port, secure: c.secure, user: c.user, password }, s, { keepOpen }) },
+  ses: { label: "Amazon SES", secret: "secretAccessKey", missing: "Enter the secret access key.", shown: ["region", "accessKeyId", "configurationSet"], make: (c, secretAccessKey, s) => createSesProvider({ kind: "ses", region: c.region, accessKeyId: c.accessKeyId, secretAccessKey, configurationSet: c.configurationSet }, s) },
+  postmark: { label: "Postmark", secret: "serverToken", missing: "Enter the server token.", shown: ["messageStream"], make: (c, serverToken, s) => createPostmarkProvider({ kind: "postmark", serverToken, messageStream: c.messageStream }, s) },
+  resend: { label: "Resend", secret: "apiKey", missing: "Enter the API key.", shown: [], make: (_, apiKey, s) => createResendProvider({ kind: "resend", apiKey }, s) },
+  mailgun: { label: "Mailgun", secret: "apiKey", missing: "Enter the API key.", shown: ["domain", "region"], make: (c, apiKey, s) => createMailgunProvider({ kind: "mailgun", domain: c.domain, region: c.region, apiKey }, s) },
+  sendgrid: { label: "SendGrid", secret: "apiKey", missing: "Enter the API key.", shown: [], make: (_, apiKey, s) => createSendgridProvider({ kind: "sendgrid", apiKey }, s) },
+};
+export const PROVIDER_KINDS = Object.keys(KINDS) as ProviderKind[];
+export const providerLabel = (k: ProviderKind) => KINDS[k].label;
 
 /**
- * Saves the provider and makes it the active one. An empty password or secret key keeps
+ * Saves the provider and makes it the active one. An empty password or key keeps
  * the one already saved for the same kind of provider; SMTP with no username saves without one.
  */
 export async function saveProvider(input: SaveInput): Promise<void> {
-  const plain = input.kind === "smtp" ? input.password : input.secretAccessKey;
-  await db.transaction(async (tx) => {
-    let secret: string;
-    if (plain) secret = encryptSecret(plain);
+  const k = KINDS[input.kind];
+  const values = input as unknown as Record<string, unknown>;
+  const plain = String(values[k.secret] ?? "");
+  const config = Object.fromEntries(k.shown.map((f) => [f, values[f] ?? ""]));
+  await saveConnection({
+    kind: "mail",
+    connector: input.kind,
+    config: { ...config, fromName: input.fromName, fromEmail: input.fromEmail, ratePerSecond: Math.max(1, Math.min(1000, Math.round(input.ratePerSecond))) },
     // An SMTP server with no username needs no login (a local relay, Mailpit).
-    else if (input.kind === "smtp" && !input.user) secret = encryptSecret("");
-    else {
-      const [current] = await tx.select().from(providers).where(eq(providers.active, true));
-      if (current?.kind !== input.kind) throw new Error(input.kind === "smtp" ? "Enter the SMTP password." : "Enter the secret access key.");
-      secret = current.secret;
-    }
-    await tx.update(providers).set({ active: false }).where(eq(providers.active, true));
-    await tx.insert(providers).values({
-      kind: input.kind,
-      config: publicConfig(input),
-      secret,
-      fromName: input.fromName,
-      fromEmail: input.fromEmail,
-      ratePerSecond: Math.max(1, Math.min(1000, Math.round(input.ratePerSecond))),
-      active: true,
-    });
+    secret: plain || (input.kind === "smtp" && !input.user ? "" : null),
+    // Bounce reports heard before this change say nothing about the new settings.
+    state: {},
+    missing: k.missing,
   });
 }
 
 export async function getActiveProviderRow() {
-  const [row] = await db.select().from(providers).where(eq(providers.active, true));
-  return row ?? null;
+  const row = await getConnection("mail");
+  if (!row) return null;
+  const { fromName, fromEmail, ratePerSecond, ...config } = row.config as { fromName: string; fromEmail: string; ratePerSecond: number } & Record<string, unknown>;
+  const heard = row.state.lastNotificationAt;
+  return { id: row.id, kind: row.connector as ProviderKind, config, secret: row.secret, fromName, fromEmail, ratePerSecond, lastNotificationAt: typeof heard === "string" ? new Date(heard) : null };
 }
 
 /** `keepOpen` reuses one SMTP connection between sends; the caller must call `provider.close()` when done. */
-export async function getActiveProvider(opts: { keepOpen?: boolean } = {}): Promise<{ provider: MailProvider; fromName: string; fromEmail: string; ratePerSecond: number; kind: "smtp" | "ses" } | null> {
+export async function getActiveProvider(opts: { keepOpen?: boolean } = {}): Promise<{ provider: MailProvider; fromName: string; fromEmail: string; ratePerSecond: number; kind: ProviderKind } | null> {
   const row = await getActiveProviderRow();
-  if (!row) return null;
-  const c = row.config as Record<string, never>;
-  const sender = { fromName: row.fromName, fromEmail: row.fromEmail };
-  const secret = decryptSecret(row.secret);
-  const provider =
-    row.kind === "smtp"
-      ? createSmtpProvider({ kind: "smtp", host: c.host, port: c.port, secure: c.secure, user: c.user, password: secret }, sender, opts)
-      : createSesProvider({ kind: "ses", region: c.region, accessKeyId: c.accessKeyId, secretAccessKey: secret, configurationSet: c.configurationSet }, sender);
+  if (!row || !KINDS[row.kind]) return null;
+  const provider = KINDS[row.kind].make(row.config as Config, decryptSecret(row.secret), { fromName: row.fromName, fromEmail: row.fromEmail }, !!opts.keepOpen);
   return { provider, kind: row.kind, fromName: row.fromName, fromEmail: row.fromEmail, ratePerSecond: row.ratePerSecond };
 }

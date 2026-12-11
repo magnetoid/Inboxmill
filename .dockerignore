@@ -5,6 +5,7 @@ node_modules
 !.env.example
 .superpowers
 .playwright-mcp
+data
 test-results
 playwright-report
 docs

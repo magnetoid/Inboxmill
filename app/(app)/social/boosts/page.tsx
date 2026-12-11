@@ -1,0 +1,28 @@
+import Link from "next/link";
+import { PageHeader, Panel } from "@/components/ui";
+import { listBoosts } from "@/lib/social/boosts";
+import { platformLabel } from "@/lib/social/platforms";
+import { requireOwner } from "@/lib/session";
+import { quiet } from "../../forms/styles";
+import { BoostCard } from "./card";
+
+export default async function Boosts() {
+  await requireOwner();
+  const rows = await listBoosts();
+  return (
+    <>
+      <PageHeader title="Boosts" lead="Posts you pay Facebook or Instagram to show to more people. Open a published post to boost it." actions={<Link href="/social" className={quiet}>All posts</Link>} />
+      {rows.length === 0 ? (
+        <Panel>
+          <p className="text-[13.5px] text-muted">No boosts yet.</p>
+        </Panel>
+      ) : (
+        <div className="space-y-5">
+          {rows.map((r) => (
+            <BoostCard key={r.boost.id} boost={r.boost} title={<Link href={`/social/${r.postId}`} className="hover:underline">{platformLabel(r.platform)}: {r.text.slice(0, 80) || "Post"}</Link>} />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

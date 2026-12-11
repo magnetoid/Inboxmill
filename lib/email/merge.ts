@@ -34,3 +34,7 @@ export function personalFields(subject: string, html: string): { used: string[];
   const uniq = (a: string[]) => [...new Set(a)].sort();
   return { used: uniq([...names(subject), ...names(html)]), inLinks: uniq(inLinks) };
 }
+
+/** An email as the sample person, Alex, would get it. */
+export const sampleHtml = (html: string): string =>
+  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} }, "html");

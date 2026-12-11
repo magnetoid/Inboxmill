@@ -1,0 +1,41 @@
+# Let an AI agent work in Inboxmill
+
+<img src="screenshots/settings-request-review.png" alt="An agent's request waiting for the owner's approval" width="820" />
+
+Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI agent such as Claude Code can work in it the way you do in the screens.
+
+**What an agent can do**
+
+- Read: contacts, tags, saved filters, flows, campaigns, previews and reports, and from a connected shop its numbers, products and orders (never the shop's keys, and never the address of a buyer who is not a contact).
+- Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, cancel a schedule, and build or change flows and signup forms that are not live (it can pause them, only you turn them on).
+- Ask for a connection change (mail provider, Twilio, shop). It waits in Settings until you approve or decline it; at most three requests per key wait at a time.
+- Ask for a send. The campaign then waits under **Campaigns → Waiting for approval** and cannot be changed by anyone until you answer.
+
+**What an agent cannot do**
+
+- Send to real people. Every send needs your approval, and you approve the exact people: the recipient list is fixed at the moment you approve.
+- Delete anything, import a file, re-subscribe someone, resume a paused campaign, or change settings, keys or the mail provider.
+- Add a new person without stating that they agreed to get email. The contact's page shows which key added them.
+
+**Connect an agent**
+
+1. Settings → **Agent access** → **Create a key**. Give it a name and choose **Read only** or **Read and prepare**.
+2. Copy the key. It is shown once; Inboxmill stores only a fingerprint of it.
+3. Give the agent the address `https://your-address/api/mcp` and the key as a bearer token. For Claude Code:
+
+```bash
+claude mcp add --transport http inboxmill https://your-address/api/mcp --header "Authorization: Bearer <key>"
+```
+
+Any MCP client that can send a request header works the same way. Clients that only accept OAuth sign-in are not supported.
+
+**Keeping watch**
+
+- Settings → Agent access → **Activity** lists every call each key made in the last 90 days.
+- **Revoke** stops a key at once. Sends it asked for that you have not approved go back to drafts.
+- Each key may make 120 requests a minute.
+- Use HTTPS: the key travels in every request.
+
+---
+
+[Back to the README](../README.md)

@@ -3,6 +3,7 @@ import { requireOwner } from "@/lib/session";
 import { getCampaign } from "@/lib/campaigns/service";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
 import { listFieldNames } from "@/lib/contacts/service";
+import { getBrand } from "@/lib/email/brand";
 import { getFlow } from "@/lib/flows/service";
 import { Editor } from "./editor";
 
@@ -12,7 +13,7 @@ export default async function EditCampaign({ params }: { params: Promise<{ id: s
   const c = await getCampaign(id).catch(() => null);
   if (!c) notFound();
   if (c.status !== "draft" && c.status !== "scheduled") redirect(`/campaigns/${c.id}`);
-  const [saved, fields] = await Promise.all([listSavedFilters(), listFieldNames()]);
+  const [saved, fields, brand] = await Promise.all([listSavedFilters(), listFieldNames(), getBrand()]);
   const flow = c.flowId ? await getFlow(c.flowId) : null;
   return (
     <>
@@ -22,9 +23,10 @@ export default async function EditCampaign({ params }: { params: Promise<{ id: s
         </p>
       )}
     <Editor
-      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, filter: (c.filter as never) ?? null }}
+      campaign={{ id: c.id, name: c.name, subject: c.subject, previewText: c.previewText, mode: c.mode, blocks: c.blocks, html: c.html, styles: c.styles, filter: (c.filter as never) ?? null }}
       savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
       fields={fields}
+      brand={brand}
       flow={flow ? { id: flow.id, name: flow.name } : null}
     />
     </>

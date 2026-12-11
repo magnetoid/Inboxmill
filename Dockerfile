@@ -18,6 +18,10 @@ FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=build /app ./
+# Uploaded pictures and videos. Keep this folder on a volume, or they are lost with the container.
+ENV MEDIA_DIR=/data/media
+RUN mkdir -p /data/media && chown -R node:node /data
+VOLUME /data
 USER node
 EXPOSE 3000
 # Bring the database up to date, then start the web app. The worker overrides this command.

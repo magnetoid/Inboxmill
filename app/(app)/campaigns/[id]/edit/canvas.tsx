@@ -1,0 +1,261 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragMoveEvent } from "@dnd-kit/core";
+import { ArrowDown, ArrowUp, Copy, GripVertical, Image as ImageIcon, Trash2 } from "lucide-react";
+import type { Block } from "@/lib/email/blocks";
+import { SOCIAL_NAMES } from "@/lib/email/social-names";
+import { FONTS, type Brand, type Theme } from "@/lib/email/theme";
+import { copyBlock, findBlock, insertBlock, moveBlock, removeBlock, replaceBlock } from "@/lib/email/tree";
+import { blank, blockMeta, putIn, missing, newId } from "./blank";
+import { RichText, textToHtml } from "./rich-text";
+
+type Drop = { place: string; index: number; line: { id: string; after: boolean } | null };
+export type Track = (insert: (tag: string) => void) => void;
+export type TrackBlock = (id: string, add: (b: Block, tag: string) => Block) => void;
+
+const PAD = { s: 8, m: 16, l: 32 };
+
+export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, track, trackBlock }: { blocks: Block[]; theme: Theme; brand: Brand; selected: string | null; onSelect: (id: string | null) => void; onChange: (blocks: Block[]) => void; track: Track; trackBlock: TrackBlock }) {
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const [dragging, setDragging] = useState<Block["type"] | null>(null);
+  const [drop, setDrop] = useState<Drop | null>(null);
+
+  // The innermost thing under the pointer wins.
+  const detect: CollisionDetection = (args) => {
+    pointer.current = args.pointerCoordinates;
+    return pointerWithin(args).sort((a, b) => {
+      const area = (id: string | number) => {
+        const r = args.droppableRects.get(id);
+        return r ? r.width * r.height : Infinity;
+      };
+      return area(a.id) - area(b.id) || (String(a.id).startsWith("at:") ? -1 : 1);
+    });
+  };
+  const where = (e: DragMoveEvent | DragEndEvent): Drop | null => {
+    const id = e.over && String(e.over.id);
+    if (!id) return null;
+    if (id.startsWith("at:")) {
+      const hit = findBlock(blocks, id.slice(3));
+      if (!hit) return null;
+      const after = (pointer.current?.y ?? 0) > e.over!.rect.top + e.over!.rect.height / 2;
+      return { place: hit.place, index: hit.index + (after ? 1 : 0), line: { id: hit.block.id, after } };
+    }
+    const place = id.slice(3);
+    const [cid, n] = place.split(":");
+    const c = place === "root" ? null : findBlock(blocks, cid)?.block;
+    return { place, index: place === "root" ? blocks.length : c?.type === "columns" ? (c.columns[Number(n)]?.length ?? 0) : 0, line: null };
+  };
+  const add = (type: Block["type"], place = "root", index = blocks.length) => {
+    const b = blank[type]();
+    const next = insertBlock(blocks, b, place, index);
+    if (next === blocks) return;
+    onChange(next);
+    onSelect(b.id);
+  };
+
+  const node = (b: Block, inColumn = false) => {
+    const at = findBlock(blocks, b.id)!;
+    return (
+      <CanvasBlock
+        key={b.id}
+        b={b}
+        selected={selected === b.id}
+        line={drop?.line?.id === b.id ? (drop.line.after ? "after" : "before") : null}
+        onSelect={() => onSelect(b.id)}
+        onUp={at.index > 0 ? () => onChange(moveBlock(blocks, b.id, at.place, at.index - 1)) : undefined}
+        onDown={at.index < at.count - 1 ? () => onChange(moveBlock(blocks, b.id, at.place, at.index + 2)) : undefined}
+        onCopy={() => {
+          const c = copyBlock(b, newId);
+          onChange(insertBlock(blocks, c, at.place, at.index + 1));
+          onSelect(c.id);
+        }}
+        onDelete={() => {
+          onChange(removeBlock(blocks, b.id));
+          onSelect(null);
+        }}
+      >
+        {b.type === "columns" ? (
+          <div className="grid gap-3" style={{ gridTemplateColumns: `repeat(${b.columns.length}, minmax(0, 1fr))` }}>
+            {b.columns.map((c, i) => (
+              <Place key={i} id={`${b.id}:${i}`} active={drop?.place === `${b.id}:${i}` && !drop.line} className="min-h-16 rounded-md outline-dashed outline-1 outline-line">
+                {c.length ? c.map((x) => node(x, true)) : <p className="p-3 text-center text-xs text-muted">Drop a block here</p>}
+              </Place>
+            ))}
+          </div>
+        ) : (
+          <Look b={b} t={theme} small={inColumn} editing={selected === b.id} onChange={(n) => onChange(replaceBlock(blocks, n))} track={track} trackBlock={trackBlock} />
+        )}
+      </CanvasBlock>
+    );
+  };
+
+  return (
+    <DndContext
+      sensors={sensors}
+      collisionDetection={detect}
+      onDragStart={(e) => {
+        const id = String(e.active.id);
+        setDragging(id.startsWith("new:") ? (id.slice(4) as Block["type"]) : (findBlock(blocks, id)?.block.type ?? null));
+      }}
+      onDragMove={(e) => setDrop(where(e))}
+      onDragCancel={() => (setDragging(null), setDrop(null))}
+      onDragEnd={(e) => {
+        const to = where(e);
+        const id = String(e.active.id);
+        setDragging(null);
+        setDrop(null);
+        if (!to) return;
+        if (id.startsWith("new:")) add(id.slice(4) as Block["type"], to.place, to.index);
+        else onChange(moveBlock(blocks, id, to.place, to.index));
+      }}
+    >
+      <div className="mb-3 rounded-xl border border-line bg-surface p-3">
+        <p className="mb-2 text-xs font-medium text-muted">Add a block</p>
+        <div className="flex flex-wrap gap-1.5">
+          {(Object.keys(blank) as Block["type"][]).map((t) => (
+            <PaletteItem key={t} type={t} onClick={() => add(t)} />
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-muted">Drag one into the email, or click to add it at the end.</p>
+      </div>
+      <div className="rounded-xl border border-line p-4" style={{ background: theme.background, fontFamily: FONTS[theme.font] }} onClick={() => onSelect(null)}>
+        <div className="mx-auto max-w-[600px]" style={{ background: theme.surface, borderRadius: theme.corners === "square" ? 0 : 12, padding: 24 }}>
+          {brand.logo && <img src={brand.logo} alt="" className="mx-auto mb-6 h-12 max-w-full" />}
+          <Place id="root" active={drop?.place === "root" && !drop.line} className="min-h-24">
+            {blocks.length ? blocks.map((b) => node(b)) : <p className="py-8 text-center text-[13px] text-muted">Drag a block here to start.</p>}
+          </Place>
+        </div>
+        {brand.footer && <p className="mx-auto mt-4 max-w-[600px] whitespace-pre-line text-center text-xs text-[#6b7689]">{brand.footer}</p>}
+        <p className="mt-3 text-center text-xs text-[#6b7689]">The unsubscribe link goes here by itself.</p>
+      </div>
+      <DragOverlay dropAnimation={null}>{dragging && <span className="inline-flex h-8 items-center rounded-lg border border-blue bg-surface px-3 text-[13px] font-medium text-blue shadow-lg">{blockMeta[dragging][0]}</span>}</DragOverlay>
+    </DndContext>
+  );
+}
+
+function PaletteItem({ type, onClick }: { type: Block["type"]; onClick: () => void }) {
+  const [label, Icon] = blockMeta[type];
+  const { setNodeRef, listeners } = useDraggable({ id: `new:${type}` });
+  return (
+    <button ref={setNodeRef} {...listeners} onClick={onClick} className="inline-flex h-8 touch-none items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-[13px] font-medium hover:border-blue hover:text-blue">
+      <Icon size={14} /> {label}
+    </button>
+  );
+}
+
+function Place({ id, active, className, children }: { id: string; active: boolean; className: string; children: React.ReactNode }) {
+  const { setNodeRef } = useDroppable({ id: `in:${id}` });
+  return (
+    <div ref={setNodeRef} className={`${className} ${active ? "bg-blue-soft" : ""}`}>
+      {children}
+    </div>
+  );
+}
+
+function CanvasBlock({ b, selected, line, onSelect, onUp, onDown, onCopy, onDelete, children }: { b: Block; selected: boolean; line: "before" | "after" | null; onSelect: () => void; onUp?: () => void; onDown?: () => void; onCopy: () => void; onDelete: () => void; children: React.ReactNode }) {
+  const label = blockMeta[b.type][0];
+  const drag = useDraggable({ id: b.id });
+  const target = useDroppable({ id: `at:${b.id}`, disabled: drag.isDragging });
+  const tool = "grid h-7 w-7 place-items-center rounded-md text-ink hover:bg-mist disabled:opacity-30";
+  return (
+    <div
+      ref={target.setNodeRef}
+      data-block={b.type}
+      onClick={(e) => {
+        e.stopPropagation();
+        onSelect();
+      }}
+      className={`relative rounded-md py-1 ${drag.isDragging ? "opacity-40" : ""} ${selected ? "outline outline-2 outline-blue" : "hover:outline hover:outline-1 hover:outline-blue/50"}`}
+    >
+      {line && <span className={`absolute inset-x-0 z-10 h-0.5 bg-blue ${line === "before" ? "-top-px" : "-bottom-px"}`} />}
+      {!selected && <button aria-label={`Edit ${label.toLowerCase()} block`} onFocus={onSelect} className="sr-only" />}
+      {/* Reached only by the drag handle when not selected, so nothing covers the content. */}
+      <button ref={drag.setNodeRef} {...drag.listeners} aria-label={`Drag ${label.toLowerCase()} block`} tabIndex={-1} className={`absolute -left-6 top-1 grid h-6 w-5 cursor-grab touch-none place-items-center rounded text-muted hover:bg-mist ${selected ? "" : "opacity-40"}`}>
+        <GripVertical size={14} />
+      </button>
+      {selected && (
+        <div className="absolute -top-9 right-0 z-10 flex rounded-lg border border-line bg-white p-0.5 font-sans shadow-sm" onClick={(e) => e.stopPropagation()}>
+          <button aria-label="Move up" disabled={!onUp} onClick={onUp} className={tool}><ArrowUp size={14} /></button>
+          <button aria-label="Move down" disabled={!onDown} onClick={onDown} className={tool}><ArrowDown size={14} /></button>
+          <button aria-label="Copy block" onClick={onCopy} className={tool}><Copy size={14} /></button>
+          <button aria-label="Delete block" onClick={onDelete} className={tool}><Trash2 size={14} /></button>
+        </div>
+      )}
+      {children}
+      {missing(b) && b.type !== "columns" && <p className="mt-1 px-1 font-sans text-xs text-stamp">{missing(b)}</p>}
+    </div>
+  );
+}
+
+/** A block as the email shows it. The exact email is in the preview. */
+function Look({ b, t, small, editing, onChange, track, trackBlock }: { b: Exclude<Block, { type: "columns" }>; t: Theme; small: boolean; editing: boolean; onChange: (b: Block) => void; track: Track; trackBlock: TrackBlock }) {
+  const color = b.style?.color ?? t.ink;
+  const r = t.corners === "square" ? 0 : 8;
+  const background = b.type === "button" ? undefined : b.style?.background;
+  const pad = b.style?.pad ? PAD[b.style.pad] : background ? 16 : 0;
+  const centre = b.style?.align ?? "center";
+  const pill = (label: string, bg: string, fg: string) => <span style={{ display: "inline-block", background: bg, color: fg, borderRadius: r, padding: "12px 22px", fontSize: 16, fontWeight: 600 }}>{label}</span>;
+  const empty = (words: string) => (
+    <span className="grid h-32 place-items-center rounded-md bg-mist text-[13px] text-muted">
+      <span className="flex items-center gap-2"><ImageIcon size={16} /> {words}</span>
+    </span>
+  );
+  const view = () => {
+    switch (b.type) {
+      case "heading": {
+        const look = { color, fontSize: small ? 20 : 26, lineHeight: 1.23, fontWeight: 700, textAlign: b.align, width: "100%", marginBottom: 16, background: "transparent" } as const;
+        return editing ? (
+          <input
+            aria-label="Heading"
+            autoFocus={!b.text}
+            value={b.text}
+            maxLength={300}
+            placeholder="Heading"
+            style={look}
+            className="outline-none"
+            onChange={(e) => onChange({ ...b, text: e.target.value })}
+            onFocus={(e) => {
+              const el = e.currentTarget;
+              trackBlock(b.id, (x, tag) => (x.type === "heading" ? { ...x, text: putIn(el, x.text, tag) } : x));
+            }}
+          />
+        ) : (
+          <div style={look}>{b.text || <span className="opacity-40">Heading</span>}</div>
+        );
+      }
+      case "text": {
+        const html = b.html ?? textToHtml(b.text);
+        const bare = !html.replace(/<[^>]+>/g, "").trim();
+        return (
+          <div style={{ color, fontSize: 16, lineHeight: "26px", textAlign: b.style?.align, "--rich-link": t.accent } as React.CSSProperties}>
+            {editing ? <RichText html={html} onChange={(h, words) => onChange({ ...b, text: words.slice(0, 20_000), html: h })} onActive={track} /> : bare ? <p className="opacity-40">Text</p> : <RichText.View html={html} />}
+          </div>
+        );
+      }
+      case "image":
+        return b.src ? <img src={b.src} alt={b.alt} style={{ width: `${b.width ?? 100}%`, borderRadius: r, display: "block", marginLeft: b.style?.align === "left" ? 0 : "auto", marginRight: b.style?.align === "right" ? 0 : "auto" }} /> : empty("Choose a picture");
+      case "button":
+        return <div style={{ textAlign: centre }}>{pill(b.label || "Button", b.style?.background ?? t.accent, b.style?.color ?? "#ffffff")}</div>;
+      case "divider":
+        return <hr style={{ borderColor: b.style?.color ?? "#e2e7ee", margin: "24px 0" }} />;
+      case "spacer":
+        return <div style={{ height: { s: 12, m: 24, l: 48 }[b.size] }} />;
+      case "product":
+        return (
+          <div style={{ textAlign: centre, color }}>
+            {b.image ? <img src={b.image} alt="" className="mx-auto mb-3 max-w-[min(100%,320px)]" style={{ borderRadius: r }} /> : empty("Choose a product")}
+            <p className="mt-2 font-semibold">{b.name || "Product"}</p>
+            {b.price && <p className="mb-3">{b.price}</p>}
+            {b.label && pill(b.label, t.accent, "#ffffff")}
+          </div>
+        );
+      case "social":
+        return <p style={{ textAlign: centre, color: t.accent, fontSize: 14, textDecoration: "underline" }}>{b.links.map((l) => SOCIAL_NAMES[l.network]).join("   ") || "Add your networks"}</p>;
+      case "html":
+        return <iframe title="HTML block" sandbox="" srcDoc={b.html || "<p style='font-family:sans-serif;color:#888'>Your HTML</p>"} className="pointer-events-none h-40 w-full bg-white" />;
+    }
+  };
+  return <div style={{ background, padding: pad, borderRadius: background ? r : 0 }}>{view()}</div>;
+}

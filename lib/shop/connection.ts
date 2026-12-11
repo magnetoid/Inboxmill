@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { db } from "@/db";
 import { orders, products, shops } from "@/db/schema";
-import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { getConnection, removeConnection, saveConnection, secretOf } from "@/lib/connectors/store";
 import { env, getEnv } from "@/lib/env";
 import { enqueue, JOBS } from "@/lib/queue";
 import { normalizeShopUrl, NOT_A_SHOP, ShopError, wooClient, type ShopKeys } from "./woo";
@@ -15,7 +15,12 @@ export async function getShop(): Promise<Shop | null> {
   return row ?? null;
 }
 
-export const shopKeys = (s: Shop): ShopKeys => ({ url: s.url, key: s.consumerKey, secret: decryptSecret(s.secret) });
+/** For talking to the shop only. */
+export async function shopKeys(s: Shop): Promise<ShopKeys> {
+  const c = await getConnection("shop");
+  if (!c || c.id !== s.connectionId) throw new ShopError("The keys for this shop are missing. Connect it again.");
+  return { url: s.url, key: String(c.config.consumerKey ?? ""), secret: secretOf(c) };
+}
 
 /** The secret the shop signs its webhooks with. Made from this app's own secret, so it is never stored and survives reconnecting. */
 const secretFor = (url: string) => createHmac("sha256", getEnv().APP_SECRET).update(`shop-webhook:${url}`).digest("base64url");
@@ -66,8 +71,9 @@ export async function connectShop(input: { url: string; key: string; secret: str
       await tx.delete(orders);
       await tx.delete(products);
     }
+    const connection = await saveConnection({ kind: "shop", connector: "woocommerce", config: { url: n.url, consumerKey: key }, secret }, tx);
     // The same shop with new keys carries on where the copy was.
-    await tx.insert(shops).values({ url: n.url, consumerKey: key, secret: encryptSecret(secret), currency, webhooks, ...(same ? { productsCursor: before.productsCursor, ordersCursor: before.ordersCursor, productsPage: before.productsPage, ordersPage: before.ordersPage, lastSyncAt: before.lastSyncAt } : {}) });
+    await tx.insert(shops).values({ url: n.url, connectionId: connection.id, currency, webhooks, ...(same ? { productsCursor: before.productsCursor, ordersCursor: before.ordersCursor, productsPage: before.productsPage, ordersPage: before.ordersPage, lastSyncAt: before.lastSyncAt } : {}) });
   });
   await enqueue(JOBS.shopSync, {}).catch(() => {});
   return { ok: true };
@@ -75,5 +81,8 @@ export async function connectShop(input: { url: string; key: string; secret: str
 
 /** Forgets the keys. Orders and products already copied stay. */
 export async function disconnectShop(): Promise<void> {
-  await db.delete(shops);
+  await db.transaction(async (tx) => {
+    await tx.delete(shops);
+    await removeConnection("shop", tx);
+  });
 }

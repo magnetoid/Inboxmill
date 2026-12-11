@@ -30,6 +30,10 @@ const schema = z.discriminatedUnion("kind", [
     configurationSet: z.string().trim().default(""),
     ...common,
   }),
+  z.object({ kind: z.literal("postmark"), serverToken: z.string().trim().default(""), messageStream: z.string().trim().max(100).default("broadcast").transform((s) => s || "broadcast"), ...common }),
+  z.object({ kind: z.literal("resend"), apiKey: z.string().trim().default(""), ...common }),
+  z.object({ kind: z.literal("mailgun"), domain: z.string().trim().toLowerCase().min(3, "Enter the sending domain from Mailgun.").max(253), region: z.enum(["us", "eu"]), apiKey: z.string().trim().default(""), ...common }),
+  z.object({ kind: z.literal("sendgrid"), apiKey: z.string().trim().default(""), ...common }),
 ]);
 
 export async function saveProviderAction(_: ProviderFormState, form: FormData): Promise<ProviderFormState> {

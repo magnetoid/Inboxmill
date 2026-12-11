@@ -11,12 +11,13 @@ export function PageHeader({ title, lead, actions, preview = false }: { title: s
         </h1>
         {lead && <p className="mt-1 max-w-[62ch] text-muted">{lead}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }
 
 export function Panel({
+  id,
   title,
   aside,
   children,
@@ -24,6 +25,7 @@ export function Panel({
   flush = false,
   preview = false,
 }: {
+  id?: string;
   title?: string;
   preview?: boolean;
   aside?: ReactNode;
@@ -32,7 +34,7 @@ export function Panel({
   flush?: boolean;
 }) {
   return (
-    <section className={`rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(20,33,61,0.04)] ${className}`}>
+    <section id={id} className={`scroll-mt-20 rounded-xl border border-line bg-surface shadow-[0_1px_2px_rgba(20,33,61,0.04)] ${className}`}>
       {title && (
         <div className="flex items-center justify-between gap-3 px-5 pt-4">
           <h2 className="flex items-center gap-2 font-display text-base font-semibold">

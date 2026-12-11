@@ -1,14 +1,20 @@
-import { Check } from "lucide-react";
-import { Badge, Button, PageHeader, Panel } from "@/components/ui";
-import { integrations } from "@/lib/data";
-import { PreviewMark } from "@/components/preview-mark";
+import { getBrand } from "@/lib/email/brand";
+import { BrandPanel } from "./brand-panel";
+import { Badge, PageHeader, Panel } from "@/components/ui";
 import { env } from "@/lib/env";
 import { requireOwner } from "@/lib/session";
 import { getActiveProviderRow } from "@/lib/providers";
+import { listDomains } from "@/lib/domains/service";
+import { DomainsPanel, type DomainRow } from "./domains-panel";
+import { HOOK_KINDS, mailHookUrl } from "@/lib/providers/hooks";
+import { webhookUrl } from "@/lib/public-ref";
 import { ProviderPanel, type SavedProvider } from "./provider-form";
 import { AgentAccessPanel, type KeyRow } from "./agent-access";
 import { listKeys } from "@/lib/mcp/keys";
 import { shopOverview } from "@/lib/shop/stats";
+import { CONNECTORS } from "@/lib/connectors/registry";
+import { listConnections } from "@/lib/connectors/store";
+import { ConnectionsPanel, type ConnectionRow } from "./connections-panel";
 import { ShopPanel } from "./shop-panel";
 import { ChannelsPanel } from "./channels-panel";
 import { JanusPanel } from "./janus-panel";
@@ -19,11 +25,10 @@ import { getTextSettings, quietZone } from "@/lib/channels/settings";
 import { twilioHookUrl } from "@/lib/channels/twilio";
 import { pushCounts } from "@/lib/channels/push";
 import { pushWorkerLine } from "@/lib/site/push-worker";
+import { siteSeen } from "@/lib/site/events";
+import { listSites } from "@/lib/site/sites";
+import { InstallButton } from "../forms/forms-client";
 
-const domains = [
-  { name: "mail.fernandkettle.shop", use: "Campaigns and flows", checks: ["SPF", "DKIM", "DMARC"] },
-  { name: "orders.fernandkettle.shop", use: "Order and shipping emails", checks: ["SPF", "DKIM", "DMARC"] },
-];
 
 export default async function Settings() {
   await requireOwner();
@@ -47,13 +52,16 @@ export default async function Settings() {
     lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
     revoked: k.revokedAt !== null,
   }));
+  const domains: DomainRow[] = (await listDomains()).map((d) => ({ id: d.id, name: d.name, selector: d.dkimSelector, status: d.status, report: d.report, checkedAt: d.checkedAt?.toISOString() ?? null }));
   const shop = await shopOverview();
   const [text, push, timeZone] = await Promise.all([getTextSettings(), pushCounts(), quietZone()]);
   const janus = await getJanusSettings();
+  const [seen, sites] = await Promise.all([siteSeen(true), listSites()]);
   const requests = (await listRequests()).filter((r) => r.status === "pending").map((r) => ({ id: r.id, kind: KIND_LABEL[r.kind], summary: r.summary, keyName: r.keyName, warning: r.warning, error: r.error, at: r.createdAt.toISOString() }));
   const zones = [...new Set(["UTC", timeZone, ...Intl.supportedValuesOf("timeZone")])];
   const active = keys.filter((k) => !k.revoked).length;
-  const kinds = [...new Set(integrations.map((i) => i.kind))];
+  const connected = new Map((await listConnections()).map((c) => [c.connector, c]));
+  const connections: ConnectionRow[] = CONNECTORS.map((c) => ({ id: c.id, label: c.label, group: c.group, detail: c.detail, panel: c.panel ?? null, fields: c.fields ?? [], connected: connected.has(c.id), config: (c.fields ? connected.get(c.id)?.config : null) ?? {}, error: connected.get(c.id)?.lastError ?? null }));
   return (
     <>
       <PageHeader title="Settings" lead="Connect your shop, choose who delivers your messages, and manage sending domains." />
@@ -64,15 +72,26 @@ export default async function Settings() {
         </Panel>
       )}
 
-      <Panel title="Mail provider" aside={row ? <Badge tone="leaf">Connected</Badge> : <Badge tone="wheat">Not connected</Badge>} className="mb-5" flush>
-        <ProviderPanel saved={saved} webhookUrl={`${env.APP_URL}/api/webhooks/ses`} />
+      <Panel id="mail" title="Mail provider" aside={row ? <Badge tone="leaf">Connected</Badge> : <Badge tone="wheat">Not connected</Badge>} className="mb-5" flush>
+        <ProviderPanel saved={saved} webhookUrl={webhookUrl("ses")} hookUrls={Object.fromEntries(HOOK_KINDS.map((k) => [k, mailHookUrl(k)]))} />
       </Panel>
 
-      <Panel title="Shop" aside={shop.connected ? shop.lastError ? <Badge tone="wheat">Needs a look</Badge> : <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
+      <Panel id="shop" title="Shop" aside={shop.connected ? shop.lastError ? <Badge tone="wheat">Needs a look</Badge> : <Badge tone="leaf">Connected</Badge> : <Badge tone="grey">Not connected</Badge>} className="mb-5" flush>
         <ShopPanel shop={shop.connected ? { url: shop.url!, currency: shop.currency, webhooks: shop.webhooks, lastSyncAt: shop.lastSyncAt?.toISOString() ?? null, lastError: shop.lastError, products: shop.products, orders: shop.allOrders } : null} />
       </Panel>
 
-      <Panel title="Text messages and notifications" aside={text ? <Badge tone="leaf">Twilio connected</Badge> : <Badge tone="grey">Twilio not connected</Badge>} className="mb-5" flush>
+      <Panel id="site" title="Site tracking and popups" aside={seen.hosts.length ? <Badge tone="leaf">Recording</Badge> : sites.length ? <Badge tone="wheat">No activity yet</Badge> : <Badge tone="grey">Not set up</Badge>} className="mb-5" flush>
+        <div className="flex flex-wrap items-center justify-between gap-3 p-5">
+          <p className="max-w-[60ch] text-[13.5px] text-muted">
+            {sites.length
+              ? `One script on ${sites.join(", ")} records what visitors look at and shows your live forms and popups.`
+              : "One script on your shop records what visitors look at and shows your live forms and popups. Add your shop's address to start recording."}
+          </p>
+          <InstallButton label="Set up site tracking" appUrl={env.APP_URL} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
+        </div>
+      </Panel>
+
+      <Panel id="text" title="Text messages and notifications" aside={text ? <Badge tone="leaf">Twilio connected</Badge> : <Badge tone="grey">Twilio not connected</Badge>} className="mb-5" flush>
         <ChannelsPanel view={{ text, hookUrl: twilioHookUrl(), push, workerLine: pushWorkerLine(env.APP_URL), timeZone, zones }} />
       </Panel>
 
@@ -84,48 +103,16 @@ export default async function Settings() {
         <AgentAccessPanel keys={keys} address={`${env.APP_URL}/api/mcp`} />
       </Panel>
 
-      <Panel title="Sending domains" aside={<PreviewMark />} className="mb-5" flush>
-        <ul className="mt-2 divide-y divide-line">
-          {domains.map((d) => (
-            <li key={d.name} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-              <div>
-                <p className="font-medium">{d.name}</p>
-                <p className="text-xs text-muted">{d.use}</p>
-              </div>
-              <div className="flex gap-1.5">
-                {d.checks.map((c) => (
-                  <Badge key={c} tone="leaf">
-                    <Check size={12} className="mr-1" />
-                    {c}
-                  </Badge>
-                ))}
-              </div>
-            </li>
-          ))}
-        </ul>
+      <Panel id="brand" title="Brand" className="mb-5" flush>
+        <BrandPanel brand={await getBrand()} />
       </Panel>
 
-      <Panel title="Connections" aside={<PreviewMark />} flush>
-        <div className="mt-2">
-          {kinds.map((kind) => (
-            <div key={kind} className="border-t border-line first:border-t-0">
-              <h3 className="px-5 pt-4 text-[13px] font-medium text-muted">{kind}</h3>
-              <ul className="grid gap-x-8 px-5 pb-3 sm:grid-cols-2">
-                {integrations
-                  .filter((i) => i.kind === kind)
-                  .map((i) => (
-                    <li key={i.name} className="flex items-center justify-between gap-3 py-2.5">
-                      <div>
-                        <p className="font-medium">{i.name}</p>
-                        <p className="text-xs text-muted">{i.detail}</p>
-                      </div>
-                      {i.status === "Connected" ? <Badge tone="leaf">Connected</Badge> : <Button kind="quiet">Connect</Button>}
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          ))}
-        </div>
+      <Panel id="domains" title="Sending domains" className="mb-5" flush>
+        <DomainsPanel rows={domains} fromDomain={row?.fromEmail.split("@")[1]?.toLowerCase() ?? null} />
+      </Panel>
+
+      <Panel id="connections" title="Connections" flush>
+        <ConnectionsPanel rows={connections} />
       </Panel>
     </>
   );

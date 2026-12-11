@@ -6,9 +6,9 @@ import { requireOwner } from "@/lib/session";
 import { approveRequest, declineRequest } from "@/lib/mcp/connection-requests";
 
 export async function approveRequestAction(id: string): Promise<{ ok: true } | { error: string }> {
-  await requireOwner();
+  const owner = await requireOwner();
   if (!z.uuid().safeParse(id).success) return { error: "This request is no longer waiting." };
-  const r = await approveRequest(id);
+  const r = await approveRequest(id, { kind: "user", id: owner.id });
   revalidatePath("/settings");
   revalidatePath("/");
   return r.ok ? { ok: true } : { error: r.error };

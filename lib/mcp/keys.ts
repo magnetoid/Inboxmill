@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
+import { declineAllFrom } from "@/lib/approvals";
+import { boostsOfRevokedKey } from "@/lib/social/boosts";
+import { repliesOfRevokedKey } from "@/lib/social/inbox";
+import { draftsOfRevokedKey } from "@/lib/social/posts";
 import { agentKeys, campaigns, connectionRequests } from "@/db/schema";
 
 export type AgentAccess = "read" | "prepare";
@@ -36,7 +40,12 @@ export async function verifyKey(secret: string | null | undefined): Promise<Agen
 /** The key stops working at once. Sends it asked for and nobody approved yet go back to drafts, and connection changes it asked for are declined. */
 export async function revokeKey(id: string): Promise<void> {
   await db.transaction(async (tx) => {
+    // The key first: a request being filed right now either got in before this or finds the key revoked.
     await tx.update(agentKeys).set({ revokedAt: new Date() }).where(and(eq(agentKeys.id, id), isNull(agentKeys.revokedAt)));
+    await draftsOfRevokedKey(id, tx);
+    await repliesOfRevokedKey(id, tx);
+    await boostsOfRevokedKey(id, tx);
+    await declineAllFrom(id, tx);
     await tx
       .update(campaigns)
       .set({ status: "draft", requestedSendAt: null, requestNote: null, requestedAt: null, requestedRecipients: null, declineReason: "The key that asked for this send was revoked." })

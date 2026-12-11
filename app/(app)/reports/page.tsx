@@ -3,6 +3,9 @@ import { PageHeader, Panel, Stat, td, th } from "@/components/ui";
 import { Legend, LineChart } from "@/components/charts";
 import { requireOwner } from "@/lib/session";
 import { report } from "@/lib/reports";
+import { platformLabel } from "@/lib/social/platforms";
+import { socialReport } from "@/lib/social/metrics";
+import { zernioConnection } from "@/lib/social/zernio";
 import { money } from "@/lib/shop/stats";
 import { getShop } from "@/lib/shop/connection";
 import { predictionCounts } from "@/lib/predictions/compute";
@@ -14,7 +17,7 @@ const shortDay = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateStrin
 export default async function Reports({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
   await requireOwner();
   const days = (await searchParams).days === "90" ? 90 : 30;
-  const [r, shop, risk] = await Promise.all([report(days), getShop(), predictionCounts()]);
+  const [r, shop, risk, social, zernio] = await Promise.all([report(days), getShop(), predictionCounts(), socialReport(days), zernioConnection()]);
   const predicted = risk.low + risk.medium + risk.high;
   const last = r.daily.length - 1;
   const labels = [0, 0.25, 0.5, 0.75, 1].map((f) => shortDay(r.daily[Math.round(f * last)].day));
@@ -98,6 +101,46 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           <p className="mt-4 text-[13px] text-muted">
             Worked out from each customer&apos;s order history. In <Link href="/audience" className="underline">Audience</Link>, filter on risk to write to one of these groups.
           </p>
+        </Panel>
+      )}
+
+      {(zernio || social.posts > 0) && (
+        <Panel title="Social" className="mb-5">
+          <div className="grid grid-cols-2 gap-5 sm:grid-cols-4">
+            <Stat label="Posts on channels" value={int(social.posts)} />
+            <Stat label="Views" value={int(social.views)} />
+            <Stat label="Reactions and comments" value={int(social.engagement)} />
+            <Stat label="Clicks" value={int(social.clicks)} />
+          </div>
+          {typeof zernio?.state.metricsOff === "string" && <p className="mt-4 text-[13px] text-muted">{zernio.state.metricsOff}</p>}
+          {social.channels.length > 0 && (
+            <div className="mt-5 overflow-x-auto">
+              <table className="w-full text-[13.5px]">
+                <thead>
+                  <tr className="border-b border-line">
+                    <th className={th}>Channel</th>
+                    <th className={`${th} text-right`}>Followers</th>
+                    <th className={`${th} text-right`}>Gained</th>
+                    <th className={`${th} text-right`}>Posts</th>
+                    <th className={`${th} text-right`}>Views</th>
+                    <th className={`${th} text-right`}>Reactions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {social.channels.map((c) => (
+                    <tr key={c.id}>
+                      <td className={td}>{platformLabel(c.platform)}: {c.name}</td>
+                      <td className={`${td} num text-right`}>{c.followers === null ? "–" : int(c.followers)}</td>
+                      <td className={`${td} num text-right`}>{c.gained === null ? "–" : int(c.gained)}</td>
+                      <td className={`${td} num text-right`}>{int(c.posts)}</td>
+                      <td className={`${td} num text-right`}>{int(c.views)}</td>
+                      <td className={`${td} num text-right`}>{int(c.engagement)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </Panel>
       )}
 

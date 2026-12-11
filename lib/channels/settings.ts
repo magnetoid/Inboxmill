@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { settings } from "@/db/schema";
-import { decryptSecret, encryptSecret } from "@/lib/crypto";
+import { getConnection, removeConnection, saveConnection, secretOf, type Connection } from "@/lib/connectors/store";
 import { normalizePhone, type TextChannel } from "./consent";
 import { sendText } from "./twilio";
 
@@ -13,18 +13,18 @@ export async function writeSetting(key: string, value: Record<string, unknown>):
   await db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
 }
 
-type Stored = { accountSid: string; token: string; smsFrom: string; whatsappFrom: string };
 export type TextSettings = { accountSid: string; smsFrom: string; whatsappFrom: string };
+const view = (c: Connection): TextSettings => ({ accountSid: String(c.config.accountSid ?? ""), smsFrom: String(c.config.smsFrom ?? ""), whatsappFrom: String(c.config.whatsappFrom ?? "") });
 
 /** What the screens may see: never the token. */
 export async function getTextSettings(): Promise<TextSettings | null> {
-  const s = await readSetting<Stored>("twilio");
-  return s ? { accountSid: s.accountSid, smsFrom: s.smsFrom, whatsappFrom: s.whatsappFrom } : null;
+  const c = await getConnection("text");
+  return c ? view(c) : null;
 }
 /** For sending only. */
 export async function textCredentials(): Promise<(TextSettings & { authToken: string }) | null> {
-  const s = await readSetting<Stored>("twilio");
-  return s ? { accountSid: s.accountSid, smsFrom: s.smsFrom, whatsappFrom: s.whatsappFrom, authToken: decryptSecret(s.token) } : null;
+  const c = await getConnection("text");
+  return c ? { ...view(c), authToken: secretOf(c) } : null;
 }
 
 /** Saves the Twilio account. An empty token keeps the saved one. */
@@ -40,14 +40,15 @@ export async function saveTextSettings(input: { accountSid: string; authToken: s
   if (!sms.ok) return sms;
   const wa = from(input.whatsappFrom, "WhatsApp");
   if (!wa.ok) return wa;
-  const before = await readSetting<Stored>("twilio");
   const plain = String(input.authToken ?? "").trim();
-  if (!plain && !before) return { ok: false, error: "Enter the auth token." };
-  await writeSetting("twilio", { accountSid, token: plain ? encryptSecret(plain) : before!.token, smsFrom: sms.value, whatsappFrom: wa.value });
+  if (!plain && !(await getConnection("text"))) return { ok: false, error: "Enter the auth token." };
+  await saveConnection({ kind: "text", connector: "twilio", config: { accountSid, smsFrom: sms.value, whatsappFrom: wa.value }, secret: plain || null });
   return { ok: true };
 }
 
 export async function removeTextSettings(): Promise<void> {
+  await removeConnection("text");
+  // Where versions before 2026-12 kept the token. Disconnecting must not leave it behind.
   await db.delete(settings).where(eq(settings.key, "twilio"));
 }
 

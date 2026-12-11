@@ -13,8 +13,10 @@ import { listSavedFilters } from "@/lib/contacts/saved-filters";
 import { campaignHtml, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
 import { campaignStats, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
 import { applyMerge } from "@/lib/email/merge";
+import { listTemplates, STARTERS } from "@/lib/email/templates";
 import { htmlToText } from "@/lib/email/render";
 import { getActiveProviderRow } from "@/lib/providers";
+import { listDomains } from "@/lib/domains/service";
 import { idArg, PAGE_SIZE, pageArg, tool, ToolError } from "./tool";
 import { getPrediction } from "@/lib/predictions/compute";
 
@@ -80,6 +82,24 @@ export async function mustGetCampaign(id: string): Promise<Campaign> {
 const STATUSES = ["draft", "awaiting_approval", "scheduled", "sending", "paused", "sent", "cancelled"] as const;
 
 export const readTools = [
+  tool({
+    name: "list_sending_domains",
+    title: "List sending domains",
+    description: "The domains the owner sends email from, and whether their SPF, DKIM and DMARC records are in order, with what to fix.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    run: async () => (await listDomains()).map((d) => ({ name: d.name, status: d.status, checked_at: d.checkedAt, spf: d.report?.spf ?? null, dkim: d.report?.dkim ?? null, dmarc: d.report?.dmarc ?? null })),
+  }),
+  tool({
+    name: "list_templates",
+    title: "List email templates",
+    description: "Email layouts to start from. Pass the blocks of one to update_campaign, with your own words.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    run: async () => [...(await listTemplates()), ...STARTERS].map((t) => ({ id: t.id, name: t.name, blocks: t.blocks })),
+  }),
   tool({
     name: "get_overview",
     title: "Overview",

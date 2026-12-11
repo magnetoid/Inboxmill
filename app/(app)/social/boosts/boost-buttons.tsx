@@ -1,0 +1,129 @@
+"use client";
+
+import { useState } from "react";
+import { Dialog } from "../../forms/forms-client";
+import { field, primary, quiet } from "../../forms/styles";
+import { confirmBoostAction, dropBoostAction, prepareBoostAction, stopBoostAction } from "../actions";
+import { useRun } from "../run";
+
+export function ConfirmBoost({ id, seenHash, most }: { id: string; seenHash: string; most: string }) {
+  const { run, pending, line } = useRun();
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap gap-2">
+        <button className={primary} disabled={pending} onClick={() => run(() => confirmBoostAction(id, seenHash))}>
+          {pending ? "Working" : `Start and spend up to ${most}`}
+        </button>
+        <button className={quiet} disabled={pending} onClick={() => run(() => dropBoostAction(id, ""))}>
+          Do not start
+        </button>
+      </div>
+      {line}
+    </div>
+  );
+}
+
+export function StopBoost({ id }: { id: string }) {
+  const { run, pending, line } = useRun();
+  return (
+    <div className="mt-4">
+      <button className={quiet} disabled={pending} onClick={() => run(() => stopBoostAction(id))}>
+        Stop spending
+      </button>
+      {line}
+    </div>
+  );
+}
+
+/** Sets up a boost. Meta checks it; nothing is spent until it is started on the page. */
+export function BoostButton({ targetId, accounts, goals, link }: { targetId: string; accounts: { id: string; name: string; currency: string }[]; goals: Record<string, string>; link: string }) {
+  const { run, pending, line } = useRun();
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState({ adAccountId: accounts[0]?.id ?? "", budget: "20", days: "5", goal: "engagement", linkUrl: link, countries: "", ageMin: "18", ageMax: "65", payer: "" });
+  const bind = (k: keyof typeof v) => ({ value: v[k], required: true, className: `${field} mt-1`, onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setV({ ...v, [k]: e.target.value }) });
+  const label = "block text-[13px] font-medium";
+  const currency = accounts.find((a) => a.id === v.adAccountId)?.currency ?? "";
+  const save = () =>
+    run(
+      () => prepareBoostAction({ targetId, adAccountId: v.adAccountId, budget: Number(v.budget), days: Number(v.days), goal: v.goal as "engagement", linkUrl: v.linkUrl, countries: v.countries.split(/[\s,]+/).filter(Boolean), ageMin: Number(v.ageMin), ageMax: Number(v.ageMax), payer: v.payer }),
+      () => setOpen(false),
+    );
+  return (
+    <>
+      <button className={quiet} onClick={() => setOpen(true)}>
+        Boost
+      </button>
+      {open && (
+        <Dialog label="Boost this post" title="Boost this post" onClose={() => setOpen(false)}>
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save();
+            }}
+          >
+            <label className={label}>
+              Pay from
+              <select {...bind("adAccountId")}>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} ({a.currency})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className={label}>
+                Most to spend in all, {currency}
+                <input type="number" min={1} step="0.01" {...bind("budget")} />
+              </label>
+              <label className={label}>
+                Days
+                <input type="number" min={1} max={60} {...bind("days")} />
+              </label>
+            </div>
+            <label className={label}>
+              Goal
+              <select {...bind("goal")}>
+                {Object.entries(goals).map(([k, name]) => (
+                  <option key={k} value={k}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={label}>
+              Link
+              <input type="url" placeholder="https://" {...bind("linkUrl")} />
+            </label>
+            <label className={label}>
+              Countries
+              <input placeholder="IE, DE" {...bind("countries")} />
+              <span className="block text-xs font-normal text-muted">Two-letter codes.</span>
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className={label}>
+                Youngest age
+                <input type="number" min={18} max={65} {...bind("ageMin")} />
+              </label>
+              <label className={label}>
+                Oldest age
+                <input type="number" min={18} max={65} {...bind("ageMax")} />
+              </label>
+            </div>
+            <label className={label}>
+              Business that pays
+              <input maxLength={100} {...bind("payer")} />
+              <span className="block text-xs font-normal text-muted">Shown with the ad in Europe.</span>
+            </label>
+            <button className={primary} disabled={pending}>
+              {pending ? "Checking" : "Check with Meta"}
+            </button>
+            <p className="text-xs text-muted">Nothing is spent yet. You see the figures once more before it starts.</p>
+            {line}
+          </form>
+        </Dialog>
+      )}
+    </>
+  );
+}

@@ -1,36 +1,138 @@
+<div align="center">
+
+<img src="docs/banner.svg" alt="Inboxmill" width="880" />
+
 # Inboxmill
 
-Open-source email marketing for online shops, on your own server. A self-hosted alternative to Klaviyo and Omnisend.
+**Open-source email, SMS and social marketing for online shops, on your own server.**
 
-Your contacts and your sending reputation stay with you: Inboxmill sends through your own SMTP server or your own Amazon SES account.
+A self-hosted alternative to Klaviyo and Omnisend. Your contacts, your sending reputation and your data stay with you.
 
-## What works today
+[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-1f3fd9)](LICENSE)
+![Self-hosted](https://img.shields.io/badge/self--hosted-Docker-0f1b3d)
+![Next.js 16](https://img.shields.io/badge/Next.js-16-000000)
+![Postgres 16](https://img.shields.io/badge/Postgres-16-336791)
+![MCP server](https://img.shields.io/badge/AI%20agents-MCP-7c3aed)
 
-- **One owner account** with sign-in.
-- **Audience**: add and edit contacts, tags, extra fields, saved filters, suppression list.
-- **CSV import**: up to 20 MB, choose which column is which, re-importing updates people instead of duplicating them.
-- **Mail providers**: SMTP or Amazon SES, with a test email.
-- **Campaigns**: a block editor (heading, text, image, button, divider, space) or your own HTML, personal fields such as `{{first_name|there}}`, preview, test send, send now or schedule, pause, resume, cancel.
-- **Sending that survives a crash**: every email is tracked through its own state, temporary failures are retried, and an email is never sent twice without you asking.
-- **Tracking**: opens, clicks, unsubscribe page, one-click unsubscribe header, bounces and complaints from SES.
-- **Reports**: per-campaign numbers, clicked links, every recipient's outcome, and real numbers on Home.
-- **Website forms**: popups, slide-ins, bars and embedded signup boxes, designed in Inboxmill and shown on your shop by one script. Optional confirmation by email.
-- **Visitor tracking**: pages and products a visitor looks at, joined to the contact once they sign up or click through from an email.
-- **Shop connection (WooCommerce)**: products and orders are copied from your shop and kept up to date. Each contact's page shows what they bought, and campaign reports show what a campaign earned.
-- **Segments**: saved filters can ask about orders, money spent, products bought, visits to your site, email activity and when someone was added.
-- **Flows**: messages that send themselves. A flow starts when someone subscribes, gets a tag, places an order or has not ordered for a while, and then walks through your steps: wait, email, SMS, WhatsApp, browser notification, or a condition.
-- **SMS and WhatsApp** through your own Twilio account, only to people who agreed to that channel, with quiet hours at night.
-- **Browser notifications** (web push) for visitors who agree on your site.
-- **Predictions**: for every customer with an order, when they will probably order next, how likely they are to be lost, and what they will probably spend in the next 12 months. Shown on the contact's page and usable in filters.
-- **Reports**: what you sent in the last 30 or 90 days and what came of it: opens, clicks, unsubscribes, sales from email, texts and notifications, and which emails worked best.
-- **Janus chat**: connect your Janus agent and talk to it inside Inboxmill. It works with your contacts, campaigns and reports through the same tools as any agent.
-- **AI agents (MCP server)**: an agent with an access key can read your audience and reports, prepare campaigns, and build flows and signup forms. It can never send or switch a flow on: you approve each send and turn flows on yourself.
+[Quick start](#quick-start) · [Features](#features) · [Tour](#a-tour-in-pictures) · [Help](#help-your-first-hour) · [Guides](#guides) · [AI agents](#ai-agents-with-you-in-charge) · [Development](#development)
 
-## What is a preview
+<br />
 
-Screens and panels with a **Preview** mark show made-up data for an invented tea shop. They show where Inboxmill is going and do nothing yet: the suggestions on Home, sending domains and connections other than WooCommerce.
+<img src="docs/screenshots/email-editor.png" alt="The drag-and-drop email editor" width="880" />
 
-## Self-hosting with Docker
+</div>
+
+<br />
+
+## Why Inboxmill
+
+- **You own it.** One Docker Compose file on your own server. No per-contact pricing, no lock-in.
+- **Your own senders.** Mail goes out through your SMTP server, Amazon SES, Postmark, Resend, Mailgun or SendGrid account. Texts go through your Twilio account.
+- **Built for shops.** Orders and products from your shop drive segments, flows, revenue reports and predictions.
+- **Safe with AI agents.** An agent can prepare everything. It can never send, post, reply or spend without your approval.
+- **Careful sending.** Every email is tracked through its own state. Temporary failures are retried, and nothing is sent twice without you asking.
+
+## Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### Email campaigns
+Drag-and-drop editor with columns, products from your shop, social links and rich text. Templates, brand colours, personal fields such as `{{first_name|there}}`, preview, test send, schedule, pause and resume.
+
+</td>
+<td width="50%" valign="top">
+
+### Flows
+Messages that send themselves: welcome, order follow-up, win-back. Steps for wait, email, SMS, WhatsApp, browser notification and conditions.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Social posts
+Write once and post to eleven networks through Zernio. Calendar, inbox for comments and messages, post numbers, and paid boosts on Meta channels.
+
+</td>
+<td valign="top">
+
+### Audience and segments
+Contacts, tags, custom fields and CSV import. Filter on orders, money spent, products bought, site visits, email activity and predictions.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Shop connection
+WooCommerce products and orders, kept up to date. See what each contact bought and what each campaign earned.
+
+</td>
+<td valign="top">
+
+### Forms and site tracking
+Popups, slide-ins, bars and embedded forms from one script tag. Confirmation by email, and page and product views after the visitor agrees.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Deliverability
+Bounces and complaints from every API provider, a suppression list, one-click unsubscribe, and daily SPF, DKIM and DMARC checks of your sending domains.
+
+</td>
+<td valign="top">
+
+### Reports and predictions
+Opens, clicks, sales from email, texts and social numbers. For each customer: the next likely order, the risk of losing them, and expected spend.
+
+</td>
+</tr>
+</table>
+
+## A tour in pictures
+
+All captures are from the real app, taken during the automated browser tests with a made-up tea shop.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/screenshots/flow-editor.png" alt="A welcome flow with an email step and an SMS step" /></td>
+<td width="50%"><img src="docs/screenshots/social-calendar.png" alt="The social calendar with a published and a scheduled post" /></td>
+</tr>
+<tr>
+<td align="center"><b>Flows.</b> A welcome flow: an email, then an SMS for people who agreed to texts.</td>
+<td align="center"><b>Social calendar.</b> What went out and what is planned, on every channel.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/social-inbox.png" alt="Answering a customer's Facebook message" /></td>
+<td><img src="docs/screenshots/social-boost.png" alt="A boost waiting for the owner, with the most it can cost" /></td>
+</tr>
+<tr>
+<td align="center"><b>Social inbox.</b> Answer comments and messages without leaving Inboxmill.</td>
+<td align="center"><b>Boosts.</b> You see the most a boost can cost before a cent is spent.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/settings-request-review.png" alt="An agent's request to change the mail provider, waiting for approval" /></td>
+<td><img src="docs/screenshots/janus-chat.png" alt="The Janus chat page" /></td>
+</tr>
+<tr>
+<td align="center"><b>Approvals.</b> An agent asked to change the mail provider. Nothing changes until you say so.</td>
+<td align="center"><b>Janus.</b> Ask your own assistant about your shop, inside the app.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/form-editor.png" alt="The form editor with a live preview of a popup" /></td>
+<td><img src="docs/screenshots/reports.png" alt="Reports: emails sent, opened and clicked, and sales from email" /></td>
+</tr>
+<tr>
+<td align="center"><b>Forms.</b> Design a popup and try the real thing in the preview.</td>
+<td align="center"><b>Reports.</b> What you sent, and what came of it.</td>
+</tr>
+</table>
+
+## Quick start
 
 You need Docker with Compose.
 
@@ -44,190 +146,108 @@ docker compose up -d --build
 
 Open the address you set as `APP_URL` (http://localhost:3000 by default) and create the owner account.
 
-This starts four things: the web app, the worker that does imports and sending, Postgres, and [Mailpit](https://mailpit.axllent.org), which catches email so you can try everything without sending real mail. To use it, choose SMTP in Settings with server `mailpit` and port `1025`, and read the caught mail at http://localhost:8025.
+This starts the web app, the worker that does imports and sending, Postgres, and [Mailpit](https://mailpit.axllent.org), which catches email so you can try everything without sending real mail. In Settings, choose SMTP with server `mailpit` and port `1025`, and read the caught mail at http://localhost:8025.
 
-Before you send to real people:
+<details>
+<summary><b>Before you send to real people</b></summary>
+
+<br />
 
 - Put Inboxmill behind HTTPS and set `APP_URL` to that public address. Links in your emails point there.
-- Keep `APP_SECRET` safe and unchanged. It encrypts your provider password and signs every link.
-- Back up the `postgres-data` volume.
+- Keep `APP_SECRET` safe and unchanged. It encrypts your provider keys and signs every link.
+- Back up the `postgres-data` volume, and the `media-data` volume that holds uploaded pictures and videos.
+- Add your [sending domain](docs/mail-providers.md#sending-domains) and fix what the check reports.
 
-**One container instead of Compose (Coolify and similar hosts).** Build the `Dockerfile`, give the app a Postgres 16 database, and set four values: `DATABASE_URL`, `APP_URL`, `APP_SECRET`, and `WORKER_IN_APP=1`, which runs the worker inside the web app's container. The app listens on port 3000.
+</details>
 
-## Connecting a mail provider
+<details>
+<summary><b>One container instead of Compose (Coolify and similar hosts)</b></summary>
 
-Settings, then **Connect a provider**.
+<br />
 
-**SMTP**: server, port, username, password, and the name and address to send from. Bounces that arrive later are not detected with plain SMTP.
+Build the `Dockerfile`, give the app a Postgres 16 database, and set four values: `DATABASE_URL`, `APP_URL`, `APP_SECRET`, and `WORKER_IN_APP=1`, which runs the worker inside the web app's container. The app listens on port 3000. Give `/data` permanent storage, or uploaded media is lost at the next deploy.
 
-**Amazon SES**: region, access key ID and secret access key of an IAM user allowed to call `ses:SendEmail`, and optionally a configuration set. To get bounces and complaints back:
+</details>
 
-1. Create an SNS topic.
-2. Subscribe `https://your-address/api/webhooks/ses` to it over HTTPS. Inboxmill confirms the subscription by itself.
-3. In the SES configuration set, send bounce and complaint events to that topic, and enter the configuration set's name in Settings.
+## Help: your first hour
 
-Addresses that bounce permanently or complain are put on the suppression list and are not emailed again.
+Seven steps from an empty install to a first campaign. Each one links to its full guide.
 
-## Connecting your shop
+1. **Connect a mail provider.** Settings → **Mail provider** → **Connect a provider**. Choose SMTP, Amazon SES, Postmark, Resend, Mailgun or SendGrid, enter the key and a from address, then press **Send a test email to me**. → [Mail providers](docs/mail-providers.md)
+2. **Check your sending domain.** Settings → **Sending domains** → **Add a domain**. Fix what the SPF, DKIM and DMARC checks report, so your mail does not land in spam. → [Sending domains](docs/mail-providers.md#sending-domains)
+3. **Bring in your contacts.** Audience → **Import CSV**. Upload a CSV of up to 20 MB and choose which column is which. Importing the same file again updates people instead of doubling them.
+4. **Connect your shop.** Settings → **Shop** → **Connect a shop**, with a WooCommerce REST API key. Orders and products then show on each contact's page and in filters. → [Shop](docs/shop.md)
+5. **Put a signup form on your site.** Forms → **New form**, then paste one script tag into your shop's pages. → [Forms and tracking](docs/website.md)
 
-Settings → **Shop** → **Connect a shop**. Today this works with WooCommerce.
+   ```html
+   <script async src="https://your-address/s.js"></script>
+   ```
 
-1. In your shop, open WooCommerce → Settings → Advanced → REST API and add a key with **Read/Write** access. Inboxmill only reads products and orders. It needs write access once, to ask the shop to report new orders.
-2. Enter your shop's address (it must start with `https://`), the consumer key and the consumer secret. The secret is stored encrypted and never shown again.
+6. **Send a campaign.** Campaigns → **New campaign**. Drag blocks into the email, choose who gets it, send yourself a test, then send now or pick a time.
+7. **Let it run by itself.** Flows → **New flow** for a welcome series or an order follow-up. → [Flows](docs/flows.md)
 
-Inboxmill then copies your products and orders. After that the shop reports new and changed orders itself, and Inboxmill checks every 15 minutes for anything it missed. If your shop cannot reach Inboxmill (for example while you try it on your own computer), the 15-minute check does all the work.
+<details>
+<summary><b>Common questions</b></summary>
 
-What you should know:
+<br />
 
-- **People who buy are not added as contacts.** Buying is not agreeing to marketing email. An order is joined to a contact when someone with the same address subscribed, before or after the order.
-- **An order counts** when the shop marks it as processing or completed. Refunded, cancelled and unpaid orders are listed on the contact's page but left out of sums and filters.
-- **What a campaign earned** is the total of orders placed within 5 days after that person clicked a link in it.
-- Sums use your shop's currency. Orders in another currency are stored but not added up.
-- **Disconnect** forgets the keys. Orders and products already copied stay.
+**No email arrives.** Check that the worker is running (`docker compose ps`): it does all the sending. Then press **Send a test email to me** in Settings; the provider's own error shows there.
 
-**Segments.** A saved filter is a segment. Under Audience → **New filter** you can combine tags and fields with: number of orders, money spent, bought (or did not buy) a product, visited the site, viewed a product, opened or clicked an email, and added in the last days. Most take "in the last N days". Use a saved filter as a campaign's audience.
+**A campaign stopped by itself.** Inboxmill stops when the provider refuses you as a sender, or after many failures in a row, and says why on the campaign's page. Fix the provider, then press **Resume**. Nobody gets the email twice.
 
-## Flows
+**An email shows "not confirmed".** The line to the provider broke after the email was handed over, so it may have gone out. Inboxmill never sends such an email again by itself.
 
-Flows → **New flow**. Give it a name and choose what starts it:
+**Links in emails point to localhost.** Set `APP_URL` to your public https address and restart.
 
-- **Someone subscribes**: through a form, added by hand or by an agent. People you import from a file do not start it.
-- **Someone gets a tag.**
-- **Someone places an order**: a paid order your connected shop reports, placed in the last 7 days, from a subscribed contact.
-- **Someone has not ordered for a while**: checked once a night.
+**Texts go out late.** SMS, WhatsApp and browser notifications are held between 21:00 and 08:00 in your customers' time zone. → [Channels](docs/channels.md)
 
-Then add steps. They run from top to bottom:
+**People who bought are not in my audience.** Buying is not agreeing to marketing email. An order is joined to a contact once that person subscribes.
 
-- **Wait** minutes, hours or days.
-- **Email**: written in the same editor as a campaign. It goes to each person when they reach the step.
-- **SMS**, **WhatsApp**, **Notification**: see the next section. A person who did not agree to that channel skips the step and goes on.
-- **Condition**: a filter, looked at when the person reaches it. People who match go on, the others leave the flow.
+**I changed `APP_SECRET` and nothing works.** It encrypts saved keys and signs links. Put the old value back, or enter your provider keys again.
 
-**Turn on** makes the flow live. A live flow cannot be changed: **Pause** it first. While paused, people wait where they are and go on when you turn it on again. What you should know:
+</details>
 
-- A person goes through a flow once.
-- Someone who unsubscribes, bounces or reports spam gets no further email from it.
-- Each step shows how many messages it sent. An email step opens its full report.
-- The worker moves people along once a minute, so a step can be up to a minute late.
-- Agents can read flows but not change them or their emails.
+## Guides
 
-## SMS, WhatsApp and browser notifications
+| Guide | What it covers |
+|---|---|
+| [Mail providers and sending domains](docs/mail-providers.md) | SMTP, Amazon SES, Postmark, Resend, Mailgun, SendGrid, bounce reports, DNS checks |
+| [Connecting your shop](docs/shop.md) | WooCommerce, what counts as an order, revenue per campaign, segments |
+| [Flows](docs/flows.md) | Triggers, steps, turning on and pausing |
+| [SMS, WhatsApp and browser notifications](docs/channels.md) | Twilio, consent per channel, quiet hours, web push |
+| [Forms and tracking on your site](docs/website.md) | The script tag, forms, cookies and consent, reverse proxies |
+| [Social posts](docs/social.md) | Zernio, channels, calendar, inbox, boosts |
+| [Predictions](docs/predictions.md) | How the numbers are worked out |
+| [AI agents](docs/ai-agents.md) | The MCP server, access keys, what an agent can and cannot do |
+| [Janus](docs/janus.md) | The assistant inside Inboxmill, and running it with Docker |
 
-Settings → **Text messages and notifications**.
+## AI agents, with you in charge
 
-**SMS and WhatsApp** go through your own [Twilio](https://www.twilio.com) account. Press **Connect Twilio**, enter the Account SID, the auth token and a sender number for each channel you use, and send yourself a test. In Twilio, set the address shown in that dialog (`https://your-address/api/webhooks/twilio`) for incoming messages and status callbacks: then a person who answers STOP is no longer texted, and failed messages are marked.
-
-- **Consent is per channel.** Agreeing to email is not agreeing to texts. A contact's page has **Other channels** → **Change** for the phone number and one box each for SMS and WhatsApp. A CSV import can carry a phone column and "agreed to SMS/WhatsApp" columns (yes, true or 1). An import never removes consent.
-- Phone numbers need the country code, for example `+353861234567`. A changed number clears both consents.
-- WhatsApp delivers a message you start only if its text is a template approved in your Twilio account.
-- You pay Twilio per message. One SMS holds 160 characters.
-
-**Browser notifications.** Two additions to your shop's site, both shown under **Add to your site** in the same panel:
-
-1. Save the one line shown there as the file `/inboxmill-sw.js` at the top level of your site.
-2. Call `inboxmill.push(["push"])` when a visitor presses your own "Notify me" button. The browser then asks the visitor.
-
-This needs an https site and the visitor's agreement to cookies (see below). A notification reaches a browser once Inboxmill knows whose it is: after the visitor signed up through a form or clicked a link in one of your emails.
-
-**Quiet hours.** Text messages and notifications are held between 21:00 and 08:00 and go out at 08:00. Choose your customers' time zone under **Change time zone**. Email is not held.
-
-## Forms and tracking on your shop's site
-
-Forms → **Add to your site** gives you one script tag. Paste it into every page of your shop, just before the closing `body` tag:
-
-```html
-<script async src="https://your-address/s.js"></script>
-```
-
-**Forms.** Make a form under Forms, choose when it shows (after some seconds, after scrolling, or when the visitor is about to leave), and press **Go live**. It appears on the site without touching the site again. An embedded form sits where you paste its `<div data-inboxmill-form="…"></div>` tag.
-
-**Your shop's address.** In the same dialog, add the address of each site that carries the script (for example `shop.example.com`). Inboxmill records activity only from these sites, and links in your emails tell only these sites who clicked. Forms show on any site that has the script.
-
-**Confirm by email** is on for new forms: a new person gets one email with a button and is subscribed only after pressing it. Switch it off per form to subscribe people at once. Someone who unsubscribed can only come back by confirming from their own inbox; bounced addresses and people who reported spam are never changed. The confirmation email is sent by the worker a few seconds after the signup. One address gets at most three of them, the link works for seven days, and people who never confirm are removed after 30 days.
-
-**Tracking and cookies.** Forms show straight away. Recording what a visitor looks at uses a first-party cookie (`im_v`, one year), so it starts only when your cookie banner tells Inboxmill the visitor agreed:
-
-```html
-<script>
-  window.inboxmill = window.inboxmill || [];
-  window.inboxmill.push(["consent", true]);
-</script>
-```
-
-If your shop needs no consent for this, add `data-consent="granted"` to the script tag and recording starts at once.
-
-What is recorded: page views (address without the part after `?`, and the page title) and product views. A product is read from the page's schema.org `Product` data, which most shop systems add by themselves, or you can send it: `inboxmill.push(["product", { id: "sku-1", name: "Sencha", price: 12.5 }])`. On a site that changes pages without reloading, call `inboxmill.push(["page"])` after each change. Activity is kept for 180 days and shows on each contact's page.
-
-A visitor becomes a known contact when they sign up through a form, or when they click a link in one of your emails that leads to one of your sites.
-
-**Behind a reverse proxy.** The public endpoints limit requests per visitor address, read from the last entry of `X-Forwarded-For`. If two or more proxies sit in front of Inboxmill, set `SITE_PROXY_HOPS` to that number.
-
-## Predictions
-
-Predictions are plain arithmetic on each customer's paid orders in the shop's currency; no outside service is involved. Inboxmill looks at how many days usually pass between a customer's orders (pulled toward the shop's typical rhythm when they have few orders) and from that works out the next order date. Someone who is one and a half times later than usual is at medium risk, three times later is at high risk ("probably lost"). The numbers are worked out again every 15 minutes.
-
-In a filter you can ask for people at a given risk, people expected to order within some days, and people expected to spend at least an amount in the next 12 months.
-
-## Janus, the assistant inside Inboxmill
-
-Janus is an AI agent you run yourself. Inboxmill has a chat page for it.
-
-1. Run a Janus for this app only (its own `JANUS_HOME` and port, for example 8643) with its API switched on and an `API_SERVER_KEY`.
-2. In Inboxmill, open **Settings**, **Agent access**, and create a key with "Read and prepare". Add Inboxmill to that Janus as an MCP server: the address is `https://your-inboxmill/api/mcp`, the key goes in the `Authorization: Bearer` header.
-3. In **Settings**, **Janus**, enter where Janus runs and its API key.
-
-Then open **Janus** in the menu and write to it. Your message goes from the Inboxmill server to Janus; the Janus key never reaches the browser. What you write, and what Janus reads, goes to the model your Janus is set up with.
-
-**What Janus can do in the app.** Through the agent tools below it reads everything (contacts, campaigns, flows, forms, reports, shop numbers, predictions), writes campaigns and filters, edits contacts, and builds flows and signup forms. Two things stay with you:
-
-- **Sending.** Janus asks for a send and you approve it. A contact Janus adds or tags does not start a flow.
-- **Switching on.** A flow or form Janus built stays off until you turn it on. A flow Janus changed carries a note on its page until you do. Janus can pause a live flow or form, never start one.
-
-- **Connections.** Janus can ask to connect or change the mail provider, the Twilio account or the shop. The request shows up on Home and under **Settings → Waiting for your approval** with what would change; the password or secret that came with it is stored encrypted and never shown. Nothing changes until you approve it, and you can decline with a reason Janus can read. Revoking a key declines what it asked for.
-
-Janus can see what is connected in Settings (never a key or password) and set the quiet-hours time zone. Agent access keys are made and revoked only by you.
-
-**Running Janus with Docker.** `docker-compose.janus.yml` adds a Janus container next to the app; the steps are at the top of that file. Tried on 2026-12-07 on a Linux server with all containers (app, worker, database, Janus) and a scripted stand-in for the model: Janus started with these settings, got Inboxmill's 42 tools, refused a wrong key, used a tool when asked in the chat, and the answer came back in the chat. The Janus image was one built from Janus's Dockerfile two weeks earlier, not a fresh build. A real model has not been tried. If the chat says Janus finished without saying anything, Janus has no working model; set one up in Janus.
-
-**Full control of code and database (off by default).** `deploy/janus/config.example.yaml` has a marked block that also gives Janus a terminal and file access in the Inboxmill folder, and the compose file has two marked lines for the folder and the database address. With those on, Janus can change the code and read, change or delete any data directly. None of that passes through Inboxmill's rules: no approval, no activity record. Switch it on only for a Janus that only you can talk to, and keep a database backup. Tried the same way on 2026-12-07: with the block on, Janus read a file in its folder and counted contacts straight from the database. It needs the `terminal` lines in that block, and a database program such as `psql` inside the Janus container (Janus's image does not have one).
-
-## Let an AI agent work in Inboxmill
-
-Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server, so an AI agent such as Claude Code can work in it the way you do in the screens.
-
-**What an agent can do**
-
-- Read: contacts, tags, saved filters, flows, campaigns, previews and reports, and from a connected shop its numbers, products and orders (never the shop's keys, and never the address of a buyer who is not a contact).
-- Prepare (if the key allows it): add or update one contact at a time (with a phone number, and SMS or WhatsApp consent only when it states the person agreed), set tags, unsubscribe someone, save filters, write and change draft campaigns, send a test email to you, pause a campaign that is sending, cancel a schedule, and build or change flows and signup forms that are not live (it can pause them, only you turn them on).
-- Ask for a connection change (mail provider, Twilio, shop). It waits in Settings until you approve or decline it; at most three requests per key wait at a time.
-- Ask for a send. The campaign then waits under **Campaigns → Waiting for approval** and cannot be changed by anyone until you answer.
-
-**What an agent cannot do**
-
-- Send to real people. Every send needs your approval, and you approve the exact people: the recipient list is fixed at the moment you approve.
-- Delete anything, import a file, re-subscribe someone, resume a paused campaign, or change settings, keys or the mail provider.
-- Add a new person without stating that they agreed to get email. The contact's page shows which key added them.
-
-**Connect an agent**
-
-1. Settings → **Agent access** → **Create a key**. Give it a name and choose **Read only** or **Read and prepare**.
-2. Copy the key. It is shown once; Inboxmill stores only a fingerprint of it.
-3. Give the agent the address `https://your-address/api/mcp` and the key as a bearer token. For Claude Code:
+Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server with 57 tools, so an agent such as Claude Code can work in it the way you do in the screens.
 
 ```bash
 claude mcp add --transport http inboxmill https://your-address/api/mcp --header "Authorization: Bearer <key>"
 ```
 
-Any MCP client that can send a request header works the same way. Clients that only accept OAuth sign-in are not supported.
+| An agent can | An agent cannot |
+|---|---|
+| Read contacts, campaigns, flows, reports and shop numbers | Send a campaign: you approve each send and its exact recipients |
+| Write draft campaigns, filters, flows, forms and social posts | Turn on a flow or a form |
+| Suggest answers to comments and messages | Post, answer or boost without your approval |
+| Ask to change a connection | See any key or password, or delete anything |
 
-**Keeping watch**
+Every call is recorded for 90 days, and a key can be revoked at once. See the [agents guide](docs/ai-agents.md).
 
-- Settings → Agent access → **Activity** lists every call each key made in the last 90 days.
-- **Revoke** stops a key at once. Sends it asked for that you have not approved go back to drafts.
-- Each key may make 120 requests a minute.
-- Use HTTPS: the key travels in every request.
+## Status
 
-## Local development
+Inboxmill is at version 0.1 and under active development.
+
+- **One owner account.** Team accounts are planned.
+- **WooCommerce** is the only shop today. Shopify, Vendure and Medusa are planned.
+- **Not yet tried with real accounts:** social posting through Zernio, and sending through Postmark, Resend, Mailgun and SendGrid. They are tested against stand-in servers only.
+- **Preview panels.** A few panels carry a **Preview** mark and show made-up data for an invented tea shop: the suggestions on Home and the predictions sample on Audience.
+
+## Development
 
 You need Node 22 or newer, pnpm and Postgres 16.
 
@@ -252,14 +272,14 @@ pnpm exec tsx scripts/make-contacts-csv.ts 1000 > contacts.csv
 createdb inboxmill_test
 pnpm test                               # unit and database tests
 pnpm exec playwright install chromium   # once
-pnpm e2e                                # full run in a browser: set up, import, send, track, unsubscribe, agent approval, website popup, shop, flows
+pnpm e2e                                # full runs in a browser
 ```
 
-The tests use the `inboxmill_test` database and empty it. They send mail only to a fake SMTP server inside the test.
+The tests use the `inboxmill_test` database and empty it. Every outside service is replaced by a stand-in inside the test, so no real mail, text or post goes out.
 
-## Built with
+### Built with
 
-Next.js, React, Tailwind CSS, Postgres, Drizzle, pg-boss, Better Auth.
+Next.js · React · Tailwind CSS · Postgres · Drizzle · pg-boss · Better Auth
 
 ## Licence
 

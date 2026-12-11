@@ -10,6 +10,8 @@ import {
   Workflow,
   Users,
   PanelsTopLeft,
+  Images,
+  Megaphone,
   ChartNoAxesCombined,
   Sparkles,
   Settings,
@@ -28,8 +30,10 @@ const groups = [
     label: "Messages",
     items: [
       { href: "/campaigns", label: "Campaigns", icon: Send },
+      { href: "/social", label: "Social", icon: Megaphone },
       { href: "/flows", label: "Flows", icon: Workflow },
       { href: "/forms", label: "Forms", icon: PanelsTopLeft },
+      { href: "/media", label: "Media", icon: Images },
     ],
   },
   {

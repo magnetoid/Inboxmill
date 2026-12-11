@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { defineConfig } from "@playwright/test";
 
 // The end-to-end run uses its own database and port, so it never touches development data.
@@ -7,6 +8,9 @@ export const E2E = {
     DATABASE_URL: process.env.E2E_DATABASE_URL ?? "postgres://localhost:5432/inboxmill_test",
     APP_URL: "http://localhost:3998",
     APP_SECRET: "e2e-secret-e2e-secret-e2e-secret-0123456789",
+    // Where the stand-in for Zernio listens during the run.
+    ZERNIO_API_BASE: "http://127.0.0.1:3996",
+    MEDIA_DIR: process.env.E2E_MEDIA_DIR ?? `${tmpdir()}/inboxmill-e2e-media`,
   },
 };
 

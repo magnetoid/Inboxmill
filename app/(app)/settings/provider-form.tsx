@@ -2,10 +2,11 @@
 
 import { startTransition, useActionState, useEffect, useState, useTransition } from "react";
 import { Pencil, Plug, X } from "lucide-react";
+import type { ProviderKind } from "@/lib/providers/types";
 import { saveProviderAction, sendTestEmailAction, type ProviderFormState } from "./actions";
 
 export type SavedProvider = {
-  kind: "smtp" | "ses";
+  kind: ProviderKind;
   config: Record<string, string | number | boolean>;
   fromName: string;
   fromEmail: string;
@@ -52,8 +53,18 @@ function Message({ state }: { state: ProviderFormState }) {
   );
 }
 
-function ProviderDialog({ saved, webhookUrl, onClose }: { saved: SavedProvider; webhookUrl: string; onClose: () => void }) {
-  const [kind, setKind] = useState<"smtp" | "ses">(saved?.kind ?? "smtp");
+const LABEL: Record<ProviderKind, string> = { smtp: "SMTP", ses: "Amazon SES", postmark: "Postmark", resend: "Resend", mailgun: "Mailgun", sendgrid: "SendGrid" };
+
+/** Where each service keeps its webhook settings, in its own words. */
+const HOOK_HELP: Record<string, { where: string; events: string }> = {
+  postmark: { where: "In Postmark, open your server, then the message stream, then Webhooks, and add a webhook with this address.", events: "Tick Bounce and Spam complaint." },
+  resend: { where: "In Resend, open Webhooks and add an endpoint with this address.", events: "Choose the events email.bounced and email.complained." },
+  mailgun: { where: "In Mailgun, open Sending, then Webhooks, for your domain.", events: "Put this address under Permanent failure, Temporary failure and Spam complaints." },
+  sendgrid: { where: "In SendGrid, open Settings, then Mail Settings, then Event Webhook, and use this address.", events: "Tick Bounced, Dropped and Spam reports." },
+};
+
+function ProviderDialog({ saved, webhookUrl, hookUrls, onClose }: { saved: SavedProvider; webhookUrl: string; hookUrls: Record<string, string>; onClose: () => void }) {
+  const [kind, setKind] = useState<ProviderKind>(saved?.kind ?? "smtp");
   const [state, action, saving] = useActionState(saveProviderAction, null);
   useEffect(() => {
     if (state?.ok) onClose();
@@ -87,11 +98,11 @@ function ProviderDialog({ saved, webhookUrl, onClose }: { saved: SavedProvider; 
           <X size={17} />
         </button>
       </div>
-      <div role="radiogroup" aria-label="Provider" className="inline-flex rounded-lg bg-mist p-1">
-        {(["smtp", "ses"] as const).map((k) => (
+      <div role="radiogroup" aria-label="Provider" className="inline-flex flex-wrap rounded-lg bg-mist p-1">
+        {(Object.keys(LABEL) as ProviderKind[]).map((k) => (
           <label key={k} className={`cursor-pointer rounded-md px-3 py-1.5 text-[13px] font-semibold ${kind === k ? "bg-surface shadow-sm" : "text-muted"}`}>
             <input type="radio" name="kind" value={k} checked={kind === k} onChange={() => setKind(k)} className="sr-only" />
-            {k === "smtp" ? "SMTP" : "Amazon SES"}
+            {LABEL[k]}
           </label>
         ))}
       </div>
@@ -108,6 +119,44 @@ function ProviderDialog({ saved, webhookUrl, onClose }: { saved: SavedProvider; 
           <Field label="Username"><input name="user" defaultValue={String(c.user ?? "")} autoComplete="off" className={field} /></Field>
           <Secret name="password" label="Password" saved={hasSecret} />
           <p className="text-xs text-muted sm:col-span-2">Bounces that arrive later are not detected with plain SMTP.</p>
+        </div>
+      ) : kind !== "ses" ? (
+        <div key={kind} className="grid gap-4 sm:grid-cols-2">
+          {kind === "postmark" && (
+            <>
+              <Secret name="serverToken" label="Server API token" saved={hasSecret} />
+              <Field label="Message stream" hint="A broadcast stream: Postmark keeps newsletters apart from order emails.">
+                <input name="messageStream" defaultValue={String(c.messageStream ?? "broadcast")} className={field} />
+              </Field>
+            </>
+          )}
+          {kind === "mailgun" && (
+            <>
+              <Field label="Sending domain"><input name="domain" defaultValue={String(c.domain ?? "")} placeholder="mg.example.com" className={field} /></Field>
+              <Field label="Region">
+                <select name="region" defaultValue={String(c.region ?? "us")} className={field}>
+                  <option value="us">United States</option>
+                  <option value="eu">Europe</option>
+                </select>
+              </Field>
+            </>
+          )}
+          {kind !== "postmark" && <Secret name="apiKey" label="API key" saved={hasSecret} />}
+          <div className="rounded-xl bg-mist p-4 text-[13px] sm:col-span-2">
+            <p className="font-semibold">Get bounces and complaints back from {LABEL[kind]}</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted">
+              <li>{HOOK_HELP[kind].where}</li>
+              <li>
+                Address: <code className="break-all rounded bg-surface px-1.5 py-0.5 text-ink">{hookUrls[kind]}</code>
+              </li>
+              <li>{HOOK_HELP[kind].events}</li>
+            </ol>
+            <p className="mt-2 text-xs text-muted">Keep this address to yourself: it lets the service report to Inboxmill.</p>
+            <p className="mt-3 text-muted">
+              Last notification received:{" "}
+              <span className="font-medium text-ink">{saved?.kind === kind && saved.lastNotificationAt ? new Date(saved.lastNotificationAt).toLocaleString("en-IE") : "never"}</span>
+            </p>
+          </div>
         </div>
       ) : (
         <div key="ses" className="grid gap-4 sm:grid-cols-2">
@@ -157,7 +206,7 @@ function ProviderDialog({ saved, webhookUrl, onClose }: { saved: SavedProvider; 
 }
 
 /** Summary of the connected provider; the settings themselves open in a dialog. */
-export function ProviderPanel({ saved, webhookUrl }: { saved: SavedProvider; webhookUrl: string }) {
+export function ProviderPanel({ saved, webhookUrl, hookUrls }: { saved: SavedProvider; webhookUrl: string; hookUrls: Record<string, string> }) {
   const [open, setOpen] = useState(false);
   const [test, setTest] = useState<ProviderFormState>(null);
   const [testing, startTest] = useTransition();
@@ -169,7 +218,7 @@ export function ProviderPanel({ saved, webhookUrl }: { saved: SavedProvider; web
         <dl className="grid gap-x-8 gap-y-3 text-[13px] sm:grid-cols-4">
           <div>
             <dt className="text-xs text-muted">Provider</dt>
-            <dd className="font-medium">{saved.kind === "smtp" ? `SMTP, ${c.host}` : `Amazon SES, ${c.region}`}</dd>
+            <dd className="font-medium">{saved.kind === "smtp" ? `SMTP, ${c.host}` : saved.kind === "ses" ? `Amazon SES, ${c.region}` : saved.kind === "mailgun" ? `Mailgun, ${c.domain}` : LABEL[saved.kind]}</dd>
           </div>
           <div>
             <dt className="text-xs text-muted">Sends as</dt>
@@ -191,7 +240,7 @@ export function ProviderPanel({ saved, webhookUrl }: { saved: SavedProvider; web
           </div>
         </dl>
       ) : (
-        <p className="text-[13px] text-muted">Connect SMTP or Amazon SES to send campaigns. Nothing is sent until you do.</p>
+        <p className="text-[13px] text-muted">Connect SMTP, Amazon SES, Postmark, Resend, Mailgun or SendGrid to send campaigns. Nothing is sent until you do.</p>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button
@@ -211,7 +260,7 @@ export function ProviderPanel({ saved, webhookUrl }: { saved: SavedProvider; web
         )}
         <Message state={test} />
       </div>
-      {open && <ProviderDialog saved={saved} webhookUrl={webhookUrl} onClose={() => setOpen(false)} />}
+      {open && <ProviderDialog saved={saved} webhookUrl={webhookUrl} hookUrls={hookUrls} onClose={() => setOpen(false)} />}
     </div>
   );
 }

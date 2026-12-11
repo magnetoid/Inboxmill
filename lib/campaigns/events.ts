@@ -1,7 +1,8 @@
 import { and, eq, sql } from "drizzle-orm";
 import { withIdentity } from "@/lib/site/events";
 import { db } from "@/db";
-import { events, links, providers, sends } from "@/db/schema";
+import { getConnection, noteState } from "@/lib/connectors/store";
+import { events, links, sends } from "@/db/schema";
 import { setStatus } from "@/lib/contacts/service";
 import { addSuppression } from "@/lib/contacts/suppression";
 
@@ -71,5 +72,6 @@ export async function recordBounce(email: string, providerMessageId: string, kin
 }
 
 export async function noteProviderNotification() {
-  await db.update(providers).set({ lastNotificationAt: new Date() }).where(and(eq(providers.active, true), eq(providers.kind, "ses")));
+  const c = await getConnection("mail");
+  if (c?.connector === "ses") await noteState(c.id, { lastNotificationAt: new Date().toISOString() });
 }

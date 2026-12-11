@@ -4,6 +4,7 @@ import { Preview } from "./edit/preview";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { personalFields } from "@/lib/email/merge";
+import { sampleHtml } from "@/lib/email/merge";
 import { htmlToText } from "@/lib/email/render";
 import { listKeys } from "@/lib/mcp/keys";
 import { personalValues } from "@/lib/campaigns/approval";
@@ -118,7 +119,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
         </Panel>
         <Panel>
           <div className="h-[640px]">
-            <Preview mode={c.mode} blocks={c.blocks} html={c.html} previewText={c.previewText} subject={c.subject} />
+            <Preview mode={c.mode} blocks={c.blocks} html={c.html} previewText={c.previewText} styles={c.styles} subject={c.subject} exact={sampleHtml(html)} />
           </div>
         </Panel>
         <Panel className="mt-5">
