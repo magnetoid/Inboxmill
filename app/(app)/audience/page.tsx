@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { Download, Search, Upload } from "lucide-react";
-import { Badge, Meter, PageHeader, Panel, td, th } from "@/components/ui";
-import { PreviewMark } from "@/components/preview-mark";
+import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { StatusBadge } from "@/components/status-badge";
 import { requireOwner } from "@/lib/session";
 import { audienceCounts, listContacts, listFieldNames } from "@/lib/contacts/service";
 import { getSavedFilter, listSavedFilters } from "@/lib/contacts/saved-filters";
-import { contacts as sample, eur } from "@/lib/data";
+import { topPredictions, type Risk } from "@/lib/predictions/compute";
+import { money } from "@/lib/money";
 import { AddContactButton } from "./contact-dialog";
 import { SavedFilterEditor } from "./saved-filter-editor";
 import { TopicsPanel } from "./topics-panel";
@@ -17,6 +17,7 @@ import { sql } from "drizzle-orm";
 
 const PAGE_SIZE = 50;
 const fmt = (n: number) => n.toLocaleString("en-IE");
+const RISK: Record<Risk, [string, Tone]> = { low: ["Ordering as usual", "leaf"], medium: ["Later than usual", "wheat"], high: ["Probably lost", "stamp"] };
 const date = (d: Date) => d.toLocaleDateString("en-IE", { day: "numeric", month: "short", year: "numeric" });
 
 type Search = { tab?: string; q?: string; page?: string; filter?: string };
@@ -72,7 +73,7 @@ export default async function Audience({ searchParams }: { searchParams: Promise
 async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
   const page = Math.max(1, Number(sp.page) || 1);
   const saved = sp.filter ? await getSavedFilter(sp.filter) : null;
-  const { rows, total } = await listContacts({ search: sp.q, filter: saved?.filter ?? null, page, pageSize: PAGE_SIZE });
+  const [{ rows, total }, top] = await Promise.all([listContacts({ search: sp.q, filter: saved?.filter ?? null, page, pageSize: PAGE_SIZE }), topPredictions(5)]);
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const qs = (p: number) => `/audience?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.filter ? { filter: sp.filter } : {}), page: String(p) })}`;
 
@@ -178,36 +179,40 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
         )}
       </Panel>
 
-      <Panel title="Predictions" aside={<PreviewMark />} className="mt-5" flush>
-        <p className="px-5 pt-1 text-[13px] text-muted">Expected value, churn risk and next order date for each contact arrive once your shop is connected.</p>
-        <div className="overflow-x-auto">
-          <table className="mt-3 w-full min-w-[640px] opacity-80">
-            <thead>
-              <tr className="border-y border-line bg-mist/50">
-                <th className={th}>Contact</th>
-                <th className={`${th} text-right`}>Expected value</th>
-                <th className={th}>Churn risk</th>
-                <th className={th}>Next order</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {sample.slice(0, 4).map((c) => (
-                <tr key={c.email}>
-                  <td className={td}>{c.name}</td>
-                  <td className={`${td} num text-right`}>{eur(c.clv)}</td>
-                  <td className={td}>
-                    <div className="flex w-28 items-center gap-2">
-                      <Meter value={c.churn} tone={c.churn > 60 ? "stamp" : c.churn > 30 ? "wheat" : "leaf"} />
-                      <span className="num w-8 text-xs text-muted">{c.churn}%</span>
-                    </div>
-                  </td>
-                  <td className={`${td} text-[13px] text-muted`}>{c.nextOrder}</td>
+      {top.length > 0 && (
+        <Panel title="Expected to spend most" aside={<span className="text-xs text-muted">Next 12 months</span>} className="mt-5" flush>
+          <p className="px-5 pt-1 text-[13px] text-muted">Worked out each night from paid orders in your shop. Filter on churn risk or expected spend to write to a group.</p>
+          <div className="overflow-x-auto">
+            <table className="mt-3 w-full min-w-[640px]">
+              <thead>
+                <tr className="border-y border-line bg-mist/50">
+                  <th className={th}>Contact</th>
+                  <th className={`${th} text-right`}>Expected spend</th>
+                  <th className={th}>Churn risk</th>
+                  <th className={th}>Next order around</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {top.map((p) => (
+                  <tr key={p.contactId} className="hover:bg-mist/40">
+                    <td className={td}>
+                      <Link href={`/audience/${p.contactId}`} className="block">
+                        <span className="block font-medium hover:text-blue">{p.name}</span>
+                        {p.name !== p.email && <span className="block text-xs text-muted">{p.email}</span>}
+                      </Link>
+                    </td>
+                    <td className={`${td} num text-right font-semibold`}>{money(p.expectedCents, p.currency)}</td>
+                    <td className={td}>
+                      <Badge tone={RISK[p.risk][1]}>{RISK[p.risk][0]}</Badge>
+                    </td>
+                    <td className={`${td} num text-[13px] text-muted`}>{date(p.nextOrderAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
     </>
   );
 }

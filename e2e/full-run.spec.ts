@@ -434,7 +434,11 @@ test("the owner connects a shop, sees a contact's orders and filters on them", a
     await expect(page.getByText("Buyers").first()).toBeVisible();
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Your shop" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Sales and automation" })).toBeVisible();
+    await expect(page.getByText("Sales from Inboxmill")).toBeVisible();
+    await expect(page.getByText("Preview", { exact: true })).toHaveCount(0);
+    await page.goto("/?days=7");
+    await expect(page.getByRole("link", { name: "7 days" })).toHaveAttribute("aria-current", "page");
   } finally {
     await woo.stop();
   }
