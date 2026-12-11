@@ -11,10 +11,10 @@ export const isHoldout = (n: unknown): n is number => Number.isInteger(n) && (n 
 
 /**
  * Moves the campaign's share from the recipient list to those held back, at random. Safe to run again: it only makes up the
- * difference, so a share changed on a schedule whose list is already fixed still counts. Returns how many are held back,
- * and how many came back onto the list: those have no sending time of their own yet.
+ * difference, so a share changed on a schedule whose list is already fixed still counts. Returns how many are held back.
+ * Those who come back onto the list have no sending time of their own yet.
  */
-export async function holdBack(tx: Tx, c: { id: string; holdoutPercent: number; channel: string }): Promise<{ held: number; back: number }> {
+export async function holdBack(tx: Tx, c: { id: string; holdoutPercent: number; channel: string }): Promise<number> {
   const [n] = (
     await tx.execute<{ listed: number; held: number }>(
       sql`select (select count(*) from sends where campaign_id = ${c.id})::int as listed, (select count(*) from campaign_holdouts where campaign_id = ${c.id})::int as held`,
@@ -33,7 +33,7 @@ export async function holdBack(tx: Tx, c: { id: string; holdoutPercent: number; 
         returning contact_id)
       insert into sends (campaign_id, contact_id, email, phone)
       select ${c.id}::uuid, k.id, k.email, ${c.channel === "email" ? sql`null` : sql`k.phone`} from back join contacts k on k.id = back.contact_id on conflict do nothing`);
-  return { held: want, back: Math.max(0, n.held - want) };
+  return want;
 }
 
 /** The list of a cancelled or moved schedule goes, and with it who was held back. */

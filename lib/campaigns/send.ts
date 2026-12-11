@@ -99,18 +99,20 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
     .where(claimWhere(c.id, from, seen))
     .returning({ id: campaigns.id });
   if (!claimed) return null;
+  // On schedule, people's own times count from the scheduled moment, so a worker that is late does not move anyone to the next day.
+  const start = byOwner ? new Date() : (c.scheduledAt ?? new Date());
   if (c.recipientsFixedAt) {
-    const { back } = await holdBack(tx, c);
+    await holdBack(tx, c);
     // The owner may have added an A/B test to the approved schedule: pick its test group now.
     const [picked] = await tx.select({ id: sends.id }).from(sends).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`)).limit(1);
     if (!picked) await assignVariants(tx, c);
-    // The owner starts an approved schedule earlier, or turned it into an A/B test since: people's own times are worked out again.
-    // The same when people come back onto the list because fewer are held back now.
-    if (byOwner || testing(c) || back) await retime(tx, c, new Date());
+    // The owner may have changed when people get it since, or starts it earlier, and some may be back on the list because fewer are
+    // held back now: everyone's time is worked out again.
+    await retime(tx, c, start);
     const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(sends).where(eq(sends.campaignId, c.id));
     return n.n;
   }
-  const { matched, held } = await fixRecipients(tx, c, new Date());
+  const { matched, held } = await fixRecipients(tx, c, start);
   return checkPeople(matched, seen) - held;
 }
 
@@ -152,7 +154,7 @@ async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<{ matche
             where ${campaignRecipientsWhere(c)}
             on conflict do nothing`,
       );
-  const { held } = await holdBack(tx, c);
+  const held = await holdBack(tx, c);
   await assignVariants(tx, c);
   return { matched: res.rowCount ?? 0, held };
 }
