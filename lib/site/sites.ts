@@ -17,8 +17,12 @@ export function hostOf(input: string): string | null {
   }
 }
 
-/** Per workspace database: each workspace has its own sites. */
-const cache = new Map<string, { at: number; hosts: string[] }>();
+/**
+ * Per workspace database: each workspace has its own sites. One for the whole process: Next loads this file apart for pages
+ * and for endpoints, and a site added on a page must count at once where visits come in.
+ */
+const g = globalThis as unknown as { __inboxmillSites?: Map<string, { at: number; hosts: string[] }> };
+const cache = (g.__inboxmillSites ??= new Map());
 const fresh = () => process.env.NODE_ENV === "test";
 
 /** The owner's sites. Cached for 30 seconds: every recorded event asks. */

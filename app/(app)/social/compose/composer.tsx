@@ -38,6 +38,8 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
   const [later, setLater] = useState(!!post?.scheduledAt || !!day);
   // The time is the browser's, which the server does not know: filled in after the page is up.
   const [at, setAt] = useState("");
+  const plan = later ? at : "";
+  const [keptPlan, setKeptPlan] = useState("");
   const [zone, setZone] = useState("");
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +47,9 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
   const [pending, start] = useTransition();
   useEffect(() => {
     setZone(Intl.DateTimeFormat().resolvedOptions().timeZone.replace(/_/g, " "));
-    setAt(post?.scheduledAt ? localInput(new Date(post.scheduledAt)) : day ? `${day}T10:00` : localInput(new Date(Date.now() + 3600_000)));
+    const first = post?.scheduledAt ? localInput(new Date(post.scheduledAt)) : day ? `${day}T10:00` : localInput(new Date(Date.now() + 3600_000));
+    setAt(first);
+    setKeptPlan(later ? first : "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -53,10 +57,10 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
   const uses = (what: "title" | "firstComment" | "story") => chosen.some((c) => PLATFORMS[c.platform]?.[what]);
   const found = problems({ text, link: link.trim(), options, media, targets: chosen.map((c) => ({ platform: c.platform, textOverride: targets[c.id] })) }, t);
 
-  // What a save would keep, apart from the time: that is filled in by itself.
+  // What a save would keep. The time is apart, because the page fills it in by itself at first.
   const now = JSON.stringify([text, link, options, media.map((m) => m.id), targets]);
   const [kept, setKept] = useState(now);
-  useUnsaved(now !== kept);
+  useUnsaved(now !== kept || plan !== keptPlan);
 
   const save = (go: boolean) =>
     start(async () => {
@@ -67,6 +71,7 @@ export function Composer({ channels, post, day }: { channels: Channel[]; post: P
       const r = await savePostAction(post?.id ?? null, { text, link: link.trim(), options, mediaIds: media.map((m) => m.id), targets: chosen.map((c) => ({ accountId: c.id, textOverride: targets[c.id] })), scheduledAt: when }, go);
       if (!("id" in r)) return setError(r.error);
       setKept(now);
+      setKeptPlan(plan);
       if (r.error) setError(r.error);
       else if (go) return router.push(`/social/${r.id}`);
       else setSaved(true);

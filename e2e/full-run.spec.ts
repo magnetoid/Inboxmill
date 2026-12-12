@@ -645,8 +645,11 @@ test("the owner connects Zernio, posts to a channel, and approves an agent's pos
     // A picture goes into the library, and shows there
     await page.goto("/media");
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-    await page.locator('input[type="file"]').first().setInputFiles({ name: "tea.png", mimeType: "image/png", buffer: png });
-    await expect(page.getByText("tea.png").first()).toBeVisible();
+    // On a slow machine the page is drawn before it listens: a file put in too early goes unnoticed.
+    await expect(async () => {
+      await page.locator('input[type="file"]').first().setInputFiles({ name: "tea.png", mimeType: "image/png", buffer: png });
+      await expect(page.getByText("tea.png").first()).toBeVisible({ timeout: 10_000 });
+    }).toPass({ timeout: 60_000 });
 
     // Write a post: too long for X until it has a text of its own there
     await page.goto("/social");
@@ -1221,7 +1224,7 @@ test("a visitor wins on the wheel of a two-step form, and the owner tests a seco
     await visitor.goto(`http://127.0.0.1:${(shop.address() as AddressInfo).port}/`);
     await expect(visitor.getByRole("heading", { name: "Spin for a treat" })).toBeVisible();
     // The page never learns the codes or the odds
-    expect(answers.join("")).toContain("10% off");
+    await expect.poll(() => answers.join("")).toContain("10% off");
     expect(answers.join("")).not.toContain("TEA10");
     expect(answers.join("")).not.toContain("weight");
     await visitor.getByPlaceholder("Email address").fill("winner@example.com");
@@ -1249,8 +1252,8 @@ test("a visitor wins on the wheel of a two-step form, and the owner tests a seco
   if (shots) await page.screenshot({ path: `${shots}/form-ab.png`, fullPage: true });
   await page.getByRole("radio", { name: "Version A" }).click();
   await expect(page.getByLabel("Heading", { exact: true })).toHaveValue("Spin for a treat");
-  page.once("dialog", (d) => d.accept());
   await page.getByRole("button", { name: "Keep B" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "End the test" }).click();
   await expect(page.getByRole("button", { name: "Add version B" })).toBeVisible();
   await expect(page.getByLabel("Heading", { exact: true })).toHaveValue("Two versions are better");
   await page.getByRole("button", { name: "Pause" }).click();
@@ -1578,6 +1581,13 @@ test("the app answers on a phone, asks in its own words, and keeps unsaved work"
   await expect(menu.getByRole("button", { name: "Sign out" })).toBeVisible();
   await expect(menu.getByText("Main workspace").first()).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/phone-menu.png` });
+  // On a low screen too, every page is above Settings and can be scrolled to
+  await page.setViewportSize({ width: 390, height: 560 });
+  await menu.getByRole("link", { name: "Janus" }).scrollIntoViewIfNeeded();
+  await menu.getByRole("link", { name: "Janus" }).click({ trial: true });
+  const top = async (name: string) => (await menu.getByRole("link", { name }).boundingBox())!.y;
+  expect(await top("Settings")).toBeGreaterThan((await top("Janus")) + 20);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
   await page.getByRole("button", { name: "Open the menu" }).click();
@@ -1585,6 +1595,7 @@ test("the app answers on a phone, asks in its own words, and keeps unsaved work"
   await page.waitForURL((u) => u.pathname === "/campaigns");
   await expect(menu).toHaveCount(0);
   await expect(page).toHaveTitle("Campaigns · Inboxmill");
+  await expect(page.getByRole("heading", { name: "Campaigns" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   if (shots) await page.screenshot({ path: `${shots}/phone-campaigns.png` });
   await page.getByRole("button", { name: "Open the menu" }).click();
@@ -1618,7 +1629,7 @@ test("the app answers on a phone, asks in its own words, and keeps unsaved work"
   await page.goto("/forms");
   await page.getByRole("link", { name: "Welcome popup" }).first().click();
   await page.waitForURL(/\/forms\/[^/]+$/);
-  const name = page.getByLabel("Name", { exact: true }).first();
+  const name = page.getByLabel(/^Name/).first();
   const before = await name.inputValue();
   await name.fill(`${before} 2`);
   await expect(page.getByText("Not saved yet")).toBeVisible();
@@ -1632,4 +1643,11 @@ test("the app answers on a phone, asks in its own words, and keeps unsaved work"
   await page.waitForURL((u) => u.pathname === "/reports");
   await page.goto("/forms");
   await expect(page.getByRole("link", { name: `${before} 2` })).toHaveCount(0);
+
+  // Nor is a new time for a post
+  await page.goto("/social/compose");
+  await page.getByRole("radio", { name: "Later" }).check();
+  await side.getByRole("link", { name: "Reports" }).click();
+  await leave.getByRole("button", { name: "Leave without saving" }).click();
+  await page.waitForURL((u) => u.pathname === "/reports");
 });
