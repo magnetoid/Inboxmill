@@ -28,7 +28,7 @@ export function BrandPanel({ brand }: { brand: Brand }) {
             <span key={c} className="h-6 w-6 rounded-full border border-line" style={{ background: c }} />
           ))}
         </span>
-        <span className="text-muted">{brand.footer ? t("Used in every email you design here.") : t("Add your postal address: many countries ask for it in every email.")}</span>
+        <span className="text-muted">{brand.footer ? t("Used in every email you design here.") : t("Add your business name and postal address: campaigns are not sent without them.")}</span>
       </div>
       <button className={quiet} onClick={() => (setV(brand), setOpen(true))}>
         {t("Change the brand")}
@@ -50,7 +50,7 @@ export function BrandPanel({ brand }: { brand: Brand }) {
           <label className="block text-[13px] font-medium">
             {t("Business name and address")}
             <textarea rows={3} maxLength={1000} className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px]" value={v.footer} onChange={(e) => setV({ ...v, footer: e.target.value })} />
-            <span className="block text-xs font-normal text-muted">{t("Under every email.")}</span>
+            <span className="block text-xs font-normal text-muted">{t("Under every email. Campaigns are not sent without it.")}</span>
           </label>
           <button
             className={primary}

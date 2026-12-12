@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/db";
-import { agentActions } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { agentActions, settings } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { makeContact, makeContacts } from "./helpers/factory";
 import { startFakeSmtp } from "./helpers/smtp";
@@ -12,7 +13,7 @@ import { createCampaign, updateCampaign } from "@/lib/campaigns/service";
 import { runCampaign, startCampaign } from "@/lib/campaigns/send";
 import { stopBoss } from "@/lib/queue";
 
-const READ_TOOLS = ["get_overview", "search_contacts", "get_contact", "list_tags", "list_fields", "list_filters", "count_filter", "list_campaigns", "get_campaign", "preview_campaign", "get_campaign_report", "get_shop_overview", "list_products", "list_orders"];
+const READ_TOOLS = ["get_overview", "search_contacts", "get_contact", "list_tags", "list_fields", "list_filters", "count_filter", "list_campaigns", "get_campaign", "preview_campaign", "get_campaign_report", "get_shop_overview", "list_products", "list_orders", "check_campaign", "get_delivery_report"];
 const LEAK = /syntax|relation|drizzle|select |postgres|stack/i;
 
 describe("MCP endpoint", () => {
@@ -46,6 +47,16 @@ describe("MCP endpoint", () => {
     const names = (await client.listTools()).tools.map((t) => t.name);
     for (const n of READ_TOOLS) expect(names).toContain(n);
     for (const t of (await client.listTools()).tools) expect(t.description?.length).toBeGreaterThan(10);
+  });
+
+  it("says what to fix before a campaign goes out, and how mail services treat the emails", async () => {
+    const c = await updateCampaign((await createCampaign("Tea")).id, { subject: "Hi", blocks: [{ id: "t", type: "text", text: "Hello" }] });
+    await db.delete(settings).where(eq(settings.key, "brand"));
+    const client = await connect(secret);
+    const r = await call(client, "check_campaign", { campaign_id: c.id });
+    expect(r.data).toMatchObject({ can_be_sent: false, broken_links: [] });
+    expect(r.data.findings[0]).toMatchObject({ level: "must fix", what: expect.stringContaining("postal address") });
+    expect((await call(client, "get_delivery_report", { days: 90 })).ok).toBe(true);
   });
 
   it("finds and reads contacts", async () => {

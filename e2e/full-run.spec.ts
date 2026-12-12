@@ -138,6 +138,14 @@ test("owner sets up, imports, sends, tracks and a reader unsubscribes", async ({
   await expect(page.getByRole("button", { name: "Remove mail.inboxmill.test" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("Your from address uses example.com")).toBeVisible();
 
+  // The business name and address that go under every email
+  await page.getByRole("button", { name: "Change the brand" }).click();
+  const brand = page.getByRole("dialog", { name: "Brand" });
+  await brand.getByLabel("Business name and address").fill("Tea Shop\n1 Main Street, Dublin");
+  await brand.getByRole("button", { name: "Save" }).click();
+  await expect(brand).toHaveCount(0);
+  await expect(page.getByText("Used in every email you design here.")).toBeVisible();
+
   // Import 1,000 contacts
   await page.goto("/audience/import");
   await page.locator('input[type="file"]').setInputFiles({ name: "contacts.csv", mimeType: "text/csv", buffer: Buffer.from(makeContactsCsv(1000)) });
@@ -158,7 +166,7 @@ test("owner sets up, imports, sends, tracks and a reader unsubscribes", async ({
   expect((await request.get(open)).status()).toBe(200);
   const clicked = await request.get(click, { maxRedirects: 0 });
   expect(clicked.status()).toBe(302);
-  expect(clicked.headers()["location"]).toBe("https://shop.example.com/teas");
+  expect(clicked.headers()["location"]).toBe("https://shop.example.com/teas?utm_source=inboxmill&utm_medium=email&utm_campaign=winter-tea-letter");
 
   await page.goto(report);
   const stat = (label: string) => page.getByText(label, { exact: true }).first().locator("..");
@@ -1650,4 +1658,85 @@ test("the app answers on a phone, asks in its own words, and keeps unsaved work"
   await side.getByRole("link", { name: "Reports" }).click();
   await leave.getByRole("button", { name: "Leave without saving" }).click();
   await page.waitForURL((u) => u.pathname === "/reports");
+});
+
+test("the owner is told what to fix before sending, chooses what counts as a sale, and leaves out people who stopped reading", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  const brandText = async (text: string) => {
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Change the brand" }).click();
+    const brand = page.getByRole("dialog", { name: "Brand" });
+    await brand.getByLabel("Business name and address").fill(text);
+    await brand.getByRole("button", { name: "Save" }).click();
+    await expect(brand).toHaveCount(0);
+  };
+  await brandText("");
+
+  // Without an address the review step says so, and the server refuses
+  await page.goto("/campaigns");
+  await page.getByRole("button", { name: "New campaign" }).first().click();
+  await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill("Letter to check");
+  await page.getByRole("button", { name: "Create and edit" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  const edit = page.url();
+  await page.getByRole("textbox", { name: "Subject", exact: true }).fill("A letter to check");
+  await page.getByRole("button", { name: "Next: design" }).click();
+  await page.getByText("Add a block").locator("..").getByRole("button", { name: "Button", exact: true }).click();
+  await page.getByLabel("Button label").last().fill("Gone");
+  await page.getByLabel("Button link").last().fill("http://nowhere.invalid/teas");
+  await page.getByRole("button", { name: "Next: review and send" }).click();
+  const look = page.getByRole("list", { name: "Worth a look" });
+  await expect(look.getByText(/^Add your business name and postal address first/)).toBeVisible();
+  await expect(look.getByText("No preview text.", { exact: false })).toBeVisible();
+  await expect(look.getByText("You have not sent a test of this email yet.")).toBeVisible();
+  await expect(look.getByText("This link leads nowhere: http://nowhere.invalid/teas")).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/check-before-sending.png`, fullPage: true });
+
+  // With it, the warning is gone, and a test is remembered
+  await brandText("Tea Shop\n1 Main Street, Dublin");
+  await page.goto(edit);
+  await page.getByRole("button", { name: /^3 / }).click();
+  await expect(look.getByText("No preview text.", { exact: false })).toBeVisible();
+  await expect(look.getByText(/^Add your business name/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Send a test", exact: true }).click();
+  await expect(page.getByText(/^Last test: /)).toBeVisible();
+  await expect(look.getByText("You have not sent a test of this email yet.")).toHaveCount(0);
+
+  // What counts as a sale
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Change links and sales" }).click();
+  const sales = page.getByRole("dialog", { name: "Links and sales" });
+  await sales.getByLabel("Source").fill("two words");
+  await sales.getByRole("button", { name: "Save" }).click();
+  await expect(sales.getByRole("alert")).toContainText("one word each");
+  await sales.getByLabel("Source").fill("teashop");
+  await sales.getByLabel("Count an order after a click for").selectOption("7");
+  await sales.getByLabel("And after an open for").selectOption("2");
+  if (shots) await page.screenshot({ path: `${shots}/links-and-sales.png` });
+  await sales.getByRole("button", { name: "Save" }).click();
+  await expect(sales).toHaveCount(0);
+  await expect(page.getByText("utm_source=teashop, utm_medium=email")).toBeVisible();
+  await expect(page.getByText("clicked up to 7 days before, or else opened up to 2 days before")).toBeVisible();
+
+  // The rule says how many it would leave out before it is on
+  await page.getByRole("button", { name: "Change the rule for people who stopped reading" }).click();
+  const rule = page.getByRole("dialog", { name: "People who stopped reading" });
+  await expect(rule.getByRole("status")).toHaveText(/^0 people would be left out today/);
+  if (shots) await page.screenshot({ path: `${shots}/stopped-reading.png` });
+  await rule.getByRole("button", { name: "Save" }).click();
+  await expect(rule).toHaveCount(0);
+  await expect(page.getByText(/^Campaigns leave out people who did nothing for 6 months: 0 people/)).toBeVisible();
+
+  // Reports: each mail service, and the days that were chosen
+  await page.goto("/reports");
+  const services = page.getByRole("region", { name: "How mail services treat your emails" });
+  await expect(services.getByRole("row", { name: /^Others/ })).toBeVisible();
+  await expect(page.getByText("within 7 days after a click")).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/reports-delivery.png`, fullPage: true });
 });

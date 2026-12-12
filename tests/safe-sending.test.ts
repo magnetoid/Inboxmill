@@ -12,7 +12,7 @@ import { saveBrand } from "@/lib/email/brand";
 import { createCampaign, sendTests, updateCampaign } from "@/lib/campaigns/service";
 import { runCampaign, startCampaign } from "@/lib/campaigns/send";
 import { saveSendingRules } from "@/lib/campaigns/timing";
-import { countCampaignRecipients } from "@/lib/campaigns/audience";
+import { countCampaignRecipients, countQuietLeftOut } from "@/lib/campaigns/audience";
 import { recordClick, recordOpen } from "@/lib/campaigns/events";
 import { brokenLinks, lastTests, NO_ADDRESS, preflight } from "@/lib/campaigns/preflight";
 import { deliveryByProvider, usual } from "@/lib/campaigns/delivery";
@@ -308,6 +308,11 @@ describe("safe sending", () => {
       expect(await countCampaignRecipients({ filter: { version: 1, match: "all", conditions: [{ type: "quiet", op: "is" }] }, channel: "email" })).toBe(1);
       expect(await countCampaignRecipients({ filter: { version: 1, match: "all", conditions: [{ type: "quiet", op: "is_not" }] }, channel: "email" })).toBe(1);
       expect(await isQuiet(silent.id)).toBe(true);
+      // The owner is told how many that was, and the count for the rule does not drop to 0 because it already ran
+      expect(await countQuietLeftOut({ filter: null, channel: "email" })).toBe(1);
+      expect(await countQuietLeftOut({ filter: { version: 1, match: "all", conditions: [{ type: "quiet", op: "is" }] }, channel: "email" })).toBe(0);
+      expect(await countQuietLeftOut({ filter: null, channel: "sms" })).toBe(0);
+      expect(await countWouldBeQuiet(6)).toBe(1);
     });
 
     it("comes back at once with an open or a click, and with an order or a visit on the next round", async () => {

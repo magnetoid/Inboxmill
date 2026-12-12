@@ -47,5 +47,7 @@
   "You read Inboxmill in {language}.": "Inboxmill koristiš na jeziku: {language}.",
   "Your customers see pages, popups and email footers in {language}.": "Tvoji kupci vide stranice, iskačuće prozore i podnožja imejlova na jeziku: {language}.",
   "Your customers' language": "Jezik tvojih kupaca",
-  "Your language": "Tvoj jezik"
+  "Your language": "Tvoj jezik",
+  "no": "ne",
+  "yes": "da"
 }
