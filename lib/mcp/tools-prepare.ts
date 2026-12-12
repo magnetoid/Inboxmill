@@ -37,17 +37,21 @@ const fieldsArg = z
   .refine((f) => Object.keys(f).length <= 50, "At most 50 fields.")
   .describe('Extra fields as text, for example { "country": "IE" }.');
 
-const BLOCKS_HELP =
+/** The shapes alone: what an answer to blocks that are not valid repeats. */
+const BLOCK_SHAPES =
   'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center" }, { "type": "text", "text": "..." } (a text block may also hold "html", which is sent in place of "text": leave "html" out when you rewrite the text), ' +
   '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://..." }, { "type": "divider" }, ' +
   '{ "type": "spacer", "size": "s" | "m" | "l" }, { "type": "product", "name": "...", "price": "...", "image": "https://...", "href": "https://...", "label": "Shop now" }, ' +
   '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]] } (two or three columns, no columns inside), ' +
-  '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out: what they left in the cart, the product a back-in-stock or price-drop flow is about, picks from what people like them buy, what they looked at, best sellers, new ones; left out for someone with nothing to show). ' +
+  '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out: what they left in the cart, the product a back-in-stock or price-drop flow is about, picks from what people like them buy, what they looked at, best sellers, new ones; left out for someone with nothing to show), ' +
+  '{ "type": "order", "pictures": true } (what the person bought and the total: the order a flow is about, or their last one; left out for someone without an order). ';
+const BLOCKS_HELP =
+  BLOCK_SHAPES +
   'Any block may add "showTo": { "name": "VIPs", "filter": {...} }, in the same filter format as elsewhere: only people matching it get the block. ' +
-  'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://, or be {{product_url}} or {{product_url|https://…}}, where the address after the bar is for people without such a product. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}. {{product|your pick}} and {{product_url}} are the product a flow is about, or the first one in the cart.';
+  'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://, or be {{product_url}} or {{product_url|https://…}}, where the address after the bar is for people without such a product. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}. {{product|your pick}} and {{product_url}} are the product a flow is about, or the first one in the cart. {{order_number}}, {{order_total}}, {{order_date}}, {{order_refund}}, {{tracking_number}}, {{carrier}} and {{tracking_url}} are about that order; a button that links to {{tracking_url}} is left out when the shop gave no link.';
 
 function readBlocks(raw: unknown) {
-  if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCKS_HELP}`);
+  if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCK_SHAPES}`);
   const name = (list: unknown[], prefix: string): unknown[] =>
     list.map((b, i) => {
       if (!b || typeof b !== "object") return b;
@@ -59,7 +63,7 @@ function readBlocks(raw: unknown) {
     return parseBlocks(withIds);
   } catch (e) {
     const where = e instanceof z.ZodError && typeof e.issues[0]?.path[0] === "number" ? ` Block ${e.issues[0].path[0] + 1} is not valid.` : "";
-    throw new ToolError(`Those blocks are not valid.${where} ${BLOCKS_HELP}`);
+    throw new ToolError(`Those blocks are not valid.${where} ${BLOCK_SHAPES}`);
   }
 }
 

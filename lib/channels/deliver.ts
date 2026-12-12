@@ -3,6 +3,7 @@ import { customerLocale } from "@/lib/i18n/server";
 import { db } from "@/db";
 import { contacts, messages } from "@/db/schema";
 import { applyMerge, usesProduct } from "@/lib/email/merge";
+import { usesOrder } from "@/lib/email/order";
 import { productFinder } from "@/lib/shop/personal";
 import type { Step } from "@/lib/flows/types";
 import { withdrawByPhone } from "./consent";
@@ -17,17 +18,20 @@ export type Delivery = "sent" | "skipped" | { waitUntil: Date };
  * Sends one SMS, WhatsApp or push step of a flow to one person. Consent is looked at now, not when they entered.
  * The message is written down before the provider is called, so the same step can never reach a person twice.
  */
-export async function deliverStep(input: { runId: string; contactId: string; step: ChannelStep; now: Date; /** What brought the person into the flow. */ entryKey?: string }): Promise<Delivery> {
+export async function deliverStep(input: { runId: string; contactId: string; step: ChannelStep; now: Date; /** What brought the person into the flow. */ entryKey?: string; /** About an order, not advertising. */ transactional?: boolean }): Promise<Delivery> {
   const { step } = input;
   const [c] = await db.select().from(contacts).where(eq(contacts.id, input.contactId));
   if (!c) return "skipped";
   // A spam complaint ends every channel, and someone who has not confirmed their signup is not a contact yet.
   if (c.status === "complained" || c.status === "pending") return "skipped";
-  const person = { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(step.text, step.type === "push" ? step.title : "") ? await productFinder(input.now, await customerLocale()).subject({ contactId: c.id, entryKey: input.entryKey ?? "" }) : null };
+  const words = [step.text, step.type === "push" ? step.title : ""];
+  const who = { contactId: c.id, entryKey: input.entryKey ?? "" };
+  const finder = productFinder(input.now, await customerLocale());
+  const person = { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(...words) ? await finder.subject(who) : null, order: usesOrder(...words) ? await finder.order(who) : null };
 
   if (step.type === "push") {
-    // A notification has no consent switch of its own in Inboxmill, so it follows the email status.
-    if (c.status !== "subscribed") return "skipped";
+    // A notification has no consent switch of its own in Inboxmill, so it follows the email status, unless it is about their order.
+    if (c.status !== "subscribed" && !input.transactional) return "skipped";
     const wait = quietUntil(input.now, await quietZone());
     if (wait) return { waitUntil: wait };
     return sendPushTo({ runId: input.runId, stepId: step.id, contactId: c.id, title: applyMerge(step.title, person, "none"), text: applyMerge(step.text, person, "none"), url: step.url });

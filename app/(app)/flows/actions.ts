@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
 import { createFlow, deleteFlow, getFlow, setFlowStatus, TOO_DEEP, updateFlow, type Step, type StepInput, type Trigger } from "@/lib/flows/service";
+import { makeReadyFlow, READY_FLOWS } from "@/lib/flows/library";
 import { MAX_DEPTH } from "@/lib/flows/types";
 import { getT } from "@/lib/i18n/server";
 import type { T } from "@/lib/i18n/translate";
@@ -30,7 +31,21 @@ export async function newFlowAction(input: { name: string; trigger: Trigger }): 
   }
 }
 
-export async function saveFlowAction(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number }): Promise<{ steps: Step[]; trigger: Trigger; name: string } | { error: string }> {
+/** A ready-made flow as a draft, with its name in the language of who picks it. */
+export async function readyFlowAction(id: string): Promise<{ id: string } | { error: string }> {
+  await requireUser("edit");
+  const t = await getT();
+  try {
+    const ready = READY_FLOWS.find((r) => r.id === id);
+    const f = await makeReadyFlow(String(id), ready && t(ready.name));
+    revalidatePath("/flows");
+    return { id: f.id };
+  } catch (e) {
+    return { error: msg(t, e) };
+  }
+}
+
+export async function saveFlowAction(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number; transactional?: boolean }): Promise<{ steps: Step[]; trigger: Trigger; name: string } | { error: string }> {
   await requireUser("edit");
   const t = await getT();
   try {

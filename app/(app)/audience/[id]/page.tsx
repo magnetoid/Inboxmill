@@ -65,11 +65,11 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
       </Link>
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <h1 className="font-display text-[26px] font-semibold tracking-tight">{name || c.email}</h1>
-        <StatusBadge status={c.status} />
+        <StatusBadge status={c.customerOnly ? "customer" : c.status} />
       </div>
       <Panel>
         <ContactEditor
-          contact={{ id: c.id, email: c.email, firstName: c.firstName ?? "", lastName: c.lastName ?? "", tags: c.tags, status: c.status, fields: c.fields }}
+          contact={{ id: c.id, email: c.email, firstName: c.firstName ?? "", lastName: c.lastName ?? "", tags: c.tags, status: c.status, customerOnly: c.customerOnly, fields: c.fields }}
         />
       </Panel>
       {c.quietAt && <p className="mt-3 text-[13px] text-muted">{t("Stopped reading your emails, so campaigns leave them out. Any open, click, order or visit changes that.")}</p>}

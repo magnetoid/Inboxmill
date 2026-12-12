@@ -2,6 +2,8 @@
 // only the owner switches a flow or a form on, because that is what reaches real people.
 import { z } from "zod";
 import { createFlow, getFlow, LIVE_LOCKED, noteAgentChange, setFlowStatus, updateFlow, type Flow, type StepInput } from "@/lib/flows/service";
+import { makeReadyFlow, READY_FLOWS } from "@/lib/flows/library";
+import { listGaps } from "@/lib/shop/refill";
 import { describeTrigger, type Step, type Trigger } from "@/lib/flows/types";
 import { describeFilter, emptyFilter } from "@/lib/contacts/filter-types";
 import { createForm, FORM_KINDS, getForm, listForms, setFormStatus, updateForm, type Form } from "@/lib/site/forms";
@@ -25,7 +27,9 @@ const triggerArg = z
   .union([
     z.object({ type: z.literal("subscribed") }),
     z.object({ type: z.literal("tag_added"), tag: z.string().trim().min(1).max(100) }),
-    z.object({ type: z.literal("order_placed") }),
+    z.object({ type: z.literal("order_placed"), every: z.boolean().optional() }),
+    z.object({ type: z.enum(["order_shipped", "order_delivered", "order_refunded", "order_cancelled"]) }),
+    z.object({ type: z.literal("replenish"), days_before: z.number().int().min(0).max(60).default(3) }),
     z.object({ type: z.literal("no_order"), days: z.number().int().min(1).max(3650) }),
     z.object({ type: z.literal("cart_abandoned"), hours: z.number().int().min(1).max(72) }),
     z.object({ type: z.literal("browse_abandoned"), hours: z.number().int().min(1).max(72) }),
@@ -39,10 +43,11 @@ const triggerArg = z
       '{"type":"cart_abandoned","hours":2} (items left in the cart; needs the site script), {"type":"browse_abandoned","hours":4} (looked at a product, did not buy), ' +
       '{"type":"date","field":"birthday","days_before":0} (every year on a date in a contact field, YYYY-MM-DD or MM-DD; field "created_at" is the signup anniversary), ' +
       'or {"type":"event","name":"Started trial"} (a custom event sent to the API), ' +
-      '{"type":"back_in_stock"} (people who asked through a "stock" form), {"type":"price_drop","percent":10} (a product they looked at got that much cheaper). All but the first four may bring a person in again for each new cart, day, year, event or product.',
+      '{"type":"back_in_stock"} (people who asked through a "stock" form), {"type":"price_drop","percent":10} (a product they looked at got that much cheaper), {"type":"order_shipped"}, {"type":"order_delivered"}, {"type":"order_refunded"}, {"type":"order_cancelled"} (once for each order), ' +
+      '{"type":"replenish","days_before":3} (a product they bought is about to run out; list_refill_products shows which products this works for). {"type":"order_placed","every":true} starts for every order, without "every" once per person. All but the first four may bring a person in again for each new cart, day, year, event or product.',
   );
 /** The trigger as the flow service takes it. */
-const readTrigger = (t: z.infer<typeof triggerArg>): Trigger => (t.type === "date" ? { type: "date", field: t.field, daysBefore: t.days_before } : (t as Trigger));
+const readTrigger = (t: z.infer<typeof triggerArg>): Trigger => (t.type === "date" ? { type: "date", field: t.field, daysBefore: t.days_before } : t.type === "replenish" ? { type: "replenish", daysBefore: t.days_before } : (t as Trigger));
 
 const leafArg = [
   z.object({ id: z.string().max(60).optional(), type: z.literal("wait"), amount: z.number().int().min(1).max(365), unit: z.enum(["minutes", "hours", "days"]) }),
@@ -78,6 +83,7 @@ const flowOut = (f: Flow) => ({
   trigger: describeTrigger(f.trigger),
   steps: f.steps.map(stepOut),
   held_back_percent: f.holdoutPercent,
+  about_an_order: f.transactional,
   note: f.status === "live" ? undefined : OWNER_TURNS_ON,
 });
 
@@ -112,7 +118,44 @@ async function plain<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+const READY_NOTE = "Order confirmations and shipping news go only to subscribed people until the owner turns on “About an order” in the flow. Only the owner can do that.";
 export const buildTools = [
+  tool({
+    name: "list_ready_flows",
+    title: "List ready-made flows",
+    description: "Ready-made flows with their emails already written: welcome, cart, order confirmation, win-back and others. Make one with create_ready_flow instead of building the same thing step by step.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      return { flows: READY_FLOWS.map((r) => ({ id: r.id, name: r.name, about: r.about, needs: r.needs ?? null, starts: describeTrigger(r.trigger), emails: r.parts.filter((p) => "mail" in p).length })) };
+    },
+  }),
+  tool({
+    name: "create_ready_flow",
+    title: "Make a ready-made flow",
+    description: `Makes one of the flows from list_ready_flows as a draft, with its emails written in the customers' language. Change it with update_flow, and its emails with update_campaign. ${OWNER_TURNS_ON}`,
+    access: "prepare",
+    input: { id: z.enum(READY_FLOWS.map((r) => r.id) as [string, ...string[]]).describe("From list_ready_flows.") },
+    summary: (a) => `"${a.id}"`,
+    async run(a, key) {
+      const f = await plain(() => makeReadyFlow(a.id));
+      await noteAgentChange(f.id, key.name);
+      const about = READY_FLOWS.find((r) => r.id === a.id)?.aboutOrder;
+      return { ...flowOut((await getFlow(f.id))!), ...(about ? { tell_the_owner: READY_NOTE } : {}) };
+    },
+  }),
+  tool({
+    name: "list_refill_products",
+    title: "Products people buy again",
+    description: "How long products last, learnt each night from people who bought the same product again. Only these start a flow with the replenish trigger.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      return { products: (await listGaps()).map((g) => ({ product: g.product, lasts_days: g.days, people: g.people })) };
+    },
+  }),
   tool({
     name: "create_flow",
     title: "Create a flow",

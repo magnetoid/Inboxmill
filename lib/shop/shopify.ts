@@ -4,7 +4,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { cents, idOf, quantity, secondBefore, ShopError, shopFetch, text, TOO_SLOW, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { cents, idOf, nameOf, quantity, secondBefore, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const VERSION = () => process.env.SHOPIFY_API_VERSION || "2026-10";
@@ -101,6 +101,14 @@ function productFromGraph(n: GNode, k: ShopKeys): ShopProduct | null {
   const image = (n.featuredMedia as { preview?: { image?: { url?: unknown } } } | null)?.preview?.image?.url;
   return { externalId: id, name: text(n.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: webUrl(n.onlineStoreUrl) ?? page(k, n.handle), image: webUrl(image), status: productStatus(n.status), ...(typeof n.hasOutOfStockVariants === "boolean" ? { inStock: n.tracksInventory === false || !n.hasOutOfStockVariants || Number(n.totalInventory) > 0 || v?.inventoryPolicy === "CONTINUE" } : {}) };
 }
+const GONE = new Set(["CANCELED", "CANCELLED", "LABEL_VOIDED", "FAILURE"]);
+/** Delivered means every parcel is, and nothing is left to send. */
+function stageOf(whole: unknown, parcels: unknown[]): OrderStage {
+  const w = String(whole ?? "").toUpperCase();
+  const there = parcels.map((p) => String(p ?? "").toUpperCase()).filter((p) => !GONE.has(p));
+  if (w === "FULFILLED" && there.length && there.every((p) => p === "DELIVERED" || p === "PICKED_UP")) return "delivered";
+  return ["FULFILLED", "PARTIALLY_FULFILLED", "PARTIAL"].includes(w) ? "shipped" : "none";
+}
 function orderFromGraph(n: GNode): ShopOrder | null {
   const id = idOf(n.id);
   const placedAt = when(n.createdAt);
@@ -114,7 +122,10 @@ function orderFromGraph(n: GNode): ShopOrder | null {
     quantity: quantity(i.quantity),
     totalCents: cents(money(i.originalTotalSet)?.amount) ?? 0,
   }));
-  return { externalId: id, number: text(n.name, 60) ?? id, email: normalizeEmail(String(n.email ?? "")), status: statusOf(n.displayFinancialStatus, n.cancelledAt), totalCents, currency: text(total?.currencyCode, 3)?.toUpperCase() ?? "USD", placedAt, items };
+  const parcels = Array.isArray(n.fulfillments) ? (n.fulfillments as GNode[]) : [];
+  const parcel = parcels.flatMap((p) => (Array.isArray(p.trackingInfo) ? (p.trackingInfo as GNode[]) : []))[0];
+  // The buyer's name is left out: it would need another access scope, and a missing one fails the whole question.
+  return { externalId: id, number: text(n.name, 60) ?? id, email: normalizeEmail(String(n.email ?? "")), status: statusOf(n.displayFinancialStatus, n.cancelledAt), totalCents, currency: text(total?.currencyCode, 3)?.toUpperCase() ?? "USD", placedAt, items, stage: stageOf(n.displayFulfillmentStatus, parcels.map((p) => p.displayStatus)), refundedCents: cents(money(n.totalRefundedSet)?.amount) ?? 0, tracking: trackingOf(parcel?.number, parcel?.url, parcel?.company) };
 }
 
 /** Webhooks carry the REST shape of an order or a product. */
@@ -139,7 +150,14 @@ function orderFromRest(r: Record<string, unknown>): ShopOrder | null {
     quantity: quantity(i.quantity),
     totalCents: Math.round((cents(i.price) ?? 0) * quantity(i.quantity)),
   }));
-  return { externalId: id, number: text(r.name, 60) ?? id, email: normalizeEmail(String(r.email ?? r.contact_email ?? "")), status: statusOf(r.financial_status, r.cancelled_at), totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "USD", placedAt, items };
+  const parcels = Array.isArray(r.fulfillments) ? (r.fulfillments as GNode[]) : [];
+  const parcel = parcels.find((p) => p.tracking_number || p.tracking_url);
+  const customer = (r.customer ?? {}) as GNode;
+  const back = (Array.isArray(r.refunds) ? (r.refunds as GNode[]) : [])
+    .flatMap((x) => (Array.isArray(x.transactions) ? (x.transactions as GNode[]) : []))
+    .filter((x) => x.kind === "refund" && x.status === "success")
+    .reduce((sum, x) => sum + (cents(x.amount) ?? 0), 0);
+  return { externalId: id, number: text(r.name, 60) ?? id, email: normalizeEmail(String(r.email ?? r.contact_email ?? "")), status: statusOf(r.financial_status, r.cancelled_at), totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "USD", placedAt, items, stage: stageOf(r.fulfillment_status, parcels.map((p) => (p.status === "cancelled" ? "CANCELED" : p.shipment_status))), refundedCents: back, tracking: parcel ? trackingOf(parcel.tracking_number, parcel.tracking_url, parcel.tracking_company) : undefined, ...nameOf(customer.first_name, customer.last_name) };
 }
 
 const LINE = "name sku quantity product { id } originalTotalSet { shopMoney { amount } }";
@@ -172,6 +190,7 @@ const QUERIES = {
     pageInfo { hasNextPage endCursor } } }`,
   orders: `query($first: Int!, $after: String, $query: String) { orders(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
     nodes { id name email createdAt updatedAt displayFinancialStatus cancelledAt totalPriceSet { shopMoney { amount currencyCode } }
+      displayFulfillmentStatus totalRefundedSet { shopMoney { amount } } fulfillments(first: 5) { displayStatus trackingInfo(first: 1) { number url company } }
       lineItems(first: 25) { nodes { ${LINE} } pageInfo { hasNextPage endCursor } } }
     pageInfo { hasNextPage endCursor } } }`,
 };

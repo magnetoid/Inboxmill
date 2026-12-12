@@ -7,7 +7,14 @@ const english = makeT("en", {});
 export type Trigger =
   | { type: "subscribed" }
   | { type: "tag_added"; tag: string }
-  | { type: "order_placed" }
+  /** With `every`, each paid order starts it. Without, a person goes through it once. */
+  | { type: "order_placed"; every?: boolean }
+  | { type: "order_shipped" }
+  | { type: "order_delivered" }
+  | { type: "order_refunded" }
+  | { type: "order_cancelled" }
+  /** A product someone bought before is about to run out (lib/shop/refill.ts). */
+  | { type: "replenish"; daysBefore: number }
   | { type: "no_order"; days: number }
   | { type: "cart_abandoned"; hours: number }
   | { type: "browse_abandoned"; hours: number }
@@ -29,8 +36,15 @@ export type Step =
   | { id: string; type: "split"; filter: Filter; percent?: number; yes: Step[]; no: Step[] };
 export type FlowStatus = "draft" | "live" | "paused";
 /** Triggers that may bring the same person in again, once for each new occasion. */
-export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event", "back_in_stock", "price_drop"];
+export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event", "back_in_stock", "price_drop", "replenish"];
+const ORDER_TRIGGERS: Trigger["type"][] = ["order_placed", "order_shipped", "order_delivered", "order_refunded", "order_cancelled"];
+/** Only these can be about something the person did, and so go to people who are not subscribed. */
+export const canBeTransactional = (type: Trigger["type"]) => ORDER_TRIGGERS.includes(type) || type === "event";
+/** Messages people wait for: nobody is left out to compare with. */
+export const nobodyHeldBack = (f: { trigger: Trigger; transactional: boolean }) => f.transactional || f.trigger.type === "back_in_stock";
 export const MAX_DEPTH = 3;
+/** Where the buttons of a ready-made flow lead when the shop is not known yet. */
+export const PLACEHOLDER = "https://example.com";
 
 /** What starts the flow, in a sentence. Without `t` it is English, as agents and the API read it. */
 export function describeTrigger(tr: Trigger, t: T = english): string {
@@ -40,7 +54,17 @@ export function describeTrigger(tr: Trigger, t: T = english): string {
     case "tag_added":
       return t('When someone gets the tag "{tag}"', { tag: tr.tag });
     case "order_placed":
-      return t("When someone places an order");
+      return tr.every ? t("Every time someone places an order") : t("When someone places an order");
+    case "order_shipped":
+      return t("When an order is on its way");
+    case "order_delivered":
+      return t("When an order is delivered");
+    case "order_refunded":
+      return t("When money for an order is given back");
+    case "order_cancelled":
+      return t("When an order is cancelled");
+    case "replenish":
+      return t("{n, plural, one {# day} other {# days}} before something they bought runs out", { n: tr.daysBefore });
     case "no_order":
       return t("When someone has not ordered for {n, plural, one {# day} other {# days}}", { n: tr.days });
     case "cart_abandoned":

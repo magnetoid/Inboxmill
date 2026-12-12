@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sanitizeBlockHtml, sanitizeRich } from "./sanitize";
-import { isProductLink } from "./merge";
+import { isPersonalLink } from "./merge";
 import { SOCIAL_NAMES } from "./social-names";
 import { parseFilter } from "@/lib/contacts/filter-schema";
 import type { Filter } from "@/lib/contacts/filter-types";
@@ -12,7 +12,7 @@ const url = z
   .max(2000)
   .refine((u) => /^https?:\/\/[^\s]+$/i.test(u), m("Use a link that starts with http:// or https://."));
 /** Where a click goes: a web address, or the product the email is about. */
-const linkUrl = z.string().trim().max(2000).refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || isProductLink(u), "Use a link that starts with http:// or https://, or {{product_url}}.");
+const linkUrl = z.string().trim().max(2000).refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || isPersonalLink(u), "Use a link that starts with http:// or https://, or {{product_url}} or {{tracking_url}}.");
 const maybeLink = linkUrl.optional().or(z.literal("").transform(() => undefined));
 const maybeUrl = url.optional().or(z.literal("").transform(() => undefined));
 /** Cleaned HTML. Cleaning can make it longer, so the length is checked again after it: what is stored can always be read back. */
@@ -53,6 +53,8 @@ const leaves = [
   z.object({ id, type: z.literal("html"), html: clean(100_000, sanitizeBlockHtml), style, showTo }),
   /** Products from the shop, chosen for each person when the email is sent. See lib/email/personal.ts. */
   z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), style, showTo }),
+  /** The person's order: what they bought and the total. Filled in when the email is sent. */
+  z.object({ id, type: z.literal("order"), pictures: z.boolean().default(true), style, showTo }),
 ] as const;
 const leaf = z.discriminatedUnion("type", leaves);
 const block = z.discriminatedUnion("type", [...leaves, z.object({ id, type: z.literal("columns"), columns: z.array(z.array(leaf).max(20)).min(2).max(3), style, showTo })]);

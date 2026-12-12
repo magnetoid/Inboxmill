@@ -103,6 +103,15 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
           ))}
         </>
       )}
+      {b.type === "order" && (
+        <>
+          <p className="text-xs text-muted">{t("What they bought and the total. In a flow about an order it is that order, elsewhere their last one. Someone without an order gets the email without this part.")}</p>
+          <label className="flex items-center gap-2 text-[13px] font-medium">
+            <input type="checkbox" checked={b.pictures} onChange={(e) => onChange({ ...b, pictures: e.target.checked })} className="h-4 w-4 accent-blue" />
+            {t("Show pictures")}
+          </label>
+        </>
+      )}
       {b.type === "products" && (
         <>
           <label className={label}>

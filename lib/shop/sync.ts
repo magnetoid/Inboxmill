@@ -4,7 +4,8 @@ import { contacts, orders, products, shops } from "@/db/schema";
 import { getShop, shopKeys } from "./connection";
 import { shopConnector } from "./connectors";
 import { attribute, COUNTED } from "./link";
-import { enterFlows } from "@/lib/flows/enter";
+import { enterOrderFlows, type OrderNews } from "@/lib/flows/enter";
+import { upsertContact } from "@/lib/contacts/service";
 import { PER_PAGE, ShopError, type Kind, type ShopOrder, type ShopProduct } from "./types";
 import { wooIdOf, wooOrderOf, wooProductOf } from "./woo";
 import { m } from "@/lib/i18n/translate";
@@ -12,6 +13,8 @@ import { m } from "@/lib/i18n/translate";
 export { linkOrders } from "./link";
 
 const FRESH_DAYS = 7;
+/** What happens to an order known to Inboxmill is news for this long. */
+const KNOWN_DAYS = 90;
 
 /** Stores one product, whichever shop it came from. */
 export async function saveProduct(p: ShopProduct): Promise<void> {
@@ -42,22 +45,52 @@ export async function deleteProduct(externalId: string): Promise<void> {
   await db.delete(products).where(eq(products.externalId, externalId));
 }
 
+const counts = (s: string) => (COUNTED as readonly string[]).includes(s);
+const STAGES = ["none", "shipped", "delivered"];
+type Before = { status: string; stage: string | null; refundedCents: number | null };
+/** What the change means for the person, with the rest of the entry key: the same thing about the same order happens once. */
+function newsOf(before: Before | undefined, now: { status: string; stage?: string; refundedCents: number; placedAt: Date }): { what: OrderNews; key: string }[] {
+  const age = Date.now() - now.placedAt.getTime();
+  const fresh = age < FRESH_DAYS * 86_400_000;
+  const out: { what: OrderNews; key: string }[] = [];
+  // A fresh order that just became paid. Old orders copied from the shop are not news.
+  if (fresh && counts(now.status) && !(before && counts(before.status))) out.push({ what: "order_placed", key: "placed" });
+  if (before ? age > KNOWN_DAYS * 86_400_000 : !fresh) return out;
+  // What was not kept before is only written down now.
+  const was = before ? before.stage : "none";
+  if (was !== null && now.stage && counts(now.status) && STAGES.indexOf(now.stage) > STAGES.indexOf(was)) out.push(now.stage === "delivered" ? { what: "order_delivered", key: "delivered" } : { what: "order_shipped", key: "shipped" });
+  const back = before ? (before.refundedCents ?? (before.status !== "refunded" && now.status === "refunded" ? 0 : null)) : 0;
+  if (back !== null && now.refundedCents > back) out.push({ what: "order_refunded", key: `refunded:${now.refundedCents - back}:${now.refundedCents}` });
+  // An order nobody paid for that the shop drops was never an order to the person.
+  if (before && now.status === "cancelled" && (counts(before.status) || before.status === "on-hold")) out.push({ what: "order_cancelled", key: "cancelled" });
+  return out;
+}
+
+/** A live flow about orders, meant for buyers who are not subscribed too, starts on one of these. */
+async function wantsBuyers(news: OrderNews[]): Promise<boolean> {
+  return (await db.execute(sql`select 1 from flows where status = 'live' and transactional and trigger ->> 'type' in (${sql.join(news.map((n) => sql`${n}`), sql`, `)}) limit 1`)).rows.length > 0;
+}
+
 /** Stores one order, joins it to the contact with that address and credits a campaign. */
 export async function saveOrder(o: ShopOrder): Promise<void> {
   if (o.status === "trash") return deleteOrder(o.externalId);
   const [contact] = o.email ? await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, o.email)) : [];
-  const row = { number: o.number, email: o.email, status: o.status, totalCents: o.totalCents, currency: o.currency, placedAt: o.placedAt, items: o.items };
-  const [before] = await db.select({ status: orders.status }).from(orders).where(eq(orders.externalId, o.externalId));
+  // Some shops only say "refunded", without an amount: then it is all of it.
+  const refundedCents = o.refundedCents || (o.status === "refunded" ? o.totalCents : 0);
+  const row = { number: o.number, email: o.email, status: o.status, totalCents: o.totalCents, currency: o.currency, placedAt: o.placedAt, items: o.items, refundedCents, ...(o.stage ? { stage: o.stage } : {}), ...(o.tracking ? { tracking: o.tracking } : {}) };
+  const [before] = await db.select({ status: orders.status, stage: orders.stage, refundedCents: orders.refundedCents }).from(orders).where(eq(orders.externalId, o.externalId));
   const [saved] = await db
     .insert(orders)
-    .values({ externalId: o.externalId, contactId: contact?.id ?? null, ...row })
+    .values({ externalId: o.externalId, contactId: contact?.id ?? null, stage: "none", ...row })
     // An order already joined to a contact stays joined, whatever address a later change carries.
     .onConflictDoUpdate({ target: orders.externalId, set: { ...row, contactId: sql`coalesce(${orders.contactId}, ${contact?.id ?? null}::uuid)` } })
     .returning({ id: orders.id, contactId: orders.contactId });
   await attribute([saved.id]);
-  // A fresh order that just became paid starts the order flows. Old orders copied from the shop do not.
-  const counts = (s: string) => (COUNTED as readonly string[]).includes(s);
-  if (saved.contactId && counts(row.status) && !(before && counts(before.status)) && Date.now() - o.placedAt.getTime() < FRESH_DAYS * 86_400_000) await enterFlows({ type: "order_placed" }, saved.contactId);
+  const news = newsOf(before, { ...row, stage: o.stage });
+  if (!news.length) return;
+  let who = saved.contactId;
+  if (!who && o.email && (await wantsBuyers(news.map((n) => n.what)))) who = (await upsertContact({ email: o.email, firstName: o.firstName, lastName: o.lastName, source: "Shop order", customerOnly: true })).contact.id;
+  if (who) for (const n of news) await enterOrderFlows(n.what, who, `order:${saved.id}:${n.key}`);
 }
 
 // WooCommerce's own shapes, as its webhooks and older callers send them. False for anything that is not one.

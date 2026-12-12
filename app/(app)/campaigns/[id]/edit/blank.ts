@@ -1,5 +1,5 @@
-import { isProductLink } from "@/lib/email/merge";
-import { Code, Columns2, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Share2, ShoppingBag, Sparkles, Type } from "lucide-react";
+import { isPersonalLink } from "@/lib/email/merge";
+import { Code, Columns2, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Share2, ReceiptText, ShoppingBag, Sparkles, Type } from "lucide-react";
 import type { Block, Leaf, ProductSource } from "@/lib/email/blocks";
 import type { Template } from "@/lib/email/templates";
 import { m, type T } from "@/lib/i18n/translate";
@@ -15,6 +15,7 @@ export const blank: Record<Block["type"], (t: T) => Block> = {
   columns: () => ({ id: newId(), type: "columns", columns: [[], []] }),
   product: (t) => ({ id: newId(), type: "product", name: "", price: "", href: "", label: t("Shop now") }),
   products: (t) => ({ id: newId(), type: "products", source: "for_you", max: 4, perRow: 2, label: t("Shop now") }),
+  order: () => ({ id: newId(), type: "order", pictures: true }),
   social: () => ({ id: newId(), type: "social", links: [] }),
   divider: () => ({ id: newId(), type: "divider" }),
   spacer: () => ({ id: newId(), type: "spacer", size: "m" }),
@@ -28,6 +29,7 @@ export const blockMeta: Record<Block["type"], [string, typeof Type]> = {
   columns: [m("Columns"), Columns2],
   product: [m("Product"), ShoppingBag],
   products: [m("Products for each person"), Sparkles],
+  order: [m("Their order"), ReceiptText],
   social: [m("Social links"), Share2],
   divider: [m("Divider"), Minus],
   spacer: [m("Space"), MoveVertical],
@@ -45,7 +47,7 @@ export const SOURCES: Record<ProductSource, [string, string]> = {
 };
 
 export const isUrl = (u: string | undefined) => !!u && /^https?:\/\/\S+$/i.test(u);
-const isLink = (u: string | undefined) => isUrl(u) || (!!u && isProductLink(u));
+const isLink = (u: string | undefined) => isUrl(u) || (!!u && isPersonalLink(u));
 /** What a block still needs before it can be saved, or null. Show it with t(). */
 export function missing(b: Block): string | null {
   switch (b.type) {

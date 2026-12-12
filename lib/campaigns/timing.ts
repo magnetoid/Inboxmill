@@ -62,13 +62,13 @@ export async function warmupToday(now = new Date()): Promise<Warmup | null> {
 export { WARMUP_DAYS };
 
 /**
- * Another email reached the person within the message limit. Flow emails count, but are never held back themselves.
+ * Another email reached the person within the message limit. Messages about their order do not count. Other flow emails do, but are never held back themselves.
  * For a campaign that goes again to people who did not open it, the first one does not count: they all had that.
  */
 export async function hadEmailLately(contactId: string, c: { id: string; resendOf: string | null }, hours: number, now = new Date()): Promise<boolean> {
   const r = await db.execute(
-    sql`select 1 from sends s join campaigns c on c.id = s.campaign_id
-        where s.contact_id = ${contactId} and s.campaign_id <> ${c.id} and s.campaign_id is distinct from ${c.resendOf}::uuid and c.channel = 'email' and s.status in ('sent', 'handing', 'unconfirmed')
+    sql`select 1 from sends s join campaigns c on c.id = s.campaign_id left join flows f on f.id = c.flow_id
+        where not coalesce(f.transactional, false) and s.contact_id = ${contactId} and s.campaign_id <> ${c.id} and s.campaign_id is distinct from ${c.resendOf}::uuid and c.channel = 'email' and s.status in ('sent', 'handing', 'unconfirmed')
           and coalesce(s.sent_at, s.handed_at) > ${at(now)} - make_interval(hours => ${hours}) limit 1`,
   );
   return r.rows.length > 0;
@@ -77,8 +77,8 @@ export async function hadEmailLately(contactId: string, c: { id: string; resendO
 export async function countLimited(c: Parameters<typeof campaignRecipientsWhere>[0], hours: number): Promise<number> {
   const r = await db.execute<{ n: number }>(
     sql`select count(*)::int as n from ${contacts} where ${campaignRecipientsWhere(c)} and exists (
-          select 1 from sends s join campaigns k on k.id = s.campaign_id
-          where s.contact_id = ${contacts.id} and s.campaign_id is distinct from ${c.resendOf ?? null}::uuid and k.channel = 'email' and s.status in ('sent', 'handing', 'unconfirmed') and coalesce(s.sent_at, s.handed_at) > now() - make_interval(hours => ${hours}))`,
+          select 1 from sends s join campaigns k on k.id = s.campaign_id left join flows f on f.id = k.flow_id
+          where not coalesce(f.transactional, false) and s.contact_id = ${contacts.id} and s.campaign_id is distinct from ${c.resendOf ?? null}::uuid and k.channel = 'email' and s.status in ('sent', 'handing', 'unconfirmed') and coalesce(s.sent_at, s.handed_at) > now() - make_interval(hours => ${hours}))`,
   );
   return r.rows[0].n;
 }

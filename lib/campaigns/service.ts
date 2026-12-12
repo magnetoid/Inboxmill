@@ -5,7 +5,7 @@ import { baseUrl } from "@/lib/workspace/context";
 import { isNull, and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { campaigns, testSends } from "@/db/schema";
+import { campaigns, flows, testSends } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { getBrand } from "@/lib/email/brand";
@@ -20,6 +20,7 @@ import { normalizePhone } from "@/lib/channels/consent";
 import { textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
 import { applyMerge, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
+import { SAMPLE_ORDER } from "@/lib/email/order";
 import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
 import { productFinder } from "@/lib/shop/personal";
 import { HOLDOUT_INVALID, isHoldout } from "./holdout";
@@ -250,12 +251,14 @@ async function keepTest<R extends { ok: boolean; error?: string }>(campaignId: s
 export const versionB = (c: Campaign): Campaign => ({ ...c, subject: c.abTest?.subjectB || c.subject, previewText: c.abTest?.previewTextB || c.previewText, blocks: blocksOfB(c) ?? c.blocks });
 
 async function sendSample(active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>, c: Campaign, to: string, label: string): Promise<SendResult> {
+  const [flow] = c.flowId ? await db.select({ transactional: flows.transactional }).from(flows).where(eq(flows.id, c.flowId)) : [];
   const email = prepareForRecipient({
     base: await baseUrl(),
     t: await customerT(),
     html: await campaignHtml(c),
     subject: c.subject || c.name,
-    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT },
+    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER },
+    transactional: flow?.transactional,
     sendId: "test",
     linkIds: new Map(),
   });
@@ -291,7 +294,7 @@ export async function sendTextTest(campaignId: string, raw: string): Promise<{ o
   const creds = await textCredentials();
   if (!creds) return { ok: false, error: m("Connect Twilio in Settings first.") };
   if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
-  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT }, "none");
+  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "none");
   const r = await keepTest(c.id, to, null, await sendText(creds, c.channel, to, `[Test] ${body}`));
   return r.ok ? { ok: true, to } : { ok: false, error: r.error };
 }

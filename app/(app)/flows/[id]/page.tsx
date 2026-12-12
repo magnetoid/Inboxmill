@@ -22,7 +22,7 @@ export default async function FlowPage({ params }: { params: Promise<{ id: strin
   return (
     <>
     <FlowEditor
-      flow={{ id: f.id, name: f.name, status: f.status, trigger: f.trigger, steps: f.steps, agentNote: f.agentNote, holdoutPercent: f.holdoutPercent }}
+      flow={{ id: f.id, name: f.name, status: f.status, trigger: f.trigger, steps: f.steps, agentNote: f.agentNote, holdoutPercent: f.holdoutPercent, transactional: f.transactional }}
       stats={stats}
       counts={{ held: counts?.held ?? 0, entered: counts?.entered ?? 0, waiting: counts?.waiting ?? 0, done: counts?.done ?? 0, left: counts?.left ?? 0 }}
       tags={tags}

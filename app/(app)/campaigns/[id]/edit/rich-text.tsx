@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { isProductLink } from "@/lib/email/merge";
+import { isPersonalLink } from "@/lib/email/merge";
 import { Bold, Italic, Link as LinkIcon, List, ListOrdered, Underline } from "lucide-react";
 import { useT } from "@/components/i18n";
 import { m } from "@/lib/i18n/translate";
@@ -54,7 +54,7 @@ export function RichText({ html, onChange, onActive }: { html: string; onChange:
   ] as const;
   const keepLink = () => {
     const url = link?.url.trim() ?? "";
-    if (!/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url) && !isProductLink(url)) return setLink({ url, bad: true });
+    if (!/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url) && !isPersonalLink(url)) return setLink({ url, bad: true });
     editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
     setLink(null);
   };

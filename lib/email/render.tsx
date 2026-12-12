@@ -2,11 +2,12 @@ import { Body, Button, Column, Container, Head, Heading, Hr, Html, Img, Link, Pr
 import { render } from "@react-email/render";
 import type { ReactNode } from "react";
 import { isHttpUrl, type Block } from "./blocks";
+import type { FilledOrder } from "./personal";
 import { sanitizeBlockHtml, styleRich } from "./sanitize";
 import { SOCIAL_NAMES } from "./social-names";
 import { FONTS, resolveTheme, type Brand, type Theme, type ThemePatch } from "./theme";
 import type { Locale } from "@/lib/i18n/locales";
-import { makeT, type T } from "@/lib/i18n/translate";
+import { m, makeT, type T } from "@/lib/i18n/translate";
 import { CATALOGS } from "@/messages";
 
 /** Turns "[label](url)" into links (http and https only) and single newlines into line breaks. */
@@ -84,6 +85,29 @@ function BlockView({ b, t, width, words }: { b: Block; t: Theme; width: number; 
       );
     case "products":
       return null; // replaced by real products before this (lib/email/personal.ts)
+    case "order": {
+      const o = (b as FilledOrder).order;
+      if (!o) return null; // filled in before this (lib/email/personal.ts)
+      const cell = { color: ink, fontSize: 15, lineHeight: "22px", padding: "10px 0", borderBottom: "1px solid #e2e7ee", verticalAlign: "middle" } as const;
+      const pictures = b.pictures && o.lines.some((l) => l.image);
+      return (
+        <table role="presentation" width="100%" cellPadding={0} cellSpacing={0} style={{ width: "100%", borderCollapse: "collapse", margin: "0 0 24px" }}>
+          <tbody>
+            {o.lines.map((l, i) => (
+              <tr key={i}>
+                {pictures && <td width="64" style={{ ...cell, width: 64, paddingRight: 12 }}>{l.image ? <Img src={l.image} alt="" width="52" style={{ width: 52, height: "auto", borderRadius: r, display: "block" }} /> : null}</td>}
+                <td style={cell}>{l.url ? <Link href={l.url} style={{ color: ink }}>{l.name}</Link> : l.name}<br /><span style={{ color: "#6b7689", fontSize: 13 }}>{`${l.quantity} × `}</span></td>
+                <td align="right" style={{ ...cell, textAlign: "right", whiteSpace: "nowrap" }}>{l.price}</td>
+              </tr>
+            ))}
+            <tr>
+              <td colSpan={pictures ? 2 : 1} style={{ ...cell, borderBottom: "none", fontWeight: 600 }}>{words(m("Total"))}</td>
+              <td align="right" style={{ ...cell, borderBottom: "none", fontWeight: 600, textAlign: "right", whiteSpace: "nowrap" }}>{o.total}</td>
+            </tr>
+          </tbody>
+        </table>
+      );
+    }
     case "html":
       return <div dangerouslySetInnerHTML={{ __html: sanitizeBlockHtml(b.html) }} />;
     case "columns": {

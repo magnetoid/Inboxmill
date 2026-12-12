@@ -8,7 +8,8 @@ import { closeFlowEmails, openFlowEmail } from "@/lib/campaigns/send";
 import { hasAddress, NO_ADDRESS } from "@/lib/campaigns/preflight";
 import { NO_PROVIDER } from "@/lib/campaigns/service";
 import { getActiveProvider } from "@/lib/providers";
-import { allSteps, MAX_DEPTH, type FlowStatus, type Step, type Trigger } from "./types";
+import { allSteps, canBeTransactional, MAX_DEPTH, nobodyHeldBack, PLACEHOLDER, type FlowStatus, type Step, type Trigger } from "./types";
+import type { Block } from "@/lib/email/blocks";
 import { ensureCoupon } from "@/lib/campaigns/coupons";
 import { HOLDOUT_INVALID, isHoldout } from "@/lib/campaigns/holdout";
 import { formatFor } from "@/lib/format";
@@ -16,7 +17,7 @@ import { getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 
 export type { FlowStatus, Step, Trigger } from "./types";
-export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date; agentNote: string | null; holdoutPercent: number };
+export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date; agentNote: string | null; holdoutPercent: number; /** About an order, not advertising: also goes to people who are not subscribed. */ transactional: boolean };
 /** A step as the editor sends it: new steps have no id yet, a new email step has no campaign yet. */
 export type StepInput =
   | { id?: string; type: "wait"; amount: number; unit: "minutes" | "hours" | "days" }
@@ -34,7 +35,9 @@ export const TOO_DEEP = `Branches can go at most ${MAX_DEPTH} deep.`;
 const triggerSchema = z.union([
   z.object({ type: z.literal("subscribed") }).strict(),
   z.object({ type: z.literal("tag_added"), tag: z.string().trim().toLowerCase().min(1).max(100) }).strict(),
-  z.object({ type: z.literal("order_placed") }).strict(),
+  z.object({ type: z.literal("order_placed"), every: z.boolean().optional() }).strict(),
+  z.object({ type: z.enum(["order_shipped", "order_delivered", "order_refunded", "order_cancelled"]) }).strict(),
+  z.object({ type: z.literal("replenish"), daysBefore: z.number().int().min(0).max(60) }).strict(),
   z.object({ type: z.literal("no_order"), days: z.number().int().min(1).max(3650) }).strict(),
   z.object({ type: z.literal("cart_abandoned"), hours: z.number().int().min(1).max(72) }).strict(),
   z.object({ type: z.literal("browse_abandoned"), hours: z.number().int().min(1).max(72) }).strict(),
@@ -53,7 +56,7 @@ const stepSchema: z.ZodType<StepInput> = z.lazy(() => z.union([
   z.object({ id: stepId, type: z.literal("split"), filter: z.unknown(), percent: z.number().int().min(1).max(99).optional(), yes: z.array(stepSchema).max(30), no: z.array(stepSchema).max(30) }).strict(),
 ]));
 
-const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt, agentNote: r.agentNote ?? null, holdoutPercent: r.holdoutPercent });
+const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt, agentNote: r.agentNote ?? null, holdoutPercent: r.holdoutPercent, transactional: r.transactional });
 const isId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 export async function getFlow(id: string): Promise<Flow | null> {
@@ -68,17 +71,22 @@ export async function createFlow(input: { name: string; trigger: Trigger }): Pro
 }
 
 /** Changes a flow that is not live. New email steps get their own email (a campaign that belongs to the flow). */
-export async function updateFlow(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number }): Promise<Flow> {
+export async function updateFlow(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number; transactional?: boolean }): Promise<Flow> {
   const f = await getFlow(id);
   if (!f) throw new Error(GONE);
   if (f.status === "live") throw new Error(LIVE_LOCKED);
   const set: Partial<typeof flows.$inferInsert> = {};
   if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 200) || "Untitled flow";
   if (patch.trigger !== undefined) set.trigger = triggerSchema.parse(patch.trigger);
-  // Who asks to hear about a product gets that email, always.
-  const asked = (patch.trigger ?? f.trigger).type === "back_in_stock";
-  if (asked && patch.holdoutPercent) throw new Error(m("People asked for this message, so nobody is held back from it."));
-  if (asked && f.holdoutPercent) Object.assign(set, { holdoutPercent: 0, holdoutSince: null });
+  const trigger = patch.trigger ?? f.trigger;
+  const fits = canBeTransactional(trigger.type);
+  if (patch.transactional && !fits) throw new Error(m("Only a flow that starts with an order or a custom event can go to people who are not subscribed."));
+  const transactional = fits && (patch.transactional ?? f.transactional);
+  if (transactional !== f.transactional) set.transactional = transactional;
+  // Who asks to hear about a product, or waits for news of their order, gets that message, always.
+  const waited = nobodyHeldBack({ trigger, transactional });
+  if (waited && patch.holdoutPercent) throw new Error(transactional ? m("People wait for news of their order, so nobody is held back from it.") : m("People asked for this message, so nobody is held back from it."));
+  if (waited && f.holdoutPercent) Object.assign(set, { holdoutPercent: 0, holdoutSince: null });
   if (patch.holdoutPercent !== undefined && patch.holdoutPercent !== f.holdoutPercent) {
     if (!isHoldout(patch.holdoutPercent)) throw new Error(HOLDOUT_INVALID);
     set.holdoutPercent = patch.holdoutPercent;
@@ -130,6 +138,12 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
   return toFlow(r);
 }
 
+/** Products chosen to sell have no place in a message that goes to people who never agreed to advertising. */
+const advertises = (blocks: Block[]): boolean => blocks.some((b) => b.type === "products" || (b.type === "columns" && b.columns.some(advertises)));
+
+/** A button that still leads to the sample address of a ready-made email. */
+const unfinished = (blocks: Block[]): boolean => blocks.some((b) => (b.type === "button" && b.href.trim().replace(/\/$/, "") === PLACEHOLDER) || (b.type === "columns" && b.columns.some(unfinished)));
+
 /** Going live locks the flow and opens its emails for sending. Pausing holds everyone where they are. */
 export async function setFlowStatus(id: string, status: "live" | "paused"): Promise<{ ok: true } | { ok: false; error: string }> {
   const f = await getFlow(id);
@@ -155,11 +169,13 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
   walk(f.steps, "");
   const emailIds = emails.map((e) => e.campaignId);
   if (emailIds.length) {
-    const rows = await db.select({ id: campaigns.id, subject: campaigns.subject }).from(campaigns).where(inArray(campaigns.id, emailIds));
+    const rows = await db.select({ id: campaigns.id, subject: campaigns.subject, blocks: campaigns.blocks, coupon: campaigns.coupon }).from(campaigns).where(inArray(campaigns.id, emailIds));
     for (const e of emails) {
       const c = rows.find((r) => r.id === e.campaignId);
       if (!c) return { ok: false, error: t("{where}: the email is missing. Remove the step and add it again.", { where: e.where }) };
       if (!c.subject.trim()) return { ok: false, error: t("{where}: the email needs a subject line.", { where: e.where }) };
+      if (unfinished(c.blocks as Block[])) return { ok: false, error: t("{where}: a link still leads to example.com. Put your own address there.", { where: e.where }) };
+      if (f.transactional && (c.coupon || advertises(c.blocks as Block[]))) return { ok: false, error: t("{where}: product picks and discount codes are advertising. Take them out, or turn off “About an order”.", { where: e.where }) };
     }
     if (!(await getActiveProvider())) return { ok: false, error: t(NO_PROVIDER) };
     if (!(await hasAddress())) return { ok: false, error: t(NO_ADDRESS) };

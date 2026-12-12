@@ -3,6 +3,12 @@ import { db } from "@/db";
 import { contacts } from "@/db/schema";
 import { m } from "@/lib/i18n/translate";
 
+/**
+ * May an email about the person's own order go there? Not being subscribed does not stop it: there is nothing to sell in it.
+ * An address that does not work, or whose owner reported spam, does.
+ */
+export const mayGetOrderEmail = (status: string, suppressed: string | undefined) => ["subscribed", "unsubscribed", "pending"].includes(status) && (!suppressed || suppressed === "unsubscribed");
+
 export type TextChannel = "sms" | "whatsapp";
 const column = { sms: "smsConsentAt", whatsapp: "whatsappConsentAt" } as const;
 

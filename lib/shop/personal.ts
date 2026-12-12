@@ -2,6 +2,8 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import type { ProductSource } from "@/lib/email/blocks";
+import type { OrderShown } from "@/lib/email/order";
+import { formatFor } from "@/lib/format";
 import { money } from "@/lib/money";
 import type { Locale } from "@/lib/i18n/locales";
 import { getShop } from "./connection";
@@ -59,8 +61,7 @@ const latestEvents = (contactId: string, kinds: SQL, since: SQL, now: Date, and 
 type Row = { id: string; external_id: string; name: string; price_cents: string | null; image: string | null; url: string };
 const COLUMNS = sql`p.id, p.external_id, p.name, p.price_cents, p.image, p.url`;
 
-/** Looks products up for people, one run at a time: what is the same for everyone is read once. */
-/** `locale`: the customer language, for prices. */
+/** Looks products and orders up for people, one run at a time: what is the same for everyone is read once. `locale`: the customer language, for prices. */
 export function productFinder(now: Date = new Date(), locale: Locale = "en") {
   let currency: Promise<string> | null = null;
   const shared = new Map<string, Promise<Shown[]>>();
@@ -132,13 +133,52 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
   async function subject(who: Who): Promise<Shown | null> {
     const [kind, id] = who.entryKey.split(":");
     if (kind === "stock" && id) return (await show(sql`select ${COLUMNS} from stock_alerts a join products p on p.id = a.product_id where a.id = ${id} and a.contact_id = ${who.contactId} and ${sellable}`))[0] ?? null;
-    if (kind === "price" && id) return (await show(sql`select ${COLUMNS} from products p where p.id = ${id} and ${sellable}`))[0] ?? null;
+    if ((kind === "price" || kind === "refill") && id) return (await show(sql`select ${COLUMNS} from products p where p.id = ${id} and ${sellable}`))[0] ?? null;
     if (kind === "browse") return (await viewed(who.contactId))[0] ?? null;
     return (await cart(who.contactId))[0] ?? (kind === "cart" ? null : ((await viewed(who.contactId))[0] ?? null));
   }
 
+  let last: { key: string; order: Promise<OrderShown | null> } | null = null;
+  /** The order a flow is about. Outside such a flow: the person's last paid one. Null when the shop removed it. */
+  function order(who: Who): Promise<OrderShown | null> {
+    const key = `${who.contactId} ${who.entryKey}`;
+    // An email asks for it a few times in a row: for its words, its items and its button.
+    if (last?.key !== key) last = { key, order: readOrder(who) };
+    last.order.catch(() => (last = null));
+    return last.order;
+  }
+  async function readOrder(who: Who): Promise<OrderShown | null> {
+    const [kind, id, what, part] = who.entryKey.split(":");
+    const { rows } = await db.execute<{ number: string; total_cents: string; refunded_cents: string | null; currency: string; placed_at: string; items: { productId: string; name: string; quantity: number; totalCents: number }[]; tracking: { number?: string; url?: string; carrier?: string } | null }>(
+      kind === "order" && id
+        ? sql`select * from orders o where o.id = ${id}::uuid and o.contact_id = ${who.contactId}`
+        : sql`select * from orders o where o.contact_id = ${who.contactId} and o.status in (${counted}) order by o.placed_at desc limit 1`,
+    );
+    const o = rows[0];
+    if (!o) return null;
+    const ids = [...new Set(o.items.map((i) => i.productId).filter(Boolean))];
+    const known = ids.length ? (await db.execute<{ external_id: string; image: string | null; url: string | null }>(sql`select p.external_id, p.image, p.url from products p where p.external_id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`)).rows : [];
+    const say = (c: number) => money(c, o.currency, locale);
+    // A refund flow is about the money given back this time, not all of it.
+    const back = what === "refunded" ? Number(part) : Number(o.refunded_cents ?? 0);
+    return {
+      number: o.number,
+      total: say(Number(o.total_cents)),
+      date: formatFor(locale).date(new Date(o.placed_at), { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }),
+      refund: back > 0 ? say(back) : "",
+      trackingNumber: o.tracking?.number ?? "",
+      trackingUrl: o.tracking?.url ?? "",
+      carrier: o.tracking?.carrier ?? "",
+      lines: o.items.map((i) => {
+        const p = known.find((x) => x.external_id === i.productId);
+        return { name: i.name, quantity: i.quantity, price: say(i.totalCents), ...(p?.image ? { image: p.image } : {}), ...(p?.url ? { url: p.url } : {}) };
+      }),
+    };
+  }
+
   return {
     subject,
+    order,
     /** Up to `max` products for one person, leaving out the ones in `skip` (already in this email). */
     async find(source: ProductSource, who: Who, max: number, skip: ReadonlySet<string> = new Set()): Promise<Shown[]> {
       const out: Shown[] = [];

@@ -36,6 +36,8 @@ export function prepareForRecipient(args: {
   base: string;
   /** The words added under the email, in the customer language (`await customerT()`, once per campaign). English when left out. */
   t?: T;
+  /** About an order, not advertising: there is nothing to unsubscribe from. */
+  transactional?: boolean;
 }): { html: string; text: string; subject: string; headers: Record<string, string> } {
   const app = args.base;
   const unsubToken = signToken({ k: "u", s: args.sendId });
@@ -54,7 +56,7 @@ export function prepareForRecipient(args: {
 
   html = applyMerge(html, args.contact, "html");
 
-  if (!hasUnsub) {
+  if (!hasUnsub && !args.transactional) {
     const t = args.t ?? ENGLISH;
     html = beforeBodyEnd(
       html,
@@ -68,9 +70,6 @@ export function prepareForRecipient(args: {
     html,
     text,
     subject: applyMerge(args.subject, args.contact, "none"),
-    headers: {
-      "List-Unsubscribe": `<${app}/api/unsubscribe/${unsubToken}>`,
-      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-    },
+    headers: args.transactional ? {} : { "List-Unsubscribe": `<${app}/api/unsubscribe/${unsubToken}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
   };
 }

@@ -17,13 +17,28 @@ Each shop's order states are read the same way: an order is **paid for** when Sh
 
 What you should know:
 
-- **People who buy are not added as contacts.** Buying is not agreeing to marketing email. An order is joined to a contact when someone with the same address subscribed, before or after the order.
+- **People who buy are not added as contacts.** Buying is not agreeing to marketing email. An order is joined to a contact when someone with the same address subscribed, before or after the order. The one exception: while a flow marked [About an order](flows.md#messages-about-an-order) is on, the buyer of a new order is kept as "Customer, not subscribed" and gets messages about their orders only.
 - **An order counts** when the shop marks it as processing or completed. Refunded, cancelled and unpaid orders are listed on the contact's page but left out of sums and filters.
 - **What a campaign earned** is the total of orders placed within 5 days after that person clicked a link in it.
 - Sums use your shop's currency. Orders in another currency are stored but not added up.
 - **Disconnect** forgets the keys. Orders and products already copied stay.
 
-**Segments.** A saved filter is a segment. Under Audience → **New filter** you can combine tags and fields with: number of orders, money spent, bought (or did not buy) a product, visited the site, viewed a product, opened or clicked an email, and added in the last days. Most take "in the last N days". Use a saved filter as a campaign's audience.
+## Orders on their way
+
+Flows can start when an order is sent, delivered, refunded or cancelled. Shops report this differently:
+
+| Shop | Sent | Delivered | Tracking link |
+| --- | --- | --- | --- |
+| **WooCommerce** | The order is **Completed**, or a shipping plugin's "Shipped" state | A plugin's "Delivered" state | From the Shipment Tracking plugin |
+| **Shopify** | Fulfilled or partly fulfilled | When the delivery company tells Shopify, for every parcel | Yes |
+| **Vendure** | Shipped or partly shipped | Delivered | Number only |
+| **Medusa** | Shipped | Delivered | Yes, when the shipment has a label |
+
+Orders Inboxmill already knew before this was added start nothing for what happened earlier.
+
+## Segments
+
+A saved filter is a segment. Under Audience → **New filter** you can combine tags and fields with: number of orders, money spent, bought (or did not buy) a product, visited the site, viewed a product, opened or clicked an email, and added in the last days. Most take "in the last N days". Use a saved filter as a campaign's audience.
 
 ---
 
