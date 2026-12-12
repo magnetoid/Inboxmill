@@ -51,6 +51,8 @@ function activitySql(c: Exclude<Condition, { type: "field" } | { type: "tag" }>)
       return sql`exists (select 1 from predictions p where p.contact_id = ${contacts.id} and p.next_order_at <= now() + make_interval(days => ${c.days}))`;
     case "expected_spend":
       return sql`exists (select 1 from predictions p where p.contact_id = ${contacts.id} and p.expected_cents >= ${Math.round(c.min * 100)})`;
+    case "quiet":
+      return c.op === "is" ? sql`${contacts.quietAt} is not null` : sql`${contacts.quietAt} is null`;
     case "added":
       return c.op === "within" ? sql`${contacts.createdAt} > now() - make_interval(days => ${c.days})` : sql`${contacts.createdAt} <= now() - make_interval(days => ${c.days})`;
   }

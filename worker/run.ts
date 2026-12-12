@@ -23,6 +23,7 @@ import { pruneWebhookEvents } from "@/lib/connectors/store";
 import { computePredictions } from "@/lib/predictions/compute";
 import { deliverRound, deliveriesDue, pruneDeliveries, recoverDeliveries } from "@/lib/events/deliver";
 import { pruneCustomEvents } from "@/lib/events/custom";
+import { sweepQuiet, wakePeople } from "@/lib/contacts/quiet";
 import { queueNightlySyncs, recoverAudienceApprovals, syncAudience } from "@/lib/ads/service";
 
 type Handlers = Partial<Record<string, (data: Record<string, string>) => Promise<void>>>;
@@ -128,6 +129,7 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   if (now.getUTCMinutes() === 30) await recheckDue().catch((e) => console.error("[domains] check failed", e instanceof Error ? e.message : e));
   // Abandoned carts and browsing, and dates, every 15 minutes: a few minutes after each shop check, so a fresh order counts.
   if (now.getUTCMinutes() % 15 === 3) await enterTimedFlows(now).catch((e) => console.error("[flows] timed entries failed", e instanceof Error ? e.message : e));
+  if (now.getUTCMinutes() % 15 === 4) await wakePeople().catch((e) => console.error("[contacts] waking quiet people failed", e instanceof Error ? e.message : e));
   // Predictions follow the orders: a few minutes after each regular shop check.
   if (now.getUTCMinutes() % 15 === 5) await computePredictions().catch((e) => console.error("[predictions] failed", e instanceof Error ? e.message : e));
   // Once a night is plenty for tidying: the first round after 03:00 UTC, so a busy or restarted worker does not skip a night.
@@ -136,6 +138,7 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
     await writeSetting("nightly", { day: today });
     // Ad audiences first, so a failed tidy-up below cannot skip a night of them.
     await queueNightlySyncs().catch((e) => console.error("[ads] nightly syncs failed", e instanceof Error ? e.message : e));
+    await sweepQuiet().catch((e) => console.error("[contacts] looking for people who stopped reading failed", e instanceof Error ? e.message : e));
     await pruneActions();
     await pruneSiteEvents();
     await prunePending();

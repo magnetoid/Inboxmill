@@ -105,3 +105,52 @@ export function postJson(url: string, body: string, headers: Record<string, stri
     req.end(body);
   });
 }
+
+/**
+ * Asks a web page whether it is there, reading nothing of it. "gone" only when the site says so (404 or 410) or its name
+ * does not exist. Anything else, also no answer, is "unsure". Never asks an address inside a private network.
+ */
+export async function probeUrl(url: string, timeoutMs = 6000): Promise<"there" | "gone" | "unsure"> {
+  let at: URL;
+  try {
+    at = new URL(url);
+  } catch {
+    return "unsure";
+  }
+  // A few hops: shops move pages. Each one is checked like the first.
+  for (let hop = 0; hop < 4; hop++) {
+    let r = await ask(at, "HEAD", timeoutMs);
+    // Some servers only know GET.
+    if (r.status !== null && r.status >= 400) r = await ask(at, "GET", timeoutMs);
+    if (r.code === "ENOTFOUND") return "gone";
+    if (r.status === null) return "unsure";
+    if (r.status === 404 || r.status === 410) return "gone";
+    if (r.status < 300) return "there";
+    if (r.status >= 400 || !r.location) return "unsure";
+    try {
+      at = new URL(r.location, at);
+    } catch {
+      return "unsure";
+    }
+  }
+  return "unsure";
+}
+
+function ask(u: URL, method: "HEAD" | "GET", timeoutMs: number): Promise<{ status: number | null; location?: string; code?: string }> {
+  return new Promise((resolve) => {
+    if (u.protocol !== "https:" && u.protocol !== "http:") return resolve({ status: null });
+    const literal = u.hostname.replace(/^\[|\]$/g, "");
+    if (isIP(literal) && !allowPrivate() && isPrivateAddress(literal)) return resolve({ status: null });
+    const req = (u.protocol === "https:" ? https : http).request(u, { method, headers: { "user-agent": "Mozilla/5.0 (compatible; link check)", accept: "text/html,*/*" }, lookup: guardedLookup }, (res) => {
+      clearTimeout(late);
+      resolve({ status: res.statusCode ?? null, location: res.headers.location });
+      res.destroy();
+    });
+    const late = setTimeout(() => req.destroy(new Error("late")), timeoutMs);
+    req.on("error", (e: NodeJS.ErrnoException) => {
+      clearTimeout(late);
+      resolve({ status: null, code: e.code });
+    });
+    req.end();
+  });
+}

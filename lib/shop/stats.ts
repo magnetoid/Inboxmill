@@ -42,9 +42,33 @@ export async function contactOrders(contactId: string, limit = 50) {
   return { orders: rows, count: t.n, spentCents: Number(t.spent), currency: shop?.currency ?? rows[0]?.currency ?? "EUR" };
 }
 
-/** What each campaign earned: counted orders placed within 5 days after a click in it. */
-export async function campaignRevenue(ids: string[]): Promise<Map<string, { orders: number; revenueCents: number }>> {
-  const out = new Map<string, { orders: number; revenueCents: number }>();
+export type Earned = { orders: number; revenueCents: number };
+/** What each flow earned: the orders credited to any of its emails. */
+export async function flowRevenue(ids: string[]): Promise<Map<string, Earned>> {
+  if (!ids.length) return new Map();
+  const cur = inCurrency((await getShop())?.currency ?? null);
+  const r = await db.execute<{ id: string; n: number; revenue: number }>(
+    sql`select c.flow_id as id, count(*)::int as n, coalesce(sum(o.total_cents), 0)::bigint as revenue from (select * from orders where ${counted} and ${cur}) o join campaigns c on c.id = o.campaign_id
+        where c.flow_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) group by 1`,
+  );
+  return new Map(r.rows.map((x) => [x.id, { orders: x.n, revenueCents: Number(x.revenue) }]));
+}
+
+/** What the people who signed up through each form have ordered since they did. Somebody who used two forms counts for both. */
+export async function formRevenue(ids: string[]): Promise<Map<string, Earned>> {
+  if (!ids.length) return new Map();
+  const cur = inCurrency((await getShop())?.currency ?? null);
+  const r = await db.execute<{ id: string; n: number; revenue: number }>(
+    sql`select f.form_id as id, count(*)::int as n, coalesce(sum(o.total_cents), 0)::bigint as revenue
+        from (select form_id, contact_id, min(created_at) as at from site_events where kind = 'form_submit' and contact_id is not null and form_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) group by 1, 2) f
+        join (select * from orders where ${counted} and ${cur}) o on o.contact_id = f.contact_id and o.placed_at >= f.at group by 1`,
+  );
+  return new Map(r.rows.map((x) => [x.id, { orders: x.n, revenueCents: Number(x.revenue) }]));
+}
+
+/** What each campaign earned: the counted orders credited to it (lib/shop/link.ts). */
+export async function campaignRevenue(ids: string[]): Promise<Map<string, Earned>> {
+  const out = new Map<string, Earned>();
   if (!ids.length) return out;
   const shop = await getShop();
   const r = await db.execute<{ campaign_id: string; n: number; revenue: number }>(

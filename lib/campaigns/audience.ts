@@ -16,7 +16,10 @@ const filterOf = (c: Audience): Filter | null => (c.filter == null ? null : pars
 const didNotOpen = (campaignId: string) =>
   sql`exists (select 1 from sends s where s.campaign_id = ${campaignId} and s.contact_id = ${contacts.id} and s.status = 'sent' and s.first_opened_at is null and s.first_clicked_at is null)`;
 
-/** The contacts a campaign may go to. Email: subscribed and not suppressed. Text: a number and consent for that channel. */
+/** The filter asks about quiet people itself. */
+const asksQuiet = (f: Filter | null): boolean => !!f?.conditions.some((c) => ("conditions" in c ? asksQuiet(c) : c.type === "quiet"));
+
+/** The contacts a campaign may go to. Email: subscribed, not suppressed, and not gone quiet (unless the filter asks for those). Text: a number and consent for that channel. */
 export function campaignRecipientsWhere(c: Audience): SQL {
   const filter = filterOf(c);
   const topic = c.topicId ? sql` and not exists (select 1 from topic_optouts o where o.contact_id = ${contacts.id} and o.topic_id = ${c.topicId})` : sql``;
@@ -26,7 +29,8 @@ export function campaignRecipientsWhere(c: Audience): SQL {
     return sql`${contacts.phone} is not null and ${consent} is not null and ${contacts.status} not in ('complained', 'pending') and ${filterToSql(filter)}${topic}`;
   }
   const again = c.resendOf ? sql` and ${didNotOpen(c.resendOf)}` : sql``;
-  return sql`${recipientsWhere(filter)}${topic}${again}`;
+  const reading = asksQuiet(filter) ? sql`` : sql` and ${contacts.quietAt} is null`;
+  return sql`${recipientsWhere(filter)}${topic}${again}${reading}`;
 }
 
 /** A text goes once to each number, however many contacts share it. */
