@@ -187,4 +187,11 @@ describe("transactional flows", () => {
       expect((await upsertContact({ email: "second@example.com" })).contact.status).toBe("unsubscribed");
     });
   });
+
+  it("keeps one contact when a buyer's order and their signup arrive at once", async () => {
+    const all = await Promise.all([1, 2, 3].flatMap(() => [upsertContact({ email: "both@example.com", customerOnly: true }), upsertContact({ email: "both@example.com", firstName: "Bo" })]));
+    expect(new Set(all.map((r) => r.contact.id)).size).toBe(1);
+    const [c] = await db.select().from(contacts).where(eq(contacts.email, "both@example.com"));
+    expect(c).toMatchObject({ status: "subscribed", customerOnly: false, firstName: "Bo" });
+  });
 });

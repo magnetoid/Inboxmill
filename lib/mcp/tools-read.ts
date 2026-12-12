@@ -54,13 +54,14 @@ export function readFilter(raw: unknown): Filter {
   }
 }
 
-type ContactLike = { id: string; email: string; firstName: string | null; lastName: string | null; status: string; tags: string[]; fields: unknown; source?: string | null; createdAt: Date; phone?: string | null; smsConsentAt?: Date | null; whatsappConsentAt?: Date | null };
+type ContactLike = { id: string; email: string; firstName: string | null; lastName: string | null; status: string; tags: string[]; fields: unknown; source?: string | null; createdAt: Date; phone?: string | null; smsConsentAt?: Date | null; whatsappConsentAt?: Date | null; customerOnly?: boolean };
 export const contactOut = (c: ContactLike) => ({
   id: c.id,
   email: c.email,
   first_name: c.firstName,
   last_name: c.lastName,
   status: c.status,
+  ...(c.customerOnly ? { known_only_from_an_order: true } : {}),
   tags: c.tags,
   fields: c.fields ?? {},
   source: c.source ?? null,
@@ -389,7 +390,7 @@ export const readTools = [
     input: {},
     summary: () => "",
     async run() {
-      return { flows: (await listFlows()).map((f) => ({ id: f.id, name: f.name, status: f.status, trigger: describeTrigger(f.trigger), steps: f.steps.length, entered: f.entered, waiting: f.waiting, finished: f.done, left_early: f.left })) };
+      return { flows: (await listFlows()).map((f) => ({ id: f.id, name: f.name, status: f.status, trigger: describeTrigger(f.trigger), about_an_order: f.transactional, steps: f.steps.length, entered: f.entered, waiting: f.waiting, finished: f.done, left_early: f.left })) };
     },
   }),
   tool({
@@ -407,6 +408,7 @@ export const readTools = [
         name: f.name,
         status: f.status,
         trigger: describeTrigger(f.trigger),
+        about_an_order: f.transactional,
         steps: f.steps.map(readStepOut),
       };
     },

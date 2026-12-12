@@ -7,7 +7,7 @@ import { Button } from "@/components/ui";
 import { changeStatus, removeContact, saveContact, type ActionResult } from "../actions";
 import { useT } from "@/components/i18n";
 
-type C = { id: string; email: string; firstName: string; lastName: string; tags: string[]; status: string; fields: Record<string, string> };
+type C = { id: string; email: string; firstName: string; lastName: string; tags: string[]; status: string; customerOnly: boolean; fields: Record<string, string> };
 
 export function ContactEditor({ contact }: { contact: C }) {
   const t = useT();
@@ -101,7 +101,9 @@ export function ContactEditor({ contact }: { contact: C }) {
             <p className="text-[13px] text-muted">
               {contact.status === "bounced"
                 ? t("This contact bounced and is not emailed. Only re-subscribe someone who asked you to.")
-                : t("This contact unsubscribed and is not emailed. Only re-subscribe someone who asked you to.")}
+                : contact.customerOnly
+                  ? t("Known only from an order. They get messages about their orders and nothing else, until they sign up.")
+                  : t("This contact unsubscribed and is not emailed. Only re-subscribe someone who asked you to.")}
             </p>
             <Button
               kind="quiet"

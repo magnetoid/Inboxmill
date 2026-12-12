@@ -2,10 +2,10 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
+import { BookOpen, Plus } from "lucide-react";
 import type { Trigger } from "@/lib/flows/types";
 import { Dialog, field, primary, quiet } from "../forms/forms-client";
-import { newFlowAction } from "./actions";
+import { newFlowAction, readyFlowAction } from "./actions";
 import { useT } from "@/components/i18n";
 import { m, type T } from "@/lib/i18n/translate";
 
@@ -13,6 +13,11 @@ const KINDS: { type: Trigger["type"]; label: string; hint: string }[] = [
   { type: "subscribed", label: m("Someone subscribes"), hint: m("Starts when a person becomes subscribed: through a form, by hand or by an agent. Not for people you import.") },
   { type: "tag_added", label: m("Someone gets a tag"), hint: m("Starts when the tag is put on a subscribed person.") },
   { type: "order_placed", label: m("Someone places an order"), hint: m("Starts when your connected shop reports a paid order from a subscribed contact.") },
+  { type: "order_shipped", label: m("An order is on its way"), hint: m("Starts when your connected shop says the order was sent. WooCommerce says so when an order is completed.") },
+  { type: "order_delivered", label: m("An order is delivered"), hint: m("Starts when your connected shop says the order arrived. Not every shop knows.") },
+  { type: "order_refunded", label: m("Money for an order is given back"), hint: m("Starts when all or a part of the money goes back to the customer.") },
+  { type: "order_cancelled", label: m("An order is cancelled"), hint: m("Starts when a paid order, or one that waits for payment, is cancelled in your shop.") },
+  { type: "replenish", label: m("Something they bought runs out"), hint: m("Inboxmill learns from your orders how long a product lasts. It needs at least three people who bought the same product again. Checked once a night.") },
   { type: "no_order", label: m("Someone has not ordered for a while"), hint: m("Checked once a night. Starts for subscribed contacts whose last paid order is that old.") },
   { type: "cart_abandoned", label: m("Someone leaves items in their cart"), hint: m("Needs the site script on your shop. Checked every 15 minutes; an order after the cart stops it.") },
   { type: "browse_abandoned", label: m("Someone looks at a product and does not buy"), hint: m("Needs the site script. Not for people who put something in the cart or ordered since. At most once a day.") },
@@ -28,9 +33,12 @@ const REPEATS: Partial<Record<Trigger["type"], string>> = {
   event: m("A person can come back in for each time the event happens, but is never in the flow twice at once."),
   back_in_stock: m("A person can come back in for each product they ask about, but is never in the flow twice at once."),
   price_drop: m("A person can come back in for another price drop, but is never in the flow twice at once."),
+  replenish: m("A person can come back in for each purchase, but is never in the flow twice at once."),
 };
+const EACH_ORDER = m("A person goes through it once for each order, even when two orders overlap.");
+const ORDER_NEWS: Trigger["type"][] = ["order_shipped", "order_delivered", "order_refunded", "order_cancelled"];
 /** How often a person may go through a flow with this start. */
-export const onceOrAgain = (t: T, type: Trigger["type"]) => t(REPEATS[type] ?? m("A person goes through this flow once."));
+export const onceOrAgain = (t: T, tr: Trigger) => t(ORDER_NEWS.includes(tr.type) || (tr.type === "order_placed" && tr.every) ? EACH_ORDER : REPEATS[tr.type] ?? m("A person goes through this flow once."));
 
 /** The choice of what starts a flow. Used when making a flow and when changing its start. */
 export function TriggerFields({ value, onChange, tags, fields = [] }: { value: Trigger; onChange: (t: Trigger) => void; tags: string[]; fields?: string[] }) {
@@ -49,6 +57,8 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
                 ? { type, name: "" }
                 : type === "price_drop"
                   ? { type, percent: 10 }
+                  : type === "replenish"
+                    ? { type, daysBefore: 3 }
                 : ({ type } as Trigger),
     );
   return (
@@ -72,6 +82,18 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
               <option key={tag} value={tag} />
             ))}
           </datalist>
+        </label>
+      )}
+      {value.type === "order_placed" && (
+        <label className="flex items-center gap-2 text-[13px] font-medium">
+          <input type="checkbox" checked={!!value.every} onChange={(e) => onChange(e.target.checked ? { type: "order_placed", every: true } : { type: "order_placed" })} className="h-4 w-4 accent-blue" />
+          {t("For every order, not only once for each person")}
+        </label>
+      )}
+      {value.type === "replenish" && (
+        <label className="block text-[13px] font-medium">
+          {t("Days before it runs out")}
+          <input type="number" min={0} max={60} className={`${field} num mt-1`} value={value.daysBefore} onChange={(e) => onChange({ type: "replenish", daysBefore: Number(e.target.value) })} required />
         </label>
       )}
       {value.type === "no_order" && (
@@ -118,7 +140,7 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
         </label>
       )}
       <p className="text-xs text-muted">
-        {t(KINDS.find((k) => k.type === value.type)!.hint)} {onceOrAgain(t, value.type)}
+        {t(KINDS.find((k) => k.type === value.type)!.hint)} {onceOrAgain(t, value)}
       </p>
     </div>
   );
@@ -169,6 +191,65 @@ export function NewFlowButton({ tags, fields = [] }: { tags: string[]; fields?: 
               </button>
             </div>
           </form>
+        </Dialog>
+      )}
+    </>
+  );
+}
+
+export type ReadyItem = { id: string; name: string; about: string; needs?: string; emails: number; made: boolean };
+
+/** Flows with their emails already written. Picking one makes a draft and opens it. */
+export function ReadyFlowsButton({ items }: { items: ReadyItem[] }) {
+  const t = useT();
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [making, setMaking] = useState<string | null>(null);
+  const [pending, start] = useTransition();
+  return (
+    <>
+      <button type="button" className={quiet} onClick={() => setOpen(true)}>
+        <BookOpen size={15} /> {t("Ready-made flows")}
+      </button>
+      {open && (
+        <Dialog label={t("Ready-made flows")} title={t("Ready-made flows")} onClose={() => setOpen(false)} wide>
+          <p className="mb-3 text-[13px] text-muted">{t("The emails are already written, in your customers' language. You get a draft: read it, change what you like, then turn it on.")}</p>
+          {error && (
+            <p role="alert" className="mb-3 text-[13px] text-stamp">
+              {error}
+            </p>
+          )}
+          <ul className="max-h-[60vh] divide-y divide-line overflow-y-auto pr-1">
+            {items.map((x) => (
+              <li key={x.id} className="flex items-start justify-between gap-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-semibold">
+                    {x.name} <span className="ml-1 text-xs font-normal text-muted">{t("{n, plural, one {# email} other {# emails}}", { n: x.emails })}</span>
+                  </p>
+                  <p className="text-[13px] text-muted">{x.about}</p>
+                  {x.needs && <p className="mt-0.5 text-xs text-muted">{x.needs}</p>}
+                  {x.made && <p className="mt-0.5 text-xs font-medium text-leaf">{t("You already have a flow with this start.")}</p>}
+                </div>
+                <button
+                  type="button"
+                  className={quiet}
+                  disabled={pending}
+                  aria-label={t("Use “{name}”", { name: x.name })}
+                  onClick={() => {
+                    setMaking(x.id);
+                    start(async () => {
+                      const r = await readyFlowAction(x.id);
+                      if ("error" in r) return setError(r.error);
+                      router.push(`/flows/${r.id}`);
+                    });
+                  }}
+                >
+                  {pending && making === x.id ? t("Creating") : t("Use")}
+                </button>
+              </li>
+            ))}
+          </ul>
         </Dialog>
       )}
     </>

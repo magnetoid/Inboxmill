@@ -160,7 +160,7 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
                     </Link>
                   </td>
                   <td className={td}>
-                    <StatusBadge status={c.status} />
+                    <StatusBadge status={c.customerOnly ? "customer" : c.status} />
                   </td>
                   <td className={td}>
                     <div className="flex flex-wrap gap-1">

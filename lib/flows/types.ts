@@ -43,6 +43,8 @@ export const canBeTransactional = (type: Trigger["type"]) => ORDER_TRIGGERS.incl
 /** Messages people wait for: nobody is left out to compare with. */
 export const nobodyHeldBack = (f: { trigger: Trigger; transactional: boolean }) => f.transactional || f.trigger.type === "back_in_stock";
 export const MAX_DEPTH = 3;
+/** Where the buttons of a ready-made flow lead when the shop is not known yet. */
+export const PLACEHOLDER = "https://example.com";
 
 /** What starts the flow, in a sentence. Without `t` it is English, as agents and the API read it. */
 export function describeTrigger(tr: Trigger, t: T = english): string {

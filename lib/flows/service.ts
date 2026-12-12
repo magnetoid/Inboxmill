@@ -8,7 +8,7 @@ import { closeFlowEmails, openFlowEmail } from "@/lib/campaigns/send";
 import { hasAddress, NO_ADDRESS } from "@/lib/campaigns/preflight";
 import { NO_PROVIDER } from "@/lib/campaigns/service";
 import { getActiveProvider } from "@/lib/providers";
-import { allSteps, canBeTransactional, MAX_DEPTH, nobodyHeldBack, type FlowStatus, type Step, type Trigger } from "./types";
+import { allSteps, canBeTransactional, MAX_DEPTH, nobodyHeldBack, PLACEHOLDER, type FlowStatus, type Step, type Trigger } from "./types";
 import type { Block } from "@/lib/email/blocks";
 import { ensureCoupon } from "@/lib/campaigns/coupons";
 import { HOLDOUT_INVALID, isHoldout } from "@/lib/campaigns/holdout";
@@ -141,6 +141,9 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
 /** Products chosen to sell have no place in a message that goes to people who never agreed to advertising. */
 const advertises = (blocks: Block[]): boolean => blocks.some((b) => b.type === "products" || (b.type === "columns" && b.columns.some(advertises)));
 
+/** A button that still leads to the sample address of a ready-made email. */
+const unfinished = (blocks: Block[]): boolean => blocks.some((b) => (b.type === "button" && b.href.trim().replace(/\/$/, "") === PLACEHOLDER) || (b.type === "columns" && b.columns.some(unfinished)));
+
 /** Going live locks the flow and opens its emails for sending. Pausing holds everyone where they are. */
 export async function setFlowStatus(id: string, status: "live" | "paused"): Promise<{ ok: true } | { ok: false; error: string }> {
   const f = await getFlow(id);
@@ -171,6 +174,7 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
       const c = rows.find((r) => r.id === e.campaignId);
       if (!c) return { ok: false, error: t("{where}: the email is missing. Remove the step and add it again.", { where: e.where }) };
       if (!c.subject.trim()) return { ok: false, error: t("{where}: the email needs a subject line.", { where: e.where }) };
+      if (unfinished(c.blocks as Block[])) return { ok: false, error: t("{where}: a link still leads to example.com. Put your own address there.", { where: e.where }) };
       if (f.transactional && (c.coupon || advertises(c.blocks as Block[]))) return { ok: false, error: t("{where}: product picks and discount codes are advertising. Take them out, or turn off “About an order”.", { where: e.where }) };
     }
     if (!(await getActiveProvider())) return { ok: false, error: t(NO_PROVIDER) };

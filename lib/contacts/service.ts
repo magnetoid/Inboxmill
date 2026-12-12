@@ -87,8 +87,10 @@ export async function upsertContact(input: {
       statusChangedAt: sup || joins ? new Date() : null,
       customerOnly: !sup && !!input.customerOnly,
     };
-    // Two orders of one new buyer can arrive at once: the second finds the first one's contact.
-    [contact] = await db.insert(contacts).values(values).onConflictDoUpdate({ target: contacts.email, set: joins ? values : { email } }).returning();
+    const [made] = joins ? await db.update(contacts).set(values).where(eq(contacts.id, existing.id)).returning() : await db.insert(contacts).values(values).onConflictDoNothing().returning();
+    // Someone else made this contact a moment ago, for example the buyer's second order: look again.
+    if (!made) return upsertContact(input);
+    contact = made;
     outcome = "added";
     // Orders this person placed in the shop, and events about them, from before they were a contact are theirs now.
     await linkOrders(email);

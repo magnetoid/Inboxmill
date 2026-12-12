@@ -7,7 +7,7 @@ import { sanitizeBlockHtml, styleRich } from "./sanitize";
 import { SOCIAL_NAMES } from "./social-names";
 import { FONTS, resolveTheme, type Brand, type Theme, type ThemePatch } from "./theme";
 import type { Locale } from "@/lib/i18n/locales";
-import { makeT, type T } from "@/lib/i18n/translate";
+import { m, makeT, type T } from "@/lib/i18n/translate";
 import { CATALOGS } from "@/messages";
 
 /** Turns "[label](url)" into links (http and https only) and single newlines into line breaks. */
@@ -101,7 +101,7 @@ function BlockView({ b, t, width, words }: { b: Block; t: Theme; width: number; 
               </tr>
             ))}
             <tr>
-              <td colSpan={pictures ? 2 : 1} style={{ ...cell, borderBottom: "none", fontWeight: 600 }}>{words("Total")}</td>
+              <td colSpan={pictures ? 2 : 1} style={{ ...cell, borderBottom: "none", fontWeight: 600 }}>{words(m("Total"))}</td>
               <td align="right" style={{ ...cell, borderBottom: "none", fontWeight: 600, textAlign: "right", whiteSpace: "nowrap" }}>{o.total}</td>
             </tr>
           </tbody>

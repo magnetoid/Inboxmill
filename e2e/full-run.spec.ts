@@ -1739,3 +1739,50 @@ test("the owner is told what to fix before sending, chooses what counts as a sal
   await expect(page.getByText("within 7 days after a click")).toBeVisible();
   if (shots) await services.screenshot({ path: `${shots}/reports-delivery.png` });
 });
+
+test("the owner takes a ready-made flow, says it is about an order, and turns it on", async ({ page }) => {
+  test.setTimeout(4 * 60_000);
+  const shots = process.env.E2E_SHOTS;
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  await page.goto("/flows");
+  await page.getByRole("button", { name: "Ready-made flows" }).first().click();
+  const ready = page.getByRole("dialog", { name: "Ready-made flows" });
+  await expect(ready.getByRole("listitem")).toHaveCount(13);
+  if (shots) await page.screenshot({ path: `${shots}/ready-flows.png` });
+  await ready.getByRole("button", { name: "Use “On its way”" }).click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  await expect(page.getByText("When an order is on its way")).toBeVisible();
+
+  // Its email is written, with the order in it
+  await page.getByRole("link", { name: "Write the email" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  await page.getByRole("button", { name: "2 Design", exact: true }).click();
+  await page.getByText("Filled in for each person when the email goes out.").click();
+  await expect(page.getByRole("region", { name: "Their order settings" }).getByLabel("Show pictures")).toBeChecked();
+  if (shots) await page.screenshot({ path: `${shots}/email-order.png`, fullPage: true });
+  await page.getByRole("button", { name: "3 Review", exact: true }).click();
+  const email = page.frameLocator('iframe[title="Email preview"]');
+  await expect(email.getByText("Your order 1001 has left our shop.")).toBeVisible();
+  await expect(email.getByText("Product 1")).toBeVisible();
+  await expect(email.getByRole("link", { name: "Follow the parcel" })).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/email-order-preview.png`, fullPage: true });
+  await page.getByRole("link", { name: "Back to the flow", exact: true }).last().click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+
+  // Saying it is about an order is a choice with a question, and so is turning it on
+  await expect(page.getByLabel("Hold back")).toBeVisible();
+  await page.getByLabel("About an order").click();
+  await page.getByRole("button", { name: "It is about their order" }).click();
+  await expect(page.getByLabel("About an order")).toBeChecked();
+  await expect(page.getByLabel("Hold back")).toHaveCount(0);
+  if (shots) await page.screenshot({ path: `${shots}/flow-about-order.png`, fullPage: true });
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await page.getByRole("button", { name: "Yes, turn on" }).click();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("About an order")).toBeDisabled();
+});

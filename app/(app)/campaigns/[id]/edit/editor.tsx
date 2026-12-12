@@ -1055,6 +1055,13 @@ function FieldMenu({ fields, onPick }: { fields: string[]; onPick: (tag: string)
     ...fields.map((f): [string, string] => [f, `{{fields.${f}}}`]),
     [t("Product it is about"), `{{product|${t("your pick")}}}`],
     [t("Link to that product"), "{{product_url}}"],
+    [t("Order number"), "{{order_number}}"],
+    [t("Order total"), "{{order_total}}"],
+    [t("Order date"), "{{order_date}}"],
+    [t("Money given back"), "{{order_refund}}"],
+    [t("Tracking number"), "{{tracking_number}}"],
+    [t("Tracking link"), "{{tracking_url}}"],
+    [t("Delivery company"), "{{carrier}}"],
     [t("Unsubscribe link"), "{{unsubscribe_url}}"],
   ];
   return (

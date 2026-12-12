@@ -9,7 +9,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, Bell, Clock, Filter as FilterIcon, Flag,
 import { Badge, type Tone } from "@/components/ui";
 import { FilterBuilder } from "@/components/filter-builder";
 import { describeFilter, emptyFilter, type Filter } from "@/lib/contacts/filter-types";
-import { describeTrigger, MAX_DEPTH, type FlowStatus, type Step, type Trigger } from "@/lib/flows/types";
+import { canBeTransactional, describeTrigger, MAX_DEPTH, nobodyHeldBack, type FlowStatus, type Step, type Trigger } from "@/lib/flows/types";
 import type { StepInput, StepStat } from "@/lib/flows/service";
 import { Dialog, field, primary, quiet } from "../../forms/forms-client";
 import { onceOrAgain, TriggerFields } from "../flows-client";
@@ -18,7 +18,7 @@ import { deleteFlowAction, flowStatusAction, saveFlowAction } from "../actions";
 import { useFormat, useT } from "@/components/i18n";
 import { m, type T } from "@/lib/i18n/translate";
 
-type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null; holdoutPercent: number };
+type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null; holdoutPercent: number; transactional: boolean };
 type Kind = Step["type"];
 type Ready = { email: boolean; sms: boolean; whatsapp: boolean };
 
@@ -159,10 +159,12 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
           {sms
             ? t.rich("<n>{count}</n> characters. One SMS holds 160; longer texts cost more.", { count: draft.text.length, n: (c) => <span className="num">{c}</span> })
             : t.rich("<n>{count}</n> characters.", { count: draft.text.length, n: (c) => <span className="num">{c}</span> })}{" "}
-          {t("Personal fields work, for example {name}, and {product} with {url} for what the flow is about. Messages wait between 21:00 and 08:00.", {
+          {t("Personal fields work, for example {name}, {product} with {url} for what the flow is about, and {order} with {tracking} for their order. Messages wait between 21:00 and 08:00.", {
             name: "{{first_name|there}}",
             product: "{{product}}",
             url: "{{product_url}}",
+            order: "{{order_number}}",
+            tracking: "{{tracking_url}}",
           })}
         </p>
         {sms && <p className="text-xs text-muted">{t("Say who you are and how to stop, for example “Reply STOP to opt out”.")}</p>}
@@ -274,6 +276,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
   };
   const setStatus = (status: "live" | "paused") =>
     start(async () => {
+      if (status === "live" && flow.transactional && !(await ask(t("This flow also reaches people who are not subscribed, without an unsubscribe link. Is everything in it about their order, and nothing in it advertising?"), t("Yes, turn on"), "plain"))) return;
       const r = await flowStatusAction(flow.id, status);
       setError("error" in r ? r.error : null);
       router.refresh();
@@ -433,7 +436,33 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
         ))}
       </dl>
 
-      {trigger.type !== "back_in_stock" && <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]">
+      {canBeTransactional(trigger.type) && (
+        <div className="mb-3 flex items-start gap-3 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]">
+          <input
+            id="about-order"
+            type="checkbox"
+            checked={flow.transactional}
+            disabled={locked || pending}
+            onChange={async (e) => {
+              const on = e.target.checked;
+              if (on && !(await ask(t("Turn this on only for news people need about their own order, without offers or discounts. The messages then also go to people who are not subscribed or who unsubscribed, without an unsubscribe link, and do not count toward the message limit. The law in your country decides what counts as such a message."), t("It is about their order"), "plain"))) return;
+              save({ transactional: on });
+            }}
+            className="mt-0.5 h-4 w-4 accent-blue"
+          />
+          <div>
+            <label htmlFor="about-order" className="font-medium">
+              {t("About an order")}
+            </label>
+            <p className="text-muted">
+              {flow.transactional
+                ? t("Goes to every customer, also without a subscription, and carries no unsubscribe link. SMS and WhatsApp still go only to people who agreed to them.")
+                : t("Goes only to people who are subscribed. Turn it on for messages every customer waits for, such as an order confirmation.")}
+            </p>
+          </div>
+        </div>
+      )}
+      {!nobodyHeldBack({ trigger, transactional: flow.transactional }) && <div className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-line bg-surface px-4 py-3 text-[13px]">
         <label className="flex items-center gap-2 font-medium">
           {t("Hold back")}
           <select
@@ -468,7 +497,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
                 <Zap size={13} /> {t("Start")}
               </span>
               <p className="font-semibold leading-snug">{describeTrigger(trigger, t)}</p>
-              <p className="text-xs text-muted">{onceOrAgain(t, trigger.type)}</p>
+              <p className="text-xs text-muted">{onceOrAgain(t, trigger)}</p>
             </button>
           </li>
           {stepList(steps, [])}

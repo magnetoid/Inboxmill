@@ -4,7 +4,8 @@ import { requireUser } from "@/lib/session";
 import { listFlows } from "@/lib/flows/service";
 import { allSteps, describeTrigger, type FlowStatus, type Step } from "@/lib/flows/types";
 import { listFieldNames, listTagNames } from "@/lib/contacts/service";
-import { NewFlowButton } from "./flows-client";
+import { READY_FLOWS } from "@/lib/flows/library";
+import { NewFlowButton, ReadyFlowsButton } from "./flows-client";
 import { getShop } from "@/lib/shop/connection";
 import { flowRevenue } from "@/lib/shop/stats";
 import { getFormat, getT } from "@/lib/i18n/server";
@@ -35,9 +36,17 @@ export default async function Flows() {
   const int = (n: number) => f.number(n);
   const [flows, tags, fields, shop] = await Promise.all([listFlows(), listTagNames(), listFieldNames(), getShop()]);
   const earned = shop ? await flowRevenue(flows.map((x) => x.id)) : null;
+  const ready = READY_FLOWS.map((r) => ({
+    id: r.id,
+    name: t(r.name),
+    about: t(r.about),
+    needs: r.needs && t(r.needs),
+    emails: r.parts.filter((p) => "mail" in p).length,
+    made: flows.some((x) => x.trigger.type === r.trigger.type && describeTrigger(x.trigger) === describeTrigger(r.trigger)),
+  }));
   return (
     <>
-      <PageHeader title={t("Flows")} lead={t("Messages that send themselves when a shopper does something: subscribes, gets a tag, orders, leaves a cart, or stops ordering.")} actions={<NewFlowButton tags={tags} fields={fields} />} />
+      <PageHeader title={t("Flows")} lead={t("Messages that send themselves when a shopper does something: subscribes, gets a tag, orders, leaves a cart, or stops ordering.")} actions={<><ReadyFlowsButton items={ready} /><NewFlowButton tags={tags} fields={fields} /></>} />
       {flows.length ? (
         <Panel flush>
           <div className="overflow-x-auto">
@@ -60,7 +69,10 @@ export default async function Flows() {
                       <Link href={`/flows/${fl.id}`} className="flex flex-wrap items-center gap-2 font-medium hover:text-blue">
                         {fl.name} <Badge tone={statusLabel[fl.status][1]}>{t(statusLabel[fl.status][0])}</Badge>
                       </Link>
-                      <p className="text-xs text-muted">{describeTrigger(fl.trigger, t)}</p>
+                      <p className="text-xs text-muted">
+                        {describeTrigger(fl.trigger, t)}
+                        {fl.transactional && <> · {t("About an order")}</>}
+                      </p>
                     </td>
                     <td className={`${td} text-muted`}>{stepSummary(t, fl.steps)}</td>
                     <td className={`${td} num text-right`}>{int(fl.entered)}</td>
@@ -78,8 +90,9 @@ export default async function Flows() {
         <div className="canvas-dots grid min-h-[300px] place-items-center rounded-2xl border border-line p-8 text-center">
           <div className="max-w-md">
             <p className="font-display text-lg font-semibold">{t("No flows yet")}</p>
-            <p className="mt-1 text-[13.5px] text-muted">{t("Start with a welcome: when someone subscribes, wait a day, then send one email. You write it once and it goes to every new subscriber.")}</p>
-            <div className="mt-4 inline-block">
+            <p className="mt-1 text-[13.5px] text-muted">{t("Take a ready-made one, such as a welcome in three emails, and change the words. Or build your own step by step.")}</p>
+            <div className="mt-4 flex justify-center gap-2">
+              <ReadyFlowsButton items={ready} />
               <NewFlowButton tags={tags} fields={fields} />
             </div>
           </div>

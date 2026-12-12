@@ -60,6 +60,22 @@ describe("an agent builds flows and forms, the owner switches them on", () => {
     expect((await getFlow(dated.data.id))!.trigger).toEqual({ type: "date", field: "birthday", daysBefore: 3 });
   });
 
+  it("makes a ready-made flow as a draft, and leaves saying it is about an order to the owner", async () => {
+    const agent = await agentWith();
+    const list = await call(agent, "list_ready_flows");
+    expect(list.data.flows.map((f: { id: string }) => f.id)).toEqual(expect.arrayContaining(["welcome", "cart", "confirmation", "winback"]));
+    const made = await call(agent, "create_ready_flow", { id: "confirmation" });
+    expect(made.data).toMatchObject({ status: "draft", trigger: "Every time someone places an order", about_an_order: false, tell_the_owner: expect.stringContaining("Only the owner") });
+    await call(agent, "update_flow", { id: made.data.id, transactional: true, about_an_order: true } as object);
+    expect(await getFlow(made.data.id)).toMatchObject({ transactional: false, agentNote: expect.stringContaining("Janus") });
+    expect((await call(agent, "create_ready_flow", { id: "nothing" })).ok).toBe(false);
+    const refill = await call(agent, "create_flow", { name: "Refill", trigger: { type: "replenish" } });
+    expect((await getFlow(refill.data.id))!.trigger).toEqual({ type: "replenish", daysBefore: 3 });
+    expect((await call(agent, "list_refill_products")).data).toEqual({ products: [] });
+    const reader = await agentWith("read");
+    expect((await call(reader, "create_ready_flow", { id: "welcome" })).ok).toBe(false);
+  });
+
   it("has no way to switch a flow or a form on", async () => {
     const agent = await agentWith();
     const { tools } = await agent.listTools();

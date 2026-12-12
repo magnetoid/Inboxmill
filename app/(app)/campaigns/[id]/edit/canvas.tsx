@@ -1,5 +1,6 @@
 "use client";
 
+import { SAMPLE_ORDER } from "@/lib/email/order";
 import { useRef, useState } from "react";
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragMoveEvent } from "@dnd-kit/core";
 import { ArrowDown, ArrowUp, Copy, GripVertical, Image as ImageIcon, Trash2 } from "lucide-react";
@@ -270,6 +271,18 @@ function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b:
                 </div>
               ))}
             </div>
+          </div>
+        );
+      case "order":
+        return (
+          <div className="rounded-md border border-dashed border-line p-3 font-sans">
+            <p className="text-center text-[13px] font-semibold text-ink">{t("Their order")}</p>
+            <p className="mb-3 text-center text-xs text-muted">{t("Filled in for each person when the email goes out. See the preview for an example.")}</p>
+            {SAMPLE_ORDER.lines.map((l) => (
+              <p key={l.name} className="flex items-center gap-3 border-b border-line py-2 text-[13px] text-muted">
+                {b.pictures && <ImageIcon size={16} />} <span className="flex-1">{`${l.quantity} × ${l.name}`}</span> {l.price}
+              </p>
+            ))}
           </div>
         );
       case "social":
