@@ -12,6 +12,8 @@ import { getShop } from "@/lib/shop/connection";
 import { predictionCounts } from "@/lib/predictions/compute";
 import { getFormat, getT } from "@/lib/i18n/server";
 import type { Format } from "@/lib/format";
+import { deliveryByProvider, type MailService, type Warning } from "@/lib/campaigns/delivery";
+import { tracking } from "@/lib/tracking";
 import { titled } from "@/lib/page-title";
 import { m } from "@/lib/i18n/translate";
 
@@ -19,6 +21,13 @@ const helpers = (f: Format) => ({
   int: (n: number) => f.number(n),
   pct: (part: number, whole: number) => (whole ? f.percent(part / whole) : "–"),
 });
+
+const MAIL_SERVICE: Record<MailService, string> = { gmail: "Gmail", outlook: "Outlook", yahoo: "Yahoo", apple: "iCloud", other: m("Others") };
+const WARNING: Record<Warning, string> = {
+  complaints: m("{service}: more than 1 in 1,000 people reported your emails as spam. Write only to people who asked for it, and leave out those who stopped reading."),
+  bounces: m("{service}: more than 2 in 100 addresses do not exist or refused the email. Clean your list before the next campaign."),
+  opens: m("{service}: people open less than half as often as elsewhere. Your emails may land in the spam folder there."),
+};
 
 export const generateMetadata = titled(m("Reports"));
 
@@ -29,7 +38,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const { int, pct } = helpers(f);
   const shortDay = (iso: string) => f.dateWith(`${iso}T00:00:00Z`, { day: "numeric", month: "short", timeZone: "UTC" });
   const days = (await searchParams).days === "90" ? 90 : 30;
-  const [r, shop, risk, social, zernio] = await Promise.all([report(days), getShop(), predictionCounts(), socialReport(days), zernioConnection()]);
+  const [r, shop, risk, social, zernio, rules, delivery] = await Promise.all([report(days), getShop(), predictionCounts(), socialReport(days), zernioConnection(), tracking(), deliveryByProvider(days)]);
   const predicted = risk.low + risk.medium + risk.high;
   const last = r.daily.length - 1;
   const labels = [0, 0.25, 0.5, 0.75, 1].map((x) => shortDay(r.daily[Math.round(x * last)].day));
@@ -92,6 +101,47 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         </Panel>
       )}
 
+      {delivery.length > 0 && (
+        <Panel title={t("How mail services treat your emails")} className="mb-5" flush>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-[13.5px]">
+              <thead>
+                <tr className="border-b border-line">
+                  <th className={th}>{t("Mail service")}</th>
+                  <th className={`${th} text-right`}>{t("Sent")}</th>
+                  <th className={`${th} text-right`}>{t("Opened")}</th>
+                  <th className={`${th} text-right`}>{t("Clicked")}</th>
+                  <th className={`${th} text-right`}>{t("Bounced")}</th>
+                  <th className={`${th} text-right`}>{t("Reported spam")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {delivery.map((d) => {
+                  const arrived = d.sent - d.bounced;
+                  const loud = (w: Warning) => (d.warnings.includes(w) ? "font-semibold text-stamp" : "");
+                  return (
+                    <tr key={d.provider}>
+                      <th scope="row" className={`${td} text-left font-medium`}>{t(MAIL_SERVICE[d.provider])}</th>
+                      <td className={`${td} num text-right`}>{int(d.sent)}</td>
+                      <td className={`${td} num text-right ${loud("opens")}`}>{pct(d.opened, arrived)}</td>
+                      <td className={`${td} num text-right`}>{pct(d.clicked, arrived)}</td>
+                      <td className={`${td} num text-right ${loud("bounces")}`}>{pct(d.bounced, d.sent)}</td>
+                      <td className={`${td} num text-right ${loud("complaints")}`}>{d.sent ? f.percent(d.complained / d.sent, 2) : "–"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="space-y-2 border-t border-line px-5 py-4 text-[13px]">
+            {delivery.flatMap((d) => d.warnings.map((w) => (
+              <p key={`${d.provider}-${w}`} className="rounded-xl bg-wheat-soft px-3 py-2">{t(WARNING[w], { service: t(MAIL_SERVICE[d.provider]) })}</p>
+            )))}
+            <p className="text-muted">{t("Told apart by the address. Company addresses that run on Google or Microsoft are under Others. A click counts as an open too.")}</p>
+          </div>
+        </Panel>
+      )}
+
       <div className="mb-5 grid gap-5 lg:grid-cols-2">
         <Panel title={t("Sales from email")}>
           {shop ? (
@@ -100,7 +150,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                 <Stat label={t("Revenue")} value={money(r.revenueCents, r.currency, f.locale)} />
                 <Stat label={t("Orders")} value={int(r.orders)} />
               </div>
-              <p className="mt-4 text-[13px] text-muted">{t("An order counts when it was placed within 5 days after a click in one of your emails.")}</p>
+              <p className="mt-4 text-[13px] text-muted">{t("An order counts when it was placed within {days, plural, one {# day} other {# days}} after a click in one of your emails.", { days: rules.clickDays })}</p>
             </>
           ) : (
             <p className="text-[13.5px] text-muted">

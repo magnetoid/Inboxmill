@@ -18,6 +18,7 @@ import { dropHoldouts, holdBack } from "./holdout";
 import { heldOf } from "./holdout-types";
 import { hadEmailLately, limitReason, momentFor, sendingRules, warmupToday } from "./timing";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
+import { hasAddress, NO_ADDRESS } from "./preflight";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
 import { emit } from "@/lib/events/emit";
@@ -175,6 +176,7 @@ export async function checkReady(c: Campaign | null, from: From, at?: Date): Pro
   } else {
     if (!(await getActiveProvider())) return { ok: false, error: NO_PROVIDER };
     if (!c.subject.trim()) return { ok: false, error: m("Add a subject line.") };
+    if (!(await hasAddress())) return { ok: false, error: NO_ADDRESS };
   }
   const recipients = await countCampaignRecipients(c);
   if (recipients === 0) return { ok: false, error: m("Nobody matches. Choose who gets this campaign.") };

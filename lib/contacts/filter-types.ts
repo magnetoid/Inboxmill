@@ -16,6 +16,8 @@ export type Condition =
   | { type: "viewed_product"; op: "has" | "has_not"; text: string; days: number }
   | { type: "email"; op: "opened" | "clicked" | "not_opened"; days: number }
   | { type: "added"; op: "within" | "before"; days: number }
+  /** Stopped reading, by the owner's rule (lib/contacts/quiet.ts). */
+  | { type: "quiet"; op: "is" | "is_not" }
   /** From the predictions: only people who bought have one. */
   | { type: "churn_risk"; risk: "low" | "medium" | "high" }
   /** From recency, frequency and money: only people who bought are in one. */
@@ -79,6 +81,8 @@ function conditionInWords(c: Condition | Filter, t: T): string {
       return t("are expected to order within {days, plural, one {{d} day} other {{d} days}}", lately(c.days));
     case "expected_spend":
       return t("are expected to spend at least {min} in the next 12 months", { min: String(c.min) });
+    case "quiet":
+      return c.op === "is" ? t("stopped reading your emails") : t("have not stopped reading your emails");
     case "added":
       return c.op === "within"
         ? t("was added{days, plural, =0 {} one { in the last {d} day} other { in the last {d} days}}", lately(c.days))

@@ -1,6 +1,6 @@
 "use server";
 import type { CouponSettings, AbTest } from "@/db/schema";
-import { countCampaignRecipients } from "@/lib/campaigns/audience";
+import { countCampaignRecipients, countQuietLeftOut } from "@/lib/campaigns/audience";
 
 import { approveRequest, declineRequest } from "@/lib/campaigns/approval";
 import { revalidatePath } from "next/cache";
@@ -19,6 +19,7 @@ import type { ThemePatch } from "@/lib/email/theme";
 import { searchProducts } from "@/lib/shop/products";
 import { sampleHtml } from "@/lib/email/merge";
 import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign, stopCampaign } from "@/lib/campaigns/send";
+import { brokenLinks, lastTests, preflight, type Finding } from "@/lib/campaigns/preflight";
 import { getActiveProviderRow } from "@/lib/providers";
 import { countLimited, sendingRules } from "@/lib/campaigns/timing";
 
@@ -123,8 +124,25 @@ export async function deleteAction(id: string): Promise<{ ok: true } | { error: 
   }
 }
 
+export type CheckView = { findings: Finding[]; tests: { to: string; variant: string | null; ok: boolean; error: string | null; at: string }[] };
+/** What to look at before this goes out, and the last tests of it. */
+export async function checkAction(id: string): Promise<CheckView> {
+  await requireUser("view");
+  const c = await getCampaign(id);
+  if (!c) return { findings: [], tests: [] };
+  const [findings, tests] = await Promise.all([preflight(c), lastTests(id)]);
+  return { findings, tests: tests.map((x) => ({ ...x, at: x.at.toISOString() })) };
+}
+
+/** Asks the websites the email links to. Takes a few seconds, so it comes after the rest. */
+export async function brokenLinksAction(id: string): Promise<string[]> {
+  await requireUser("edit");
+  const c = await getCampaign(id);
+  return c ? brokenLinks(c) : [];
+}
+
 /** What the send dialog shows before the owner confirms. */
-export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null; text?: boolean; /** How many the message limit leaves out right now. */ limited?: number }> {
+export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null; text?: boolean; /** How many the message limit leaves out right now. */ limited?: number; /** Left out because they stopped reading. */ quiet?: number }> {
   await requireUser("view");
   const c = await getCampaign(id);
   if (c && c.channel !== "email") {
@@ -135,6 +153,7 @@ export async function sendInfoAction(id: string): Promise<{ recipients: number; 
   const p = await getActiveProviderRow();
   const { limitHours } = await sendingRules();
   return {
+    quiet: c ? await countQuietLeftOut(c) : 0,
     limited: c && limitHours ? await countLimited(c, limitHours) : 0,
     recipients: c ? await countCampaignRecipients(c) : 0,
     from: p ? `${p.fromName} <${p.fromEmail}>` : null,

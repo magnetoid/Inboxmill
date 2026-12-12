@@ -17,6 +17,7 @@ import { createFlow, getFlow, listFlows, setFlowStatus, updateFlow } from "@/lib
 import { advanceFlows, HELD_BACK } from "@/lib/flows/engine";
 import { enterFlows } from "@/lib/flows/enter";
 import { cohorts } from "@/lib/reports";
+import { attribute } from "@/lib/shop/link";
 import { stopBoss } from "@/lib/queue";
 
 const DAY = 86_400_000;
@@ -36,6 +37,11 @@ describe("reports and holdouts", () => {
   const draft = async (patch: object = {}) => updateCampaign((await createCampaign("News")).id, { subject: "News", ...patch });
   const order = (contactId: string | null, placedAt: Date, cents = 1000, extra: object = {}) =>
     db.insert(orders).values({ externalId: `o${++n}`, number: String(n), contactId, email: contactId ? `${contactId}@example.com` : null, status: "completed", totalCents: cents, currency: "EUR", placedAt, ...extra });
+  /** An order as the shop sends it: which email earned it is worked out, not given. */
+  const credited = async (contactId: string, placedAt: Date, extra: object = {}) => {
+    const [o] = await order(contactId, placedAt, 1000, extra).returning({ id: orders.id });
+    await attribute([o.id]);
+  };
   const heldIds = async (id: string) => (await db.select().from(campaignHoldouts).where(eq(campaignHoldouts.campaignId, id))).map((r) => r.contactId);
   const listed = (id: string) => db.select().from(sends).where(eq(sends.campaignId, id));
 
@@ -242,8 +248,8 @@ describe("reports and holdouts", () => {
     const row = (p: { id: string; email: string }, more: object) => ({ campaignId: c.id, contactId: p.id, email: p.email, status: "sent" as const, sentAt: t, ...more });
     const rows = await db.insert(sends).values([row(a, { firstClickedAt: t }), row(b, { firstOpenedAt: t, firstClickedAt: t }), row(d, { firstOpenedAt: t }), row(e, { status: "bounced" as const, firstOpenedAt: t })]).returning();
     await db.insert(events).values(rows.slice(0, 2).map((s) => ({ sendId: s.id, campaignId: c.id, kind: "click" as const, createdAt: t })));
-    await order(a.id, new Date(), 1000, { campaignId: c.id });
-    await order(b.id, new Date(), 1000, { campaignId: c.id, status: "refunded" });
+    await credited(a.id, new Date());
+    await credited(b.id, new Date(), { status: "refunded" });
     await order(d.id, new Date(), 1000);
     const want = { sent: 4, delivered: 3, opened: 3, clicked: 2, ordered: 1 };
     expect(await funnel({ campaignId: c.id })).toEqual(want);
@@ -262,12 +268,12 @@ describe("reports and holdouts", () => {
     await write(9);
     await write(3);
     await write(2);
-    await order(p.id, ago(1), 1000, { campaignId: c.id });
+    await credited(p.id, ago(1));
     expect(await funnel({ campaignId: c.id })).toMatchObject({ sent: 3, clicked: 3, ordered: 1 });
     // A second order after the same click is still one email that led to an order; one after an earlier click is another.
-    await order(p.id, ago(0.5), 1000, { campaignId: c.id });
+    await credited(p.id, ago(0.5));
     expect((await funnel({ campaignId: c.id })).ordered).toBe(1);
-    await order(p.id, ago(8), 1000, { campaignId: c.id });
+    await credited(p.id, ago(8));
     expect((await funnel({ campaignId: c.id })).ordered).toBe(2);
   });
 

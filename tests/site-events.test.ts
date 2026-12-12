@@ -147,7 +147,7 @@ describe("website activity", () => {
       expect(shop.pathname).toBe("/teas");
       expect(await identifyByToken(V2, shop.searchParams.get("_im")!)).toBe(true);
       expect((await db.select().from(visitors)).find((v) => v.id === V2)?.contactId).toBe(p.id);
-      expect(urls.find((u) => u!.includes("news.example.org"))).toBe("https://news.example.org/story");
+      expect(urls.find((u) => u!.includes("news.example.org"))).toBe("https://news.example.org/story?utm_source=inboxmill&utm_medium=email&utm_campaign=links");
     } finally {
       await smtp.stop();
     }

@@ -267,6 +267,20 @@
       "when": 1797081087321,
       "tag": "0037_automatic_opens",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797093136029,
+      "tag": "0038_safe_sending",
+      "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797097125014,
+      "tag": "0039_site_dates",
+      "breakpoints": true
     }
   ]
 }

@@ -47,5 +47,7 @@
   "You read Inboxmill in {language}.": "Du nutzt Inboxmill auf {language}.",
   "Your customers see pages, popups and email footers in {language}.": "Deine Kunden sehen Seiten, Pop-ups und E-Mail-Fußzeilen auf {language}.",
   "Your customers' language": "Sprache deiner Kunden",
-  "Your language": "Deine Sprache"
+  "Your language": "Deine Sprache",
+  "no": "nein",
+  "yes": "ja"
 }

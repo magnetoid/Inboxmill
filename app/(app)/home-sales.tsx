@@ -1,3 +1,4 @@
+import { tracking } from "@/lib/tracking";
 import Link from "next/link";
 import { AlertTriangle, ArrowRight, CalendarClock, Check, Lightbulb } from "lucide-react";
 import { Badge, Delta, Panel, td, th } from "@/components/ui";
@@ -33,6 +34,7 @@ function Kpi({ label, value, delta, trend, note }: { label: string; value: strin
 
 /** Sales, flows, growth, sending health and what is coming up: all from the owner's own data. */
 export async function HomeSales({ days }: { days: Range }) {
+  const { clickDays } = await tracking();
   const [s, flows, audience, weeks, health, upcoming, ideas] = await Promise.all([
     homeSales(days),
     topFlows(days),
@@ -68,7 +70,7 @@ export async function HomeSales({ days }: { days: Range }) {
         <div>
           <h2 className="font-display text-xl font-semibold tracking-tight">{t("Sales and automation")}</h2>
           <p className="mt-1 max-w-[62ch] text-muted">
-            {t("An order counts for Inboxmill when it was paid for within 5 days after a click in one of your emails. Days are in UTC.")}
+            {t("An order counts for Inboxmill when it was paid for within {days, plural, one {# day} other {# days}} after a click in one of your emails. Days are in UTC.", { days: clickDays })}
           </p>
         </div>
         <nav className="flex rounded-lg border border-line bg-surface p-0.5" aria-label={t("Period")}>

@@ -152,10 +152,19 @@ export async function contactActivity(contactId: string, limit = 50) {
     .limit(limit);
 }
 
-/** Removes old activity, and visitors nobody has seen since. Returns how many events went. */
+/**
+ * Removes old activity, and visitors nobody has seen since. Two dates outlive it, without what the person looked at:
+ * their last visit (who stopped reading) and their first signup through each form (what the form earned). Returns how many events went.
+ */
 export async function pruneSiteEvents(days = 180): Promise<number> {
   const before = new Date(Date.now() - days * 86_400_000);
-  const r = await db.delete(siteEvents).where(lt(siteEvents.createdAt, before));
-  await db.delete(visitors).where(lt(visitors.lastSeenAt, before));
-  return r.rowCount ?? 0;
+  return db.transaction(async (tx) => {
+    const old = sql`created_at < ${before.toISOString()}::timestamptz and contact_id is not null`;
+    await tx.execute(sql`update contacts c set last_visit_at = greatest(c.last_visit_at, v.at) from (select contact_id, max(created_at) as at from site_events where ${old} group by 1) v where v.contact_id = c.id`);
+    await tx.execute(sql`insert into form_signups (form_id, contact_id, at) select form_id, contact_id, min(created_at) from site_events where ${old} and kind = 'form_submit' and form_id is not null group by 1, 2
+      on conflict (form_id, contact_id) do update set at = least(form_signups.at, excluded.at)`);
+    const r = await tx.delete(siteEvents).where(lt(siteEvents.createdAt, before));
+    await tx.delete(visitors).where(lt(visitors.lastSeenAt, before));
+    return r.rowCount ?? 0;
+  });
 }

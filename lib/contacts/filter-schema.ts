@@ -19,6 +19,7 @@ const conditionSchema = z.union([
   z.object({ type: z.literal("visited"), op: z.enum(["has", "has_not"]), days: daysArg }).strict(),
   z.object({ type: z.literal("viewed_product"), op: z.enum(["has", "has_not"]), text: z.string().trim().min(1).max(100), days: daysArg }).strict(),
   z.object({ type: z.literal("email"), op: z.enum(["opened", "clicked", "not_opened"]), days: daysArg }).strict(),
+  z.object({ type: z.literal("quiet"), op: z.enum(["is", "is_not"]) }).strict(),
   z.object({ type: z.literal("added"), op: z.enum(["within", "before"]), days: daysArg }).strict(),
   z.object({ type: z.literal("churn_risk"), risk: z.enum(["low", "medium", "high"]) }).strict(),
   z.object({ type: z.literal("customer_group"), group: z.enum(CUSTOMER_GROUPS) }).strict(),

@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { campaigns, flows, sends } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
 import { closeFlowEmails, openFlowEmail } from "@/lib/campaigns/send";
+import { hasAddress, NO_ADDRESS } from "@/lib/campaigns/preflight";
 import { NO_PROVIDER } from "@/lib/campaigns/service";
 import { getActiveProvider } from "@/lib/providers";
 import { allSteps, MAX_DEPTH, type FlowStatus, type Step, type Trigger } from "./types";
@@ -161,6 +162,7 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
       if (!c.subject.trim()) return { ok: false, error: t("{where}: the email needs a subject line.", { where: e.where }) };
     }
     if (!(await getActiveProvider())) return { ok: false, error: t(NO_PROVIDER) };
+    if (!(await hasAddress())) return { ok: false, error: t(NO_ADDRESS) };
     // Discount codes are made in the shop now: turning the flow on is the owner's yes to that.
     for (const e of emails) {
       const made = await ensureCoupon(e.campaignId);

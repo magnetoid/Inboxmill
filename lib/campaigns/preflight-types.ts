@@ -1,0 +1,28 @@
+// What the check before sending can find, in words. Safe to import in browser code.
+import { m, type T } from "@/lib/i18n/translate";
+
+export type Finding = {
+  id: "address" | "preview" | "alt" | "size" | "test" | "warmup";
+  /** stop: it cannot be sent like this. look: it can, but the owner may want to change it. */
+  level: "stop" | "look";
+  n?: number;
+};
+
+export const NO_ADDRESS = m("Add your business name and postal address first, in Settings under Brand. It goes under every email: the law asks for it in most countries, and spam filters look for it.");
+
+export function findingText(t: T, f: Finding): string {
+  switch (f.id) {
+    case "address":
+      return t(NO_ADDRESS);
+    case "preview":
+      return t("No preview text. Inboxes show the first words of the email instead.");
+    case "alt":
+      return t("{n, plural, one {# picture has} other {# pictures have}} no description. Many people see an email without pictures first.", { n: f.n ?? 0 });
+    case "size":
+      return t("This email is {n, number} KB. Gmail cuts emails off at 102 KB, and the unsubscribe link with it.", { n: f.n ?? 0 });
+    case "test":
+      return t("You have not sent a test of this email yet.");
+    case "warmup":
+      return t("Your sending address is new, and this goes to {n, number} people. Turn on the warm-up in Settings under Sending rules, or mail services may treat it as spam.", { n: f.n ?? 0 });
+  }
+}

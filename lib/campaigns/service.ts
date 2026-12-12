@@ -5,12 +5,12 @@ import { baseUrl } from "@/lib/workspace/context";
 import { isNull, and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { campaigns } from "@/db/schema";
+import { campaigns, testSends } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { getBrand } from "@/lib/email/brand";
 import { themeSchema, type ThemePatch } from "@/lib/email/theme";
-import { renderBlocks } from "@/lib/email/render";
+import { htmlToText, renderBlocks } from "@/lib/email/render";
 import { prepareForRecipient } from "@/lib/email/tracking";
 import { getActiveProvider, type SendResult } from "@/lib/providers";
 import { normalizeEmail } from "@/lib/contacts/service";
@@ -19,7 +19,7 @@ import { isChannel, type Channel } from "./audience";
 import { normalizePhone } from "@/lib/channels/consent";
 import { textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
-import { applyMerge, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
+import { applyMerge, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
 import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
 import { productFinder } from "@/lib/shop/personal";
 import { HOLDOUT_INVALID, isHoldout } from "./holdout";
@@ -210,26 +210,40 @@ export async function listCampaigns(status?: CampaignStatus | CampaignStatus[]):
   return rows.map(toCampaign);
 }
 
+const plain = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+/** Pasted HTML gets the business name and address under it, unless it says them already. */
+function withFooter(html: string, footer: string): string {
+  if (!footer.trim() || plain(htmlToText(html)).includes(plain(footer))) return html;
+  const add = `<p style="font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6b7689;text-align:center;margin:16px 0">${footer.trim().split("\n").map((l) => escapeHtml(l.trim())).join("<br>")}</p>`;
+  const i = html.search(/<\/body>/i);
+  return i === -1 ? html + add : html.slice(0, i) + add + html.slice(i);
+}
+
 /**
  * The campaign's HTML before personal fields and tracking are added. Blocks that differ per person show samples;
  * `blocks: "shared"` leaves them out, and `blocks` as a list is what one person gets.
  */
 /** `locale`: the customer language, read once by a caller that renders many emails. */
 export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & { styles?: ThemePatch | null }, opts: { blocks?: Block[] | "shared"; locale?: Locale } = {}): Promise<string> {
-  if (c.mode === "html") return c.html;
+  if (c.mode === "html") return withFooter(c.html, (await getBrand()).footer);
   const locale = opts.locale ?? (await customerLocale());
   const blocks = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder(new Date(), locale));
   return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand(), locale });
 }
 
-/** Sends one copy to `to` with sample personal fields, and one of each version of an A/B test. Writes nothing to the database. */
+/** Sends one copy to `to` with sample personal fields, and one of each version of an A/B test. Only that it was sent is kept. */
 export async function sendTest(campaignId: string, to: string): Promise<SendResult> {
   const active = await getActiveProvider();
-  if (!active) return { ok: false, permanent: true, error: NO_PROVIDER };
   const c = await mustGet(campaignId);
+  if (!active) return keepTest(c.id, to, null, { ok: false, permanent: true, error: NO_PROVIDER });
   const b = c.abTest?.subjectB.trim() && c.channel === "email" ? versionB(c) : null;
-  const first = await sendSample(active, c, to, b ? "Test A" : "Test");
-  return b && first.ok ? sendSample(active, b, to, "Test B") : first;
+  const first = await keepTest(c.id, to, b ? "a" : null, await sendSample(active, c, to, b ? "Test A" : "Test"));
+  return b && first.ok ? keepTest(c.id, to, "b", await sendSample(active, b, to, "Test B")) : first;
+}
+
+async function keepTest<R extends { ok: boolean; error?: string }>(campaignId: string, sentTo: string, variant: "a" | "b" | null, r: R): Promise<R> {
+  await db.insert(testSends).values({ campaignId, sentTo, variant, ok: r.ok, error: r.ok ? null : (r.error ?? null) });
+  return r;
 }
 
 /** The campaign as people who get B see it. */
@@ -278,7 +292,7 @@ export async function sendTextTest(campaignId: string, raw: string): Promise<{ o
   if (!creds) return { ok: false, error: m("Connect Twilio in Settings first.") };
   if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
   const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT }, "none");
-  const r = await sendText(creds, c.channel, to, `[Test] ${body}`);
+  const r = await keepTest(c.id, to, null, await sendText(creds, c.channel, to, `[Test] ${body}`));
   return r.ok ? { ok: true, to } : { ok: false, error: r.error };
 }
 

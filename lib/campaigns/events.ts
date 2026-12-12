@@ -1,8 +1,9 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNotNull, sql } from "drizzle-orm";
 import { withIdentity } from "@/lib/site/events";
 import { db } from "@/db";
 import { getConnection, noteState } from "@/lib/connectors/store";
-import { events, links, sends } from "@/db/schema";
+import { campaigns, contacts, events, links, sends } from "@/db/schema";
+import { tracking, withUtm } from "@/lib/tracking";
 import { setStatus } from "@/lib/contacts/service";
 import { addSuppression } from "@/lib/contacts/suppression";
 
@@ -13,6 +14,9 @@ async function findSend(sendId: string) {
   const [row] = await db.select().from(sends).where(eq(sends.id, sendId));
   return row ?? null;
 }
+
+/** They are reading again: campaigns reach them from now on. */
+const wake = (contactId: string | null) => (contactId ? db.update(contacts).set({ quietAt: null }).where(and(eq(contacts.id, contactId), isNotNull(contacts.quietAt))) : null);
 
 /** Mail services load images by themselves, often within a second or two. Nobody has read the email by then. */
 const AUTOMATIC_MS = 10_000;
@@ -32,6 +36,7 @@ export async function recordOpen(sendId: string, agent?: string | null): Promise
   await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: automatic ? "auto_open" : "open", meta: agent ? { agent: agent.slice(0, 300) } : {} });
   if (automatic) return true;
   await db.update(sends).set({ firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` }).where(eq(sends.id, sendId));
+  await wake(send.contactId);
   return true;
 }
 
@@ -39,16 +44,18 @@ export async function recordOpen(sendId: string, agent?: string | null): Promise
 export async function recordClick(sendId: string, linkId: string): Promise<string | null> {
   const send = await findSend(sendId);
   if (!send || !isUuid(linkId)) return null;
-  const [link] = await db.select().from(links).where(and(eq(links.id, linkId), eq(links.campaignId, send.campaignId)));
+  const [link] = await db.select({ url: links.url, campaign: campaigns.name }).from(links).innerJoin(campaigns, eq(campaigns.id, links.campaignId)).where(and(eq(links.id, linkId), eq(links.campaignId, send.campaignId)));
   if (!link) return null;
   // The address was stored as written in the HTML, where "&" appears as "&amp;".
-  const url = link.url.replace(/&amp;/g, "&");
-  if (!/^https?:\/\//i.test(url)) return null;
+  const written = link.url.replace(/&amp;/g, "&");
+  if (!/^https?:\/\//i.test(written)) return null;
+  const url = withUtm(written, link.campaign, await tracking());
   await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: "click", linkId });
   await db
     .update(sends)
     .set({ firstClickedAt: sql`coalesce(${sends.firstClickedAt}, now())`, firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` })
     .where(eq(sends.id, sendId));
+  await wake(send.contactId);
   // On the shop's own site the script can then tell who is visiting. Other sites get the link untouched.
   return send.contactId ? withIdentity(url, send.contactId) : url;
 }

@@ -29,6 +29,7 @@ const KINDS: [Condition["type"], string, () => Condition][] = [
   ["viewed_product", m("Viewed a product"), () => ({ type: "viewed_product", op: "has", text: "", days: 30 })],
   ["email", m("Email activity"), () => ({ type: "email", op: "opened", days: 30 })],
   ["added", m("Added"), () => ({ type: "added", op: "within", days: 30 })],
+  ["quiet", m("Stopped reading"), () => ({ type: "quiet", op: "is" })],
   ["churn_risk", m("Risk of losing them"), () => ({ type: "churn_risk", risk: "high" })],
   ["customer_group", m("Customer group"), () => ({ type: "customer_group", group: "champions" })],
   ["next_order", m("Next order expected"), () => ({ type: "next_order", days: 14 })],
@@ -168,6 +169,7 @@ function ConditionRow({ c, onChange, onRemove, fields, products }: { c: Conditio
           <Days days={c.days} onChange={(days) => onChange({ ...c, days: days ?? 30 })} />
         </>
       )}
+      {c.type === "quiet" && pick(t("Rule"), c.op, [["is", t("yes")], ["is_not", t("no")]], (op) => onChange({ ...c, op }))}
       {c.type === "added" && (
         <>
           {pick(t("Rule"), c.op, [["within", t("in the last")], ["before", t("more than")]], (op) => onChange({ ...c, op }))}

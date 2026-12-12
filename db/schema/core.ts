@@ -88,6 +88,10 @@ export const contacts = pgTable("contacts", {
   /** When the person agreed to SMS. Empty means they did not, or took it back. */
   smsConsentAt: ts("sms_consent_at"),
   whatsappConsentAt: ts("whatsapp_consent_at"),
+  /** Set when the person stopped reading (the owner's rule, lib/contacts/quiet.ts): campaigns leave them out, flows do not. Any sign of life clears it. */
+  quietAt: ts("quiet_at"),
+  /** The last visit to the owner's site among the activity already cleaned up (lib/site/events.ts). Newer visits are in site_events. */
+  lastVisitAt: ts("last_visit_at"),
   confirmSentAt: ts("confirm_sent_at"),
   /** Set by a website signup that needs a confirmation email; the worker sends it and clears this. */
   confirmWantedAt: ts("confirm_wanted_at"),
@@ -310,6 +314,23 @@ export const sends = pgTable(
   ],
 );
 
+/** Tests people sent themselves from the editor. */
+export const testSends = pgTable(
+  "test_sends",
+  {
+    id: id(),
+    campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+    /** An email address, or a phone number for a text. */
+    sentTo: text("sent_to").notNull(),
+    /** a or b for a campaign with an A/B test */
+    variant: text("variant"),
+    ok: boolean("ok").notNull(),
+    error: text("error"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("test_sends_campaign").on(t.campaignId, t.createdAt)],
+);
+
 export const links = pgTable(
   "links",
   {
@@ -383,6 +404,17 @@ export const formPrizes = pgTable(
     label: text("label").notNull(),
     code: text("code"),
     createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.contactId] })],
+);
+
+/** When somebody first signed up through a form, kept once the activity it was in is cleaned up (lib/site/events.ts). */
+export const formSignups = pgTable(
+  "form_signups",
+  {
+    formId: uuid("form_id").notNull().references(() => forms.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    at: ts("at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.formId, t.contactId] })],
 );
@@ -500,11 +532,15 @@ export const orders = pgTable(
     currency: text("currency").notNull(),
     placedAt: timestamp("placed_at", { withTimezone: true }).notNull(),
     items: jsonb("items").$type<OrderItem[]>().notNull().default([]),
-    /** The campaign that earned this order: the contact clicked in it at most 5 days before ordering. */
+    /** The campaign that earned this order: the contact clicked in it in the days before ordering (lib/shop/link.ts). */
     campaignId: uuid("campaign_id").references(() => campaigns.id, { onDelete: "set null" }),
+    /** The very email that earned it. */
+    sendId: uuid("send_id").references(() => sends.id, { onDelete: "set null" }),
+    /** click or open */
+    creditedBy: text("credited_by"),
     createdAt: createdAt(),
   },
-  (t) => [index("orders_contact").on(t.contactId, t.placedAt), index("orders_email").on(t.email), index("orders_placed").on(t.placedAt), index("orders_campaign").on(t.campaignId)],
+  (t) => [index("orders_contact").on(t.contactId, t.placedAt), index("orders_email").on(t.email), index("orders_placed").on(t.placedAt), index("orders_campaign").on(t.campaignId), index("orders_send").on(t.sendId)],
 );
 
 /** What we expect of a customer, worked out from their paid orders. One row per contact who bought. */
