@@ -1,5 +1,6 @@
 // The figures on Home. Days are UTC. Money is paid orders in the shop's currency;
 // "earned" means credited to an email: the buyer clicked in it at most 5 days before ordering.
+import { sunset } from "@/lib/contacts/quiet";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { getShop } from "@/lib/shop/connection";
@@ -224,7 +225,7 @@ export async function suggestions(): Promise<Suggestion[]> {
     out.push({ key: "cart", title: t("Remind people about their cart"), body: t("Your shop is connected, but no live flow writes to people who leave items in their cart."), href: "/flows", action: t("Open Flows") });
   if (lost > 0 && !live.has("no_order"))
     out.push({ key: "winback", title: t("Win back {n, plural, one {1 customer} other {{count} customers}} who are probably lost", { n: lost, count: f.number(lost) }), body: t("Since their last order, three times their usual gap between orders has passed. A flow that starts when someone has not ordered can write to them."), href: "/flows", action: t("Open Flows") });
-  if (sleeping > 0)
-    out.push({ key: "sleepers", title: t("Stop writing to {n, plural, one {1 person} other {{count} people}} who never open", { n: sleeping, count: f.number(sleeping) }), body: t("They got 3 or more emails in the last 120 days and opened none. Mailing them makes mail providers trust your other emails less."), href: "/audience?tab=filters", action: t("Make a saved filter") });
+  if (sleeping > 0 && !(await sunset()).months)
+    out.push({ key: "sleepers", title: t("Stop writing to {n, plural, one {1 person} other {{count} people}} who never open", { n: sleeping, count: f.number(sleeping) }), body: t("They got 3 or more emails in the last 120 days and opened none. Mailing them makes mail providers trust your other emails less."), href: "/settings#quiet", action: t("Leave them out") });
   return out.slice(0, 3);
 }

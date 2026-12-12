@@ -123,7 +123,7 @@ describe("tracking and unsubscribe", () => {
     const token = signToken({ k: "c", s: send.id, l: link.id });
     const r = await clickRoute(req(`/t/c/${token}`), ctx(token));
     expect(r.status).toBe(302);
-    expect(r.headers.get("location")).toBe("https://shop.example.com/teas?a=1&b=2");
+    expect(r.headers.get("location")).toBe("https://shop.example.com/teas?a=1&b=2&utm_source=inboxmill&utm_medium=email&utm_campaign=c");
     const row = await sendRow(send.id);
     expect(row.firstClickedAt).toBeInstanceOf(Date);
     expect(row.firstOpenedAt).toBeInstanceOf(Date);

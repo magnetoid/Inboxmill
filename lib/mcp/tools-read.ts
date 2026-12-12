@@ -31,15 +31,19 @@ import { describeSendTime } from "@/lib/campaigns/timing-types";
 import { getActiveProviderRow } from "@/lib/providers";
 import { listDomains } from "@/lib/domains/service";
 import { idArg, PAGE_SIZE, pageArg, tool, ToolError } from "./tool";
+import { brokenLinks, findingText, preflight } from "@/lib/campaigns/preflight";
+import { deliveryByProvider } from "@/lib/campaigns/delivery";
+import { makeT } from "@/lib/i18n/translate";
 import { getPrediction } from "@/lib/predictions/compute";
 
+const EN = makeT("en", {});
 const FILTER_HELP =
   'A filter: { "version": 1, "match": "all" | "any", "conditions": [ ... ] }. A condition is { "type": "tag", "op": "has" | "has_not", "tag": "vip" }, ' +
   '{ "type": "field", "field": "country", "op": "equals" | "not_equals" | "contains", "value": "IE" }, { "type": "field", "field": "country", "op": "is_set" | "is_not_set" }, or another filter. ' +
   'About what people did ("days" means in the last N days; optional where marked ?): { "type": "orders", "op": "at_least" | "at_most" | "exactly", "count": 2, "days"?: 90 }, ' +
   '{ "type": "spent", "op": "at_least" | "at_most", "amount": 100, "days"?: 365 } in the shop\'s currency, { "type": "bought", "op": "has" | "has_not", "product": "<product id from list_products>", "days"?: 30 }, ' +
   '{ "type": "visited", "op": "has" | "has_not", "days": 30 }, { "type": "viewed_product", "op": "has" | "has_not", "text": "sencha", "days": 30 }, ' +
-  '{ "type": "email", "op": "opened" | "clicked" | "not_opened", "days": 30 }, { "type": "added", "op": "within" | "before", "days": 7 }, { "type": "customer_group", "group": "champions" | "loyal" | "promising" | "new" | "at_risk" | "lost" } (worked out each night from how recently, how often and for how much people bought). Only paid orders count.';
+  '{ "type": "email", "op": "opened" | "clicked" | "not_opened", "days": 30 }, { "type": "added", "op": "within" | "before", "days": 7 }, { "type": "quiet", "op": "is" | "is_not" } (people who stopped reading; campaigns leave them out unless the filter asks for them), { "type": "customer_group", "group": "champions" | "loyal" | "promising" | "new" | "at_risk" | "lost" } (worked out each night from how recently, how often and for how much people bought). Only paid orders count.';
 export const filterArg = z.unknown().describe(FILTER_HELP);
 
 export function readFilter(raw: unknown): Filter {
@@ -290,9 +294,31 @@ export const readTools = [
     },
   }),
   tool({
+    name: "check_campaign",
+    title: "Check a campaign before sending",
+    description: "What stops an email campaign from being sent, and what is worth fixing first: the address under the email, preview text, pictures without a description, size, whether a test was sent, warm-up, and links that lead nowhere. Takes a few seconds, because it asks the linked websites.",
+    access: "read",
+    input: { campaign_id: idArg("campaign") },
+    summary: (a) => a.campaign_id,
+    async run(a) {
+      const c = await mustGetCampaign(a.campaign_id);
+      const [findings, broken] = await Promise.all([preflight(c), brokenLinks(c)]);
+      return { can_be_sent: !findings.some((f) => f.level === "stop"), findings: findings.map((f) => ({ level: f.level === "stop" ? "must fix" : "worth a look", what: findingText(EN, f) })), broken_links: broken };
+    },
+  }),
+  tool({
+    name: "get_delivery_report",
+    title: "Delivery report",
+    description: "How Gmail, Outlook, Yahoo, Apple and other mail services treated the owner's emails: sent, bounced, reported as spam, opened, clicked, with warnings. Numbers only, no addresses.",
+    access: "read",
+    input: { days: z.union([z.literal(30), z.literal(90)]).default(30) },
+    summary: (a) => `${a.days} days`,
+    run: async (a) => deliveryByProvider(a.days ?? 30),
+  }),
+  tool({
     name: "get_shop_overview",
     title: "Shop overview",
-    description: "Whether a shop is connected, and its numbers for the last 30 days: paid orders, revenue, and how much of both came within 5 days after a click in a campaign.",
+    description: "Whether a shop is connected, and its numbers for the last 30 days: paid orders, revenue, and how much of both was credited to an email (by default an order within 5 days after a click).",
     access: "read",
     input: {},
     summary: () => "",

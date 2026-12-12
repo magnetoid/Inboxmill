@@ -93,7 +93,7 @@ export async function removeFilter(id: string) {
 /** How many people a filter keeps. With a campaign's topic or channel, counted the way that campaign will send. */
 export async function previewCount(filter: unknown, campaign?: { topicId?: string | null; channel?: string; resendOf?: string | null }): Promise<number> {
   await requireUser("view");
-  if (campaign && (campaign.topicId || campaign.resendOf || (campaign.channel && campaign.channel !== "email")))
+  if (campaign)
     return countCampaignRecipients({ filter: filter === null ? null : parseFilter(filter), topicId: campaign.topicId ?? null, channel: campaign.channel, resendOf: campaign.resendOf });
   return countRecipients(filter === null ? null : parseFilter(filter));
 }

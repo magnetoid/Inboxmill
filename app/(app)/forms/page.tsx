@@ -6,6 +6,8 @@ import { formStats, siteSeen } from "@/lib/site/events";
 import { listSites } from "@/lib/site/sites";
 import { listForms } from "@/lib/site/forms";
 import { InstallButton, KIND_LABEL, NewFormButton } from "./forms-client";
+import { getShop } from "@/lib/shop/connection";
+import { formRevenue } from "@/lib/shop/stats";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { titled } from "@/lib/page-title";
@@ -21,6 +23,8 @@ export default async function Forms() {
   const fmt = await getFormat();
   const int = (n: number) => fmt.number(n);
   const [forms, stats, seen, sites] = await Promise.all([listForms(), formStats(), siteSeen(true), listSites()]);
+  const shop = await getShop();
+  const earned = shop ? await formRevenue(forms.map((x) => x.id)) : null;
   return (
     <>
       <PageHeader
@@ -49,6 +53,7 @@ export default async function Forms() {
                   <th className={`${th} text-right`}>{t("Shown")}</th>
                   <th className={`${th} text-right`}>{t("Signups")}</th>
                   <th className={`${th} text-right`}>{t("Signup rate")}</th>
+                  {earned && <th className={`${th} text-right`} title={t("What people ordered after they signed up here")}>{t("Sales since")}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -64,6 +69,7 @@ export default async function Forms() {
                       <td className={`${td} num text-right`}>{s.views ? int(s.views) : "–"}</td>
                       <td className={`${td} num text-right`}>{s.signups ? int(s.signups) : "–"}</td>
                       <td className={`${td} num text-right font-medium`}>{s.views ? fmt.percent(s.signups / s.views, 1) : "–"}</td>
+                      {earned && <td className={`${td} num text-right font-medium`}>{earned.has(f.id) ? fmt.money(earned.get(f.id)!.revenueCents, shop!.currency) : "–"}</td>}
                     </tr>
                   );
                 })}

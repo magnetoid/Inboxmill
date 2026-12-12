@@ -72,6 +72,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
           contact={{ id: c.id, email: c.email, firstName: c.firstName ?? "", lastName: c.lastName ?? "", tags: c.tags, status: c.status, fields: c.fields }}
         />
       </Panel>
+      {c.quietAt && <p className="mt-3 text-[13px] text-muted">{t("Stopped reading your emails, so campaigns leave them out. Any open, click, order or visit changes that.")}</p>}
       {c.status === "pending" && <p className="mt-3 text-[13px] text-muted">{t("This person signed up on your site and has not pressed the button in the confirmation email yet. They get no campaigns until they do.")}</p>}
       <Panel title={t("Other channels")} className="mt-5" flush>
         <ContactChannels contact={{ id: c.id, phone: c.phone, sms: c.smsConsentAt?.toISOString() ?? null, whatsapp: c.whatsappConsentAt?.toISOString() ?? null, browsers }} />

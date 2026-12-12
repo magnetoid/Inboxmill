@@ -21,6 +21,8 @@ import { blocksOfB, campaignHtml, getCampaign, type CampaignStatus } from "@/lib
 import { campaignRevenue } from "@/lib/shop/stats";
 import { getShop } from "@/lib/shop/connection";
 import { describeCoupon } from "@/lib/campaigns/coupons";
+import { usual } from "@/lib/campaigns/delivery";
+import { findingText, preflight } from "@/lib/campaigns/preflight";
 import { campaignStats, clicksBySide, funnel, linkStats, listRecipients, OUTCOMES, type Outcome } from "@/lib/campaigns/stats";
 import { MillStream } from "@/components/charts";
 import { HoldoutPanel } from "@/components/holdout";
@@ -90,6 +92,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
     const filter = c.filter == null ? null : parseFilter(c.filter);
     const [now, keys, html, words, topics] = await Promise.all([countCampaignRecipients(c), listKeys(), campaignHtml(c), campaignWords(c), listTopics()]);
     const rules = await sendingRules();
+    const findings = await preflight(c);
     const limited = rules.limitHours && !c.ignoreLimit && c.channel === "email" ? await countLimited(c, rules.limitHours) : 0;
     const other = blocksOfB(c);
     const otherHtml = other ? await campaignHtml({ ...c, blocks: other, previewText: c.abTest?.previewTextB || c.previewText }) : null;
@@ -233,6 +236,13 @@ export default async function CampaignReport({ params, searchParams }: { params:
               </ul>
             </div>
           )}
+          {findings.length > 0 && (
+            <ul className="mt-3 list-disc space-y-1 rounded-xl border border-wheat bg-wheat-soft py-3 pl-8 pr-4 text-[13px]">
+              {findings.map((x) => (
+                <li key={x.id} className={x.level === "stop" ? "font-semibold text-stamp" : ""}>{findingText(t, x)}</li>
+              ))}
+            </ul>
+          )}
           <p className="mt-3 text-[13px] text-muted">{t("Nothing is sent and nothing can be changed until you decide. The people are fixed the moment you approve.")}</p>
           <div className="mt-4">
             <ApprovalButtons id={id} seen={{ requestedAt: c.requestedAt?.toISOString() ?? "", recipients: now }} people={people} later={c.requestedSendAt ? dateTime(c.requestedSendAt) : null} timePassed={timePassed} />
@@ -274,6 +284,9 @@ export default async function CampaignReport({ params, searchParams }: { params:
   const email = c.channel === "email" && (!live || !!c.flowId);
   const steps = email && s.sent > 0 ? await funnel({ campaignId: id }) : null;
   const maps = email && s.sent > 0 && linksClicked.length > 0 ? await clickMaps(c, linksClicked.map((l) => l.url)) : [];
+  const often = email && s.delivered > 0 ? await usual(id) : null;
+  /** The share, and what it was on average in the campaigns before. */
+  const beside = (share: string, before: number | undefined) => (before === undefined ? share : t("{share}, usually {usual}", { share, usual: f.percent(before) }));
   const revenue = earned.get(id) ?? { orders: 0, revenueCents: 0 };
   const [label, tone] = statusLabel[c.status];
   const done = s.recipients - s.queued;
@@ -334,15 +347,15 @@ export default async function CampaignReport({ params, searchParams }: { params:
             <div className="grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4 xl:grid-cols-7">
               <Stat label={t("Recipients")} value={int(s.recipients)} note={s.skipped ? t("{n, number} skipped", { n: s.skipped }) : undefined} />
               <Stat label={t("Delivered")} value={int(s.delivered)} note={t("{percent} of sent", { percent: pct(s.delivered, s.sent) })} />
-              <Stat label={t("Opened")} value={int(s.opened)} note={t("{percent} of delivered", { percent: pct(s.opened, s.delivered) })} />
-              <Stat label={t("Clicked")} value={int(s.clicked)} note={t("{percent} of delivered", { percent: pct(s.clicked, s.delivered) })} />
-              <Stat label={t("Bounced")} value={int(s.bounced)} note={pct(s.bounced, s.sent)} />
-              <Stat label={t("Unsubscribed")} value={int(s.unsubscribed)} note={pct(s.unsubscribed, s.delivered)} />
+              <Stat label={t("Opened")} value={int(s.opened)} note={beside(t("{percent} of delivered", { percent: pct(s.opened, s.delivered) }), often?.opened)} />
+              <Stat label={t("Clicked")} value={int(s.clicked)} note={beside(t("{percent} of delivered", { percent: pct(s.clicked, s.delivered) }), often?.clicked)} />
+              <Stat label={t("Bounced")} value={int(s.bounced)} note={beside(pct(s.bounced, s.sent), often?.bounced)} />
+              <Stat label={t("Unsubscribed")} value={int(s.unsubscribed)} note={beside(pct(s.unsubscribed, s.delivered), often?.unsubscribed)} />
               <Stat label={t("Failed")} value={int(s.failed)} note={s.failed ? t("See the list below") : undefined} />
             </div>
             {(shop || revenue.orders > 0) && (
               <p className="mt-5 border-t border-line pt-3 text-[13.5px]">
-                {t.rich("<b>{amount}</b> from <b>{n, plural, one {# order} other {# orders}}</b><muted> placed within 5 days after a click in this campaign.</muted>", {
+                {t.rich("<b>{amount}</b> from <b>{n, plural, one {# order} other {# orders}}</b><muted> credited to this campaign.</muted>", {
                   amount: f.money(revenue.revenueCents, shop?.currency ?? "EUR"),
                   n: revenue.orders,
                   b: (x) => <span className="font-semibold">{x}</span>,
@@ -350,7 +363,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
                 })}
               </p>
             )}
-            <p className="mt-5 border-t border-line pt-3 text-xs text-muted">{t("Opens include automatic opens by some mail apps.")}</p>
+            <p className="mt-5 border-t border-line pt-3 text-xs text-muted">{t("Opens include automatic opens by some mail apps.")}{often && <> {t("“Usually” is the average of the {n} campaigns you sent before this one.", { n: often.campaigns })}</>}</p>
           </Panel>
 
           {steps && (

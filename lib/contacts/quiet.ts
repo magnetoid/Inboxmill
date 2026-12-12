@@ -27,13 +27,14 @@ const alive = (since: SQL) => sql`(
 /** Subscribed, written to often enough, for long enough, and not a sign of life in all that time. */
 const silent = (months: number) => {
   const since = sql`(now() - make_interval(months => ${months}))`;
-  return sql`contacts.status = 'subscribed' and contacts.quiet_at is null and contacts.created_at < ${since}
+  return sql`contacts.status = 'subscribed' and contacts.created_at < ${since}
     and coalesce(contacts.status_changed_at, contacts.created_at) < ${since}
     and exists (select 1 from sends s join campaigns c on c.id = s.campaign_id where s.contact_id = contacts.id and c.channel = 'email' and s.status = 'sent' and s.sent_at < ${since})
     and (select count(*) from sends s join campaigns c on c.id = s.campaign_id where s.contact_id = contacts.id and c.channel = 'email' and s.status = 'sent' and s.sent_at > ${since}) >= ${MIN_EMAILS}
     and not ${alive(since)}`;
 };
 
+/** Those already left out count too. */
 export async function countWouldBeQuiet(months: number): Promise<number> {
   const r = await db.execute<{ n: number }>(sql`select count(*)::int as n from contacts where ${silent(months)}`);
   return r.rows[0].n;
@@ -49,7 +50,7 @@ export async function sweepQuiet(): Promise<number> {
   const { months } = await sunset();
   if (!months) return 0;
   await wakePeople();
-  return (await db.execute(sql`update contacts set quiet_at = now() where ${silent(months)}`)).rowCount ?? 0;
+  return (await db.execute(sql`update contacts set quiet_at = now() where contacts.quiet_at is null and ${silent(months)}`)).rowCount ?? 0;
 }
 
 /** Whoever showed a sign of life since they went quiet gets campaigns again. */

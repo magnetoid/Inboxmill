@@ -100,7 +100,7 @@ describe("Twilio", () => {
     expect(await getTextSettings()).not.toHaveProperty("authToken");
     await removeTextSettings();
     expect(await textCredentials()).toBeNull();
-    expect(await db.select().from(settings)).toEqual([]);
+    expect((await db.select().from(settings)).map((s) => s.key)).toEqual(["brand"]);
   });
 });
 

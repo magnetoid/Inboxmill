@@ -5,6 +5,8 @@ import { listFlows } from "@/lib/flows/service";
 import { allSteps, describeTrigger, type FlowStatus, type Step } from "@/lib/flows/types";
 import { listFieldNames, listTagNames } from "@/lib/contacts/service";
 import { NewFlowButton } from "./flows-client";
+import { getShop } from "@/lib/shop/connection";
+import { flowRevenue } from "@/lib/shop/stats";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m, type T } from "@/lib/i18n/translate";
 import { titled } from "@/lib/page-title";
@@ -31,7 +33,8 @@ export default async function Flows() {
   const t = await getT();
   const f = await getFormat();
   const int = (n: number) => f.number(n);
-  const [flows, tags, fields] = await Promise.all([listFlows(), listTagNames(), listFieldNames()]);
+  const [flows, tags, fields, shop] = await Promise.all([listFlows(), listTagNames(), listFieldNames(), getShop()]);
+  const earned = shop ? await flowRevenue(flows.map((x) => x.id)) : null;
   return (
     <>
       <PageHeader title={t("Flows")} lead={t("Messages that send themselves when a shopper does something: subscribes, gets a tag, orders, leaves a cart, or stops ordering.")} actions={<NewFlowButton tags={tags} fields={fields} />} />
@@ -47,6 +50,7 @@ export default async function Flows() {
                   <th className={`${th} text-right`}>{t("In it now")}</th>
                   <th className={`${th} text-right`}>{t("Finished")}</th>
                   <th className={`${th} text-right`}>{t("Left early")}</th>
+                  {earned && <th className={`${th} text-right`}>{t("Sales")}</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -63,6 +67,7 @@ export default async function Flows() {
                     <td className={`${td} num text-right`}>{int(fl.waiting)}</td>
                     <td className={`${td} num text-right`}>{int(fl.done)}</td>
                     <td className={`${td} num text-right`}>{int(fl.left)}</td>
+                    {earned && <td className={`${td} num text-right font-medium`}>{earned.has(fl.id) ? f.money(earned.get(fl.id)!.revenueCents, shop!.currency) : "–"}</td>}
                   </tr>
                 ))}
               </tbody>

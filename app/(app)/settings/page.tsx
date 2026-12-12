@@ -22,6 +22,10 @@ import { KIND_LABEL, listRequests } from "@/lib/mcp/connection-requests";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { getTextSettings, quietZone } from "@/lib/channels/settings";
 import { sendingRules, warmupToday } from "@/lib/campaigns/timing";
+import { tracking } from "@/lib/tracking";
+import { quietCount, sunset } from "@/lib/contacts/quiet";
+import { MeasuringPanel } from "./measuring-panel";
+import { QuietPanel } from "./quiet-panel";
 import { SendingPanel } from "./sending-panel";
 import { pushCounts } from "@/lib/channels/push";
 import { pushWorkerLine } from "@/lib/site/push-worker";
@@ -148,7 +152,7 @@ export default async function Settings() {
   const domains: DomainRow[] = (await listDomains()).map((d) => ({ id: d.id, name: d.name, selector: d.dkimSelector, status: d.status, report: d.report, checkedAt: d.checkedAt?.toISOString() ?? null }));
   const shop = await shopOverview();
   const [text, push, timeZone] = await Promise.all([getTextSettings(), pushCounts(), quietZone()]);
-  const [rules, warmup] = await Promise.all([sendingRules(), warmupToday()]);
+  const [rules, warmup, measuring, quietRule, quietNow] = await Promise.all([sendingRules(), warmupToday(), tracking(), sunset(), quietCount()]);
   const janus = await getJanusSettings();
   const [seen, sites] = await Promise.all([siteSeen(true), listSites()]);
   const webhooks: WebhookRow[] = (await listEndpoints()).map((w) => ({ id: w.id, url: w.url, events: w.events, status: w.status, lastSuccessAt: w.lastSuccessAt?.toISOString() ?? null, lastFailureAt: w.lastFailureAt?.toISOString() ?? null, lastError: w.lastError }));
@@ -179,6 +183,14 @@ export default async function Settings() {
 
       <Panel id="sending" title={t("Sending rules")} className="mb-5" flush>
         <SendingPanel view={{ limitHours: rules.limitHours, warmup }} />
+      </Panel>
+
+      <Panel id="quiet" title={t("People who stopped reading")} aside={quietRule.months ? <Badge tone="leaf">{t("Left out")}</Badge> : undefined} className="mb-5" flush>
+        <QuietPanel months={quietRule.months} quietNow={quietNow} />
+      </Panel>
+
+      <Panel id="measuring" title={t("Links and sales")} className="mb-5" flush>
+        <MeasuringPanel view={measuring} />
       </Panel>
 
       <Panel id="shop" title={t("Shop")} aside={shop.connected ? shop.lastError ? <Badge tone="wheat">{t("Needs a look")}</Badge> : <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="grey">{t("Not connected")}</Badge>} className="mb-5" flush>

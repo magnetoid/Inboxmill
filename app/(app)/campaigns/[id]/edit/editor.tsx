@@ -15,7 +15,8 @@ import type { Filter } from "@/lib/contacts/filter-types";
 import { emptyFilter } from "@/lib/contacts/filter-types";
 import { FilterBuilder } from "@/components/filter-builder";
 import { previewCount } from "@/app/(app)/audience/actions";
-import { saveDraftAction, sendInfoAction, sendTestAction, startCampaignAction, type DraftPatch } from "../../actions";
+import { findingText } from "@/lib/campaigns/preflight-types";
+import { brokenLinksAction, checkAction, type CheckView, saveDraftAction, sendInfoAction, sendTestAction, startCampaignAction, type DraftPatch } from "../../actions";
 import { resolveTheme, type Brand, type ThemePatch } from "@/lib/email/theme";
 import type { AbTest, CouponSettings } from "@/db/schema";
 import type { SendTime } from "@/lib/campaigns/timing-types";
@@ -530,6 +531,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                 )}
                 <CheckRow ok={!contentProblem} label={isText ? t("Message") : t("Content")} value={contentProblem ?? (isText ? t("{chars, plural, one {# character} other {# characters}}, {parts, plural, one {# part} other {# parts}}", { chars: d.text.length, parts: segments(d.text) }) : d.mode === "html" ? t("Your own HTML") : t("{n, plural, one {# block} other {# blocks}}", { n: d.blocks.length }))} onChange={() => go(2)} />
               </ul>
+              {!isText && status !== "dirty" && status !== "saving" && <MoreChecks key={JSON.stringify(test)} id={d.id} />}
               <div className="mt-4 space-y-2 border-t border-line pt-4">
                 <label className="block">
                   <span className="mb-1 block text-[13px] font-medium">{t("Send a test to")}</span>
@@ -777,6 +779,60 @@ function AbFields({ value, onChange, track, blocks }: { value: AbTest | null; /*
   );
 }
 
+/** What only the server can see: the address under the email, its size, links that lead nowhere, and the tests sent so far. */
+function MoreChecks({ id }: { id: string }) {
+  const t = useT();
+  const f = useFormat();
+  const [view, setView] = useState<CheckView | null>(null);
+  const [broken, setBroken] = useState<string[]>([]);
+  useEffect(() => {
+    let stale = false;
+    checkAction(id).then((v) => !stale && setView(v), () => {});
+    brokenLinksAction(id).then((v) => !stale && setBroken(v), () => {});
+    return () => {
+      stale = true;
+    };
+  }, [id]);
+  if (!view) return null;
+  const rows = [
+    ...view.findings.map((x) => ({ key: x.id as string, stop: x.level === "stop", text: findingText(t, x) as React.ReactNode })),
+    ...broken.map((u) => ({ key: u, stop: false, text: t("This link leads nowhere: {url}", { url: u }) as React.ReactNode })),
+  ];
+  return (
+    <>
+      {rows.length > 0 && (
+        <ul aria-label={t("Worth a look")} className="mt-3 space-y-3 text-[13px]">
+          {rows.map((x) => (
+            <li key={x.key} className="flex items-start gap-2.5">
+              <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full ${x.stop ? "bg-stamp-soft text-stamp" : "bg-wheat-soft text-[#8a5d0c]"}`} aria-hidden>
+                <AlertTriangle size={12} />
+              </span>
+              <p className={`min-w-0 break-words ${x.stop ? "font-semibold text-stamp" : ""}`}>
+                {x.text}
+                {x.key === "address" && <> <Link href="/settings#brand" className="underline">{t("Open Brand settings")}</Link></>}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {view.tests.length > 0 && (
+        <details className="mt-3 text-[13px]">
+          <summary className="cursor-pointer text-muted">{t("Last test: {when}", { when: f.dateTime(new Date(view.tests[0].at)) })}</summary>
+          <ul className="mt-2 space-y-1 text-xs text-muted">
+            {view.tests.map((x, i) => (
+              <li key={i} className="break-words">
+                {f.dateTime(new Date(x.at))}, {x.to}
+                {x.variant && `, ${x.variant.toUpperCase()}`}
+                {!x.ok && <span className="text-stamp">: {x.error ? t(x.error) : t("Failed")}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
+}
+
 function CheckRow({ ok, label, value, onChange }: { ok: boolean; label: string; value: React.ReactNode; onChange: () => void }) {
   const t = useT();
   return (
@@ -884,7 +940,7 @@ function SendPanel(props: SendPanelProps) {
 function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: SendPanelProps) {
   const t = useT();
   const router = useRouter();
-  const [info, setInfo] = useState<{ recipients: number; from: string | null; text?: boolean; limited?: number } | null>(null);
+  const [info, setInfo] = useState<{ recipients: number; from: string | null; text?: boolean; limited?: number; quiet?: number } | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");
   const [at, setAt] = useState(() => localInput(new Date(Date.now() + 3600_000)));
   const [error, setError] = useState<string | null>(null);
@@ -922,6 +978,7 @@ function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: Send
           <dd className="num font-semibold">
             {t("{n, plural, one {# person} other {# people}}", { n })}
             {held > 0 && <span className="block font-normal text-muted">{t("{n, plural, other {# more are held back to compare with}}", { n: held })}</span>}
+            {!!info.quiet && <span className="block font-normal text-muted">{t("{n, plural, one {# more person is} other {# more people are}} left out because they stopped reading", { n: info.quiet })}</span>}
             {limitHours !== null && !!info.limited && <span className="block font-normal text-muted">{t("{n, plural, other {# of them had another email lately and would be skipped}}", { n: info.limited })}</span>}
           </dd>
           <dt className="text-muted">{t("From")}</dt>
