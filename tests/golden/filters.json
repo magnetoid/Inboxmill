@@ -1,0 +1,604 @@
+[
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": []
+  },
+  "words": "Everyone subscribed",
+  "sql": "true",
+  "params": []
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "field",
+     "field": "email",
+     "op": "contains",
+     "value": "a_b%"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: email contains \"a_b%\"",
+  "sql": "(coalesce(\"contacts\".\"email\", '') ilike $1)",
+  "params": [
+   "%a\\_b\\%%"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "field",
+     "field": "First_Name",
+     "op": "equals",
+     "value": "Ana"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: First_Name is \"Ana\"",
+  "sql": "(lower(coalesce(\"contacts\".\"first_name\", '')) = lower($1))",
+  "params": [
+   "Ana"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "field",
+     "field": "country",
+     "op": "not_equals",
+     "value": "IE"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: country is not \"IE\"",
+  "sql": "(lower(coalesce((\"contacts\".\"fields\" ->> $1), '')) <> lower($2))",
+  "params": [
+   "country",
+   "IE"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "field",
+     "field": "plan",
+     "op": "is_set"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: plan is filled in",
+  "sql": "(coalesce((\"contacts\".\"fields\" ->> $1), '') <> '')",
+  "params": [
+   "plan"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "field",
+     "field": "plan",
+     "op": "is_not_set"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: plan is empty",
+  "sql": "(coalesce((\"contacts\".\"fields\" ->> $1), '') = '')",
+  "params": [
+   "plan"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "tag",
+     "op": "has",
+     "tag": "VIP"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: has the tag \"VIP\"",
+  "sql": "(exists (select 1 from contact_tags ct join tags t on t.id = ct.tag_id where ct.contact_id = \"contacts\".\"id\" and t.name = $1))",
+  "params": [
+   "vip"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "tag",
+     "op": "has_not",
+     "tag": "vip"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: does not have the tag \"vip\"",
+  "sql": "(not exists (select 1 from contact_tags ct join tags t on t.id = ct.tag_id where ct.contact_id = \"contacts\".\"id\" and t.name = $1))",
+  "params": [
+   "vip"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "orders",
+     "op": "at_least",
+     "count": 2
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: placed at least 2 orders",
+  "sql": "((select count(*) from orders o where o.contact_id = \"contacts\".\"id\" and o.status in ($1, $2) ) >= $3)",
+  "params": [
+   "processing",
+   "completed",
+   2
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "orders",
+     "op": "at_most",
+     "count": 0,
+     "days": 90
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: placed no orders in the last 90 days",
+  "sql": "((select count(*) from orders o where o.contact_id = \"contacts\".\"id\" and o.status in ($1, $2) and o.placed_at > now() - make_interval(days => $3)) <= $4)",
+  "params": [
+   "processing",
+   "completed",
+   90,
+   0
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "orders",
+     "op": "exactly",
+     "count": 1,
+     "days": 30
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: placed exactly 1 order in the last 30 days",
+  "sql": "((select count(*) from orders o where o.contact_id = \"contacts\".\"id\" and o.status in ($1, $2) and o.placed_at > now() - make_interval(days => $3)) = $4)",
+  "params": [
+   "processing",
+   "completed",
+   30,
+   1
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "spent",
+     "op": "at_least",
+     "amount": 99.5
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: spent at least 99.5",
+  "sql": "((select coalesce(sum(o.total_cents), 0) from orders o where o.contact_id = \"contacts\".\"id\" and o.status in ($1, $2) and o.currency = coalesce((select currency from shops limit 1), o.currency) ) >= $3)",
+  "params": [
+   "processing",
+   "completed",
+   9950
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "spent",
+     "op": "at_most",
+     "amount": 10,
+     "days": 365
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: spent at most 10 in the last 365 days",
+  "sql": "((select coalesce(sum(o.total_cents), 0) from orders o where o.contact_id = \"contacts\".\"id\" and o.status in ($1, $2) and o.currency = coalesce((select currency from shops limit 1), o.currency) and o.placed_at > now() - make_interval(days => $3)) <= $4)",
+  "params": [
+   "processing",
+   "completed",
+   365,
+   1000
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "bought",
+     "op": "has",
+     "product": "7",
+     "name": "Teapot"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: bought \"Teapot\"",
+  "sql": "(exists (select 1 from orders o, jsonb_array_elements(o.items) i where o.contact_id = \"contacts\".\"id\" and o.status in ($1, $2) and i ->> 'productId' = $3 ))",
+  "params": [
+   "processing",
+   "completed",
+   "7"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "bought",
+     "op": "has_not",
+     "product": "7",
+     "days": 60
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: did not buy product 7 in the last 60 days",
+  "sql": "(not exists (select 1 from orders o, jsonb_array_elements(o.items) i where o.contact_id = \"contacts\".\"id\" and o.status in ($1, $2) and i ->> 'productId' = $3 and o.placed_at > now() - make_interval(days => $4)))",
+  "params": [
+   "processing",
+   "completed",
+   "7",
+   60
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "visited",
+     "op": "has",
+     "days": 7
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: visited your site in the last 7 days",
+  "sql": "(exists (select 1 from site_events se where se.contact_id = \"contacts\".\"id\" and se.created_at > now() - make_interval(days => $1)))",
+  "params": [
+   7
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "visited",
+     "op": "has_not",
+     "days": 30
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: did not visit your site in the last 30 days",
+  "sql": "(not exists (select 1 from site_events se where se.contact_id = \"contacts\".\"id\" and se.created_at > now() - make_interval(days => $1)))",
+  "params": [
+   30
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "viewed_product",
+     "op": "has",
+     "text": "sencha",
+     "days": 14
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: viewed a product with \"sencha\" in its name in the last 14 days",
+  "sql": "(exists (select 1 from site_events se where se.contact_id = \"contacts\".\"id\" and se.kind = 'product_view' and se.product ->> 'name' ilike $1 and se.created_at > now() - make_interval(days => $2)))",
+  "params": [
+   "%sencha%",
+   14
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "viewed_product",
+     "op": "has_not",
+     "text": "sencha",
+     "days": 14
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: did not view a product with \"sencha\" in its name in the last 14 days",
+  "sql": "(not exists (select 1 from site_events se where se.contact_id = \"contacts\".\"id\" and se.kind = 'product_view' and se.product ->> 'name' ilike $1 and se.created_at > now() - make_interval(days => $2)))",
+  "params": [
+   "%sencha%",
+   14
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "email",
+     "op": "opened",
+     "days": 30
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: opened an email in the last 30 days",
+  "sql": "(exists (select 1 from events e join sends s on s.id = e.send_id where s.contact_id = \"contacts\".\"id\" and e.kind in ('open', 'click') and e.created_at > now() - make_interval(days => $1)))",
+  "params": [
+   30
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "email",
+     "op": "clicked",
+     "days": 30
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: clicked in an email in the last 30 days",
+  "sql": "(exists (select 1 from events e join sends s on s.id = e.send_id where s.contact_id = \"contacts\".\"id\" and e.kind in ('click') and e.created_at > now() - make_interval(days => $1)))",
+  "params": [
+   30
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "email",
+     "op": "not_opened",
+     "days": 30
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: opened no email in the last 30 days",
+  "sql": "(not exists (select 1 from events e join sends s on s.id = e.send_id where s.contact_id = \"contacts\".\"id\" and e.kind in ('open', 'click') and e.created_at > now() - make_interval(days => $1)))",
+  "params": [
+   30
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "added",
+     "op": "within",
+     "days": 7
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: was added in the last 7 days",
+  "sql": "(\"contacts\".\"created_at\" > now() - make_interval(days => $1))",
+  "params": [
+   7
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "added",
+     "op": "before",
+     "days": 7
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: was added more than 7 days ago",
+  "sql": "(\"contacts\".\"created_at\" <= now() - make_interval(days => $1))",
+  "params": [
+   7
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "quiet",
+     "op": "is"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: stopped reading your emails",
+  "sql": "(\"contacts\".\"quiet_at\" is not null)",
+  "params": []
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "quiet",
+     "op": "is_not"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: have not stopped reading your emails",
+  "sql": "(\"contacts\".\"quiet_at\" is null)",
+  "params": []
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "churn_risk",
+     "risk": "high"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: are at high risk of not ordering again",
+  "sql": "(exists (select 1 from predictions p where p.contact_id = \"contacts\".\"id\" and p.risk = $1))",
+  "params": [
+   "high"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "customer_group",
+     "group": "at_risk"
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: are in the customer group \"At risk\"",
+  "sql": "(exists (select 1 from predictions p where p.contact_id = \"contacts\".\"id\" and p.customer_group = $1))",
+  "params": [
+   "at_risk"
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "next_order",
+     "days": 14
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: are expected to order within 14 days",
+  "sql": "(exists (select 1 from predictions p where p.contact_id = \"contacts\".\"id\" and p.next_order_at <= now() + make_interval(days => $1)))",
+  "params": [
+   14
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "all",
+   "conditions": [
+    {
+     "type": "expected_spend",
+     "min": 100
+    }
+   ]
+  },
+  "words": "Subscribed people who match all of: are expected to spend at least 100 in the next 12 months",
+  "sql": "(exists (select 1 from predictions p where p.contact_id = \"contacts\".\"id\" and p.expected_cents >= $1))",
+  "params": [
+   10000
+  ]
+ },
+ {
+  "filter": {
+   "version": 1,
+   "match": "any",
+   "conditions": [
+    {
+     "type": "tag",
+     "op": "has",
+     "tag": "VIP"
+    },
+    {
+     "version": 1,
+     "match": "all",
+     "conditions": [
+      {
+       "type": "orders",
+       "op": "at_least",
+       "count": 2
+      },
+      {
+       "version": 1,
+       "match": "any",
+       "conditions": [
+        {
+         "type": "field",
+         "field": "email",
+         "op": "contains",
+         "value": "a_b%"
+        },
+        {
+         "type": "quiet",
+         "op": "is_not"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "words": "Subscribed people who match any of: has the tag \"VIP\"; (all of: placed at least 2 orders; (any of: email contains \"a_b%\"; have not stopped reading your emails))",
+  "sql": "(exists (select 1 from contact_tags ct join tags t on t.id = ct.tag_id where ct.contact_id = \"contacts\".\"id\" and t.name = $1) or ((select count(*) from orders o where o.contact_id = \"contacts\".\"id\" and o.status in ($2, $3) ) >= $4 and (coalesce(\"contacts\".\"email\", '') ilike $5 or \"contacts\".\"quiet_at\" is null)))",
+  "params": [
+   "vip",
+   "processing",
+   "completed",
+   2,
+   "%a\\_b\\%%"
+  ]
+ }
+]
