@@ -15,7 +15,7 @@ export const campaignStatus = pgEnum("campaign_status", ["draft", "scheduled", "
 export const sendStatus = pgEnum("send_status", [
   "queued", "sending", "handing", "sent", "failed", "unconfirmed", "skipped", "bounced", "complained",
 ]);
-export const eventKind = pgEnum("event_kind", ["open", "click", "unsubscribe", "bounce", "complaint"]);
+export const eventKind = pgEnum("event_kind", ["open", "click", "unsubscribe", "bounce", "complaint", "auto_open"]);
 export const importStatus = pgEnum("import_status", ["queued", "running", "done", "failed"]);
 export const agentAccess = pgEnum("agent_access", ["read", "prepare"]);
 

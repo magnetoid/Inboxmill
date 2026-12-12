@@ -6,6 +6,8 @@ import { contacts, events, links, sends, suppressions } from "@/db/schema";
 import { signToken } from "@/lib/crypto";
 import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
+import { campaignStats } from "@/lib/campaigns/stats";
+import { countRecipients } from "@/lib/contacts/filter";
 import { createCampaign } from "@/lib/campaigns/service";
 import { getActiveProviderRow, saveProvider } from "@/lib/providers";
 import { stopBoss } from "@/lib/queue";
@@ -45,6 +47,68 @@ describe("tracking and unsubscribe", () => {
     await openRoute(req(`/t/o/${token}`), ctx(token));
     expect((await sendRow(send.id)).firstOpenedAt?.getTime()).toBe(first!.getTime());
     expect(await eventKinds()).toEqual(["open", "open"]);
+  });
+
+  // Mail services load images by themselves, often within a second or two of the email arriving.
+  describe("an image loaded by a machine", () => {
+    const open = async (sendId: string, agent?: string) => {
+      const token = signToken({ k: "o", s: sendId });
+      return openRoute(req(`/t/o/${token}`, agent ? { headers: { "user-agent": agent } } : undefined), ctx(token));
+    };
+    const sentAgo = (id: string, ms: number) => db.update(sends).set({ sentAt: new Date(Date.now() - ms) }).where(eq(sends.id, id));
+
+    it("is not an open when it comes seconds after sending", async () => {
+      const { send, campaign } = await seed();
+      await sentAgo(send.id, 1_500);
+      const r = await open(send.id);
+      expect(r.headers.get("content-type")).toBe("image/gif");
+      expect((await sendRow(send.id)).firstOpenedAt).toBeNull();
+      expect(await eventKinds()).toEqual(["auto_open"]);
+      expect((await campaignStats(campaign.id)).opened).toBe(0);
+    });
+
+    it("is not an open when it comes before the send is written down", async () => {
+      const { send } = await seed();
+      await db.update(sends).set({ status: "handing", sentAt: null }).where(eq(sends.id, send.id));
+      await open(send.id);
+      expect((await sendRow(send.id)).firstOpenedAt).toBeNull();
+      expect(await eventKinds()).toEqual(["auto_open"]);
+    });
+
+    it("does not put the person in the filter for people who opened", async () => {
+      const { send } = await seed();
+      await sentAgo(send.id, 1_500);
+      await open(send.id);
+      const opened = { version: 1 as const, match: "all" as const, conditions: [{ type: "email" as const, op: "opened" as const, days: 30 }] };
+      expect(await countRecipients(opened)).toBe(0);
+    });
+
+    it("leaves a later open to count as the first", async () => {
+      const { send } = await seed();
+      await sentAgo(send.id, 1_500);
+      await open(send.id);
+      await sentAgo(send.id, 60_000);
+      await open(send.id);
+      expect((await sendRow(send.id)).firstOpenedAt).toBeInstanceOf(Date);
+      expect(await eventKinds()).toEqual(["auto_open", "open"]);
+    });
+
+    it("does not stop a quick click from counting as an open", async () => {
+      const { send, link } = await seed();
+      await sentAgo(send.id, 1_500);
+      const token = signToken({ k: "c", s: send.id, l: link.id });
+      await clickRoute(req(`/t/c/${token}`), ctx(token));
+      expect((await sendRow(send.id)).firstOpenedAt).toBeInstanceOf(Date);
+    });
+
+    it("keeps the name of the program that loaded the image, cut to a sane length", async () => {
+      const { send } = await seed();
+      await sentAgo(send.id, 60_000);
+      await open(send.id, `GoogleImageProxy ${"x".repeat(1000)}`);
+      const [e] = await db.select().from(events);
+      expect(String(e.meta.agent)).toMatch(/^GoogleImageProxy x+$/);
+      expect(String(e.meta.agent)).toHaveLength(300);
+    });
   });
 
   it("a bad open token still returns the image and records nothing", async () => {
