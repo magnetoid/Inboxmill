@@ -6,6 +6,10 @@ import { platformLabel } from "@/lib/social/platforms";
 import { requireUser } from "@/lib/session";
 import { quiet } from "../../forms/styles";
 import { BoostCard } from "./card";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
+
+export const generateMetadata = titled(m("Boosts"));
 
 export default async function Boosts() {
   await requireUser("view");

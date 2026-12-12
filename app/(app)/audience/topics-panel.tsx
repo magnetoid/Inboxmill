@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
@@ -49,6 +50,7 @@ export function TopicsPanel({ rows }: { rows: TopicRow[] }) {
 
 function TopicDialog({ row, onClose }: { row: TopicRow | null; onClose: () => void }) {
   const t = useT();
+  const ask = useConfirm();
   const router = useRouter();
   const [name, setName] = useState(row?.name ?? "");
   const [description, setDescription] = useState(row?.description ?? "");
@@ -85,8 +87,8 @@ function TopicDialog({ row, onClose }: { row: TopicRow | null; onClose: () => vo
             type="button"
             disabled={pending}
             className="text-[13px] font-semibold text-stamp hover:underline"
-            onClick={() => {
-              if (confirm(t('Remove the topic "{name}"? Campaigns about it keep going, without a topic.', { name: row.name }))) start(async () => done(await deleteTopicAction(row.id)));
+            onClick={async () => {
+              if (await ask(t('Remove the topic "{name}"? Campaigns about it keep going, without a topic.', { name: row.name }), t("Remove"))) start(async () => done(await deleteTopicAction(row.id)));
             }}
           >
             {t("Remove")}

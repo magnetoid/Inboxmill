@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Copy, Plus, Trash2, X } from "lucide-react";
@@ -87,6 +88,7 @@ export function NewCampaignButton() {
 
 export function RowActions({ id, canDelete }: { id: string; canDelete: boolean }) {
   const t = useT();
+  const ask = useConfirm();
   const router = useRouter();
   const [pending, start] = useTransition();
   const btn = "grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist hover:text-ink disabled:opacity-40";
@@ -112,8 +114,8 @@ export function RowActions({ id, canDelete }: { id: string; canDelete: boolean }
           title={t("Delete")}
           disabled={pending}
           className={btn}
-          onClick={() => {
-            if (confirm(t("Delete this draft? This cannot be undone."))) start(async () => void (await deleteAction(id)));
+          onClick={async () => {
+            if (await ask(t("Delete this draft? This cannot be undone."), t("Delete"))) start(async () => void (await deleteAction(id)));
           }}
         >
           <Trash2 size={15} />

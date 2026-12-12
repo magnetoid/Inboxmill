@@ -6,6 +6,9 @@ import { conversation } from "@/lib/janus/chat";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { Chat } from "./chat";
 
+/** A name, the same in every language. */
+export const generateMetadata = () => ({ title: "Janus" });
+
 export default async function JanusPage() {
   const me = await requireUser("view");
   // Janus may hold full control of the server.

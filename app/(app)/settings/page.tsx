@@ -44,6 +44,8 @@ import { LanguagePanel } from "./language-panel";
 import { customerLocale, getFormat, getT } from "@/lib/i18n/server";
 import { isLocale, type Locale } from "@/lib/i18n/locales";
 import { user as userTable } from "@/db/schema";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
 
 async function Language({ meId, canManage }: { meId: string; canManage: boolean }) {
   const [[row], customer] = await Promise.all([controlDb.select({ locale: userTable.locale }).from(userTable).where(eq(userTable.id, meId)), customerLocale()]);
@@ -109,6 +111,8 @@ async function Activity() {
   );
 }
 
+
+export const generateMetadata = titled(m("Settings"));
 
 export default async function Settings() {
   const me = await requireUser("view");

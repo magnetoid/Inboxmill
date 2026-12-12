@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useEffect, useState, useTransition } from "react";
 import { Trash2 } from "lucide-react";
 import { Dialog } from "@/app/(app)/forms/forms-client";
@@ -13,6 +14,7 @@ import { useT } from "@/components/i18n";
 
 export function TemplatesDialog({ blocks, styles, onUse, onClose }: { blocks: Block[]; styles: ThemePatch | null; onUse: (t: Template) => void; onClose: () => void }) {
   const t = useT();
+  const ask = useConfirm();
   const [lists, setLists] = useState<{ own: Template[]; starters: Template[] } | null>(null);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -21,8 +23,8 @@ export function TemplatesDialog({ blocks, styles, onUse, onClose }: { blocks: Bl
   useEffect(() => {
     load();
   }, []);
-  const use = (x: Template) => {
-    if (!blocks.length || confirm(t("This replaces what is in the email now. You can undo it."))) onUse(localStarter(t, x));
+  const use = async (x: Template) => {
+    if (!blocks.length || (await ask(t("Use this template? It replaces what is in the email now. You can undo it."), t("Use"), "plain"))) onUse(localStarter(t, x));
   };
   const row = (x: Template, own: boolean) => (
     <li key={x.id} className="flex items-center justify-between gap-3 py-2">
@@ -32,7 +34,7 @@ export function TemplatesDialog({ blocks, styles, onUse, onClose }: { blocks: Bl
           {t("Use")}
         </button>
         {own && (
-          <button className={quiet} aria-label={t("Delete {name}", { name: t(x.name) })} disabled={pending} onClick={() => confirm(t("Delete the template \"{name}\"?", { name: t(x.name) })) && start(async () => (await deleteTemplateAction(x.id), load()))}>
+          <button className={quiet} aria-label={t("Delete {name}", { name: t(x.name) })} disabled={pending} onClick={async () => (await ask(t("Delete the template \"{name}\"?", { name: t(x.name) }), t("Delete"))) && start(async () => (await deleteTemplateAction(x.id), load()))}>
             <Trash2 size={14} />
           </button>
         )}

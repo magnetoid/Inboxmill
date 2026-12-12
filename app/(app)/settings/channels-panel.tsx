@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CopyBox, Dialog, field, primary, quiet } from "../forms/forms-client";
@@ -198,6 +199,7 @@ function QuietDialog({ view, onClose }: { view: ChannelsView; onClose: () => voi
 
 export function ChannelsPanel({ view }: { view: ChannelsView }) {
   const t = useT();
+  const ask = useConfirm();
   const f = useFormat();
   const router = useRouter();
   const [open, setOpen] = useState<"text" | "test" | "push" | "quiet" | null>(null);
@@ -234,8 +236,8 @@ export function ChannelsPanel({ view }: { view: ChannelsView }) {
                 type="button"
                 className={quiet}
                 disabled={pending}
-                onClick={() => {
-                  if (!confirm(t("Disconnect Twilio? Flows skip their SMS and WhatsApp steps until you connect again."))) return;
+                onClick={async () => {
+                  if (!(await ask(t("Disconnect Twilio? Flows skip their SMS and WhatsApp steps until you connect again."), t("Disconnect")))) return;
                   start(async () => {
                     await removeTextAction();
                     router.refresh();

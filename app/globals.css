@@ -11,9 +11,9 @@
   --color-blue-soft: #e6ebff;
   --color-wheat: #e9a93a;
   --color-wheat-soft: #fcf1da;
-  --color-stamp: #d8452f;
+  --color-stamp: #b53a27;
   --color-stamp-soft: #fbe6e2;
-  --color-leaf: #1f8a5b;
+  --color-leaf: #1b774e;
   --color-leaf-soft: #dff3e9;
 
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
@@ -50,6 +50,14 @@ body {
   background-size: 18px 18px;
 }
 
+/* Loading shapes: hidden for the first moment, so a quick page does not flash them. */
+.late {
+  animation: late 0s linear 180ms backwards;
+}
+@keyframes late {
+  from, to { visibility: hidden; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
@@ -64,3 +72,8 @@ body {
 .rich ol { list-style: decimal; }
 .rich li p { margin: 0 0 4px; }
 .rich a { color: var(--rich-link); text-decoration: underline; }
+
+/* A label only screen readers hear is placed on its own: without this it escapes a table that scrolls sideways and makes the whole page wider. */
+.overflow-x-auto {
+  position: relative;
+}

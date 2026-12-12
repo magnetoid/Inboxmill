@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useActionState, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui";
@@ -10,6 +11,7 @@ type C = { id: string; email: string; firstName: string; lastName: string; tags:
 
 export function ContactEditor({ contact }: { contact: C }) {
   const t = useT();
+  const ask = useConfirm();
   const [state, run, saving] = useActionState(saveContact, undefined as ActionResult);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -80,8 +82,8 @@ export function ContactEditor({ contact }: { contact: C }) {
             <p className="text-[13px] text-muted">{t("This contact signed up on your site and has not pressed the button in the confirmation email yet. They are not emailed until they do.")}</p>
             <Button
               kind="quiet"
-              onClick={() => {
-                if (!confirm(t("Subscribe this contact without their confirmation? Only do this if they asked you to."))) return;
+              onClick={async () => {
+                if (!(await ask(t("Subscribe this contact without their confirmation? Only do this if they asked you to."), t("Subscribe without confirmation"), "plain"))) return;
                 start(async () => {
                   const r = await changeStatus(contact.id, "subscribed");
                   setStatusMsg(r && "error" in r ? r.error : null);
@@ -103,8 +105,8 @@ export function ContactEditor({ contact }: { contact: C }) {
             </p>
             <Button
               kind="quiet"
-              onClick={() => {
-                if (!confirm(t("Re-subscribe this contact? Only do this if they asked you to."))) return;
+              onClick={async () => {
+                if (!(await ask(t("Re-subscribe this contact? Only do this if they asked you to."), t("Re-subscribe"), "plain"))) return;
                 start(async () => {
                   const r = await changeStatus(contact.id, "subscribed");
                   setStatusMsg(r && "error" in r ? r.error : null);
@@ -124,8 +126,8 @@ export function ContactEditor({ contact }: { contact: C }) {
         <p className="mt-1 text-[13px] text-muted">{t("If this address unsubscribed, bounced or reported spam, it stays blocked even after deleting.")}</p>
         <button
           disabled={pending}
-          onClick={() => {
-            if (!confirm(t("Delete {email}? This cannot be undone.", { email: contact.email }))) return;
+          onClick={async () => {
+            if (!(await ask(t("Delete {email}? This cannot be undone.", { email: contact.email }), t("Delete contact")))) return;
             start(async () => {
               await removeContact(contact.id);
               router.push("/audience");

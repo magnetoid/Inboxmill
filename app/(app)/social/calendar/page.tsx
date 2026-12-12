@@ -8,10 +8,14 @@ import { listPosts } from "@/lib/social/posts";
 import { requireUser } from "@/lib/session";
 import { quiet } from "../../forms/styles";
 import { StatusBadge } from "../shared";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
 
 const DAY = 86_400_000;
 const dayIn = (d: Date, timeZone: string) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
+
+export const generateMetadata = titled(m("Social calendar"));
 
 export default async function Calendar({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   await requireUser("view");

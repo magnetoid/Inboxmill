@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui";
@@ -12,6 +13,7 @@ export type ConnectionRow = { id: string; label: string; group: string; detail: 
 
 function ConnectionDialog({ row, onClose }: { row: ConnectionRow; onClose: () => void }) {
   const t = useT();
+  const ask = useConfirm();
   const router = useRouter();
   const [values, setValues] = useState<Record<string, string>>(Object.fromEntries(row.fields.map((f) => [f.name, f.secret ? "" : String(row.config[f.name] ?? "")])));
   const [error, setError] = useState<string | null>(null);
@@ -57,8 +59,8 @@ function ConnectionDialog({ row, onClose }: { row: ConnectionRow; onClose: () =>
               type="button"
               className={quiet}
               disabled={pending}
-              onClick={() => {
-                if (confirm(t("Disconnect {service}? The saved key is deleted.", { service: t(row.label) }))) start(async () => done(await disconnectAction(row.id)));
+              onClick={async () => {
+                if (await ask(t("Disconnect {service}? The saved key is deleted.", { service: t(row.label) }), t("Disconnect"))) start(async () => done(await disconnectAction(row.id)));
               }}
             >
               {t("Disconnect")}

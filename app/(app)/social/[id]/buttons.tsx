@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/confirm";
 import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useState } from "react";
@@ -42,14 +43,15 @@ function DecisionInner({ id, seenHash, label, blocked }: { id: string; seenHash:
 
 function RetryButtonInner({ id, unsure }: { id: string; unsure: boolean }) {
   const t = useT();
+  const ask = useConfirm();
   const { run, pending, line } = useRun();
   return (
     <div>
       <button
         className={quiet}
         disabled={pending}
-        onClick={() => {
-          if (!unsure || confirm(t("This may already be on the channel. Trying again could post it twice. Go on?"))) run(() => retryAction(id));
+        onClick={async () => {
+          if (!unsure || (await ask(t("Post it again? It may already be on the channel, and would then be there twice."), t("Try again")))) run(() => retryAction(id));
         }}
       >
         {t("Try again")}

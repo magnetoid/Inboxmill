@@ -11,6 +11,7 @@ import { AudienceButtons, NewAudience } from "./buttons";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m, type T } from "@/lib/i18n/translate";
 import type { Format } from "@/lib/format";
+import { titled } from "@/lib/page-title";
 
 const STATUS: Record<string, [string, Tone]> = { active: [m("Syncing nightly"), "leaf"], paused: [m("Paused"), "grey"], awaiting_approval: [m("Waits for your approval"), "wheat"], declined: [m("Not used"), "grey"] };
 
@@ -27,6 +28,8 @@ function networkSays(platform: string, r: Record<string, unknown> | null, t: T, 
   const reach = search === null ? t("Google has not counted it yet.") : t("Google can reach {search} on Search and {display} on Display.", { search, display: n(r.display) });
   return r.matchRate !== null && r.matchRate !== undefined ? `${reach} ${t("Match rate {rate}%.", { rate: String(r.matchRate) })}` : reach;
 }
+
+export const generateMetadata = titled(m("Ad audiences"));
 
 export default async function AdAudiences() {
   await requireUser("view");

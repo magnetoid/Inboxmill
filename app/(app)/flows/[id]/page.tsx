@@ -7,6 +7,10 @@ import { getActiveProviderRow } from "@/lib/providers";
 import { HoldoutPanel } from "@/components/holdout";
 import { flowHoldout } from "@/lib/campaigns/holdout";
 import { FlowEditor } from "./flow-editor";
+import { titledBy } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
+
+export const generateMetadata = titledBy(m("Flow"), async (id) => (await getFlow(id))?.name);
 
 export default async function FlowPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("view");

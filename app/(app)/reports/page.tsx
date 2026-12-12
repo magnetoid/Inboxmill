@@ -12,11 +12,15 @@ import { getShop } from "@/lib/shop/connection";
 import { predictionCounts } from "@/lib/predictions/compute";
 import { getFormat, getT } from "@/lib/i18n/server";
 import type { Format } from "@/lib/format";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
 
 const helpers = (f: Format) => ({
   int: (n: number) => f.number(n),
   pct: (part: number, whole: number) => (whole ? f.percent(part / whole) : "–"),
 });
+
+export const generateMetadata = titled(m("Reports"));
 
 export default async function Reports({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
   await requireUser("view");

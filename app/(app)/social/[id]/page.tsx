@@ -18,9 +18,12 @@ import { BoostButton } from "../boosts/boost-buttons";
 import { BoostCard } from "../boosts/card";
 import { formatWhen, StatusBadge } from "../shared";
 import { Decision, RetryButton, Unschedule } from "./buttons";
+import { titled } from "@/lib/page-title";
 
 /** What the networks count, by the names Zernio gives them. Others are shown by their own name. */
 const METRIC: Record<string, string> = { likes: m("likes"), comments: m("comments"), shares: m("shares"), saves: m("saves"), clicks: m("clicks"), impressions: m("impressions"), reach: m("reach"), views: m("views"), engagement: m("engagement") };
+
+export const generateMetadata = titled(m("Social post"));
 
 export default async function SocialPost({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("view");

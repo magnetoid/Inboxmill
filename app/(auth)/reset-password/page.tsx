@@ -2,6 +2,10 @@ import Link from "next/link";
 import { AuthForm } from "@/components/auth-form";
 import { getT } from "@/lib/i18n/server";
 import { resetAction } from "../actions";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
+
+export const generateMetadata = titled(m("Choose a new password"));
 
 export default async function ResetPassword({ searchParams }: { searchParams: Promise<{ token?: string; error?: string }> }) {
   const { token, error } = await searchParams;

@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/confirm";
 import { useCan } from "@/components/role";
 
 import { useEffect, useState, useTransition } from "react";
@@ -40,6 +41,7 @@ function useControl(id: string) {
 
 function StatusControlsInner({ id, status, flow, again }: ControlsProps) {
   const t = useT();
+  const ask = useConfirm();
   const canEdit = useCan("edit");
   const [resendError, setResendError] = useState<string | null>(null);
   const [copying, startCopy] = useTransition();
@@ -56,8 +58,8 @@ function StatusControlsInner({ id, status, flow, again }: ControlsProps) {
       {status === "paused" && !flow && (
         <button
           disabled={pending}
-          onClick={() => {
-            if (confirm(t("Stop this campaign for good? People who have not had it yet will not get it, and it cannot be resumed."))) run("stop");
+          onClick={async () => {
+            if (await ask(t("Stop this campaign for good? People who have not had it yet will not get it, and it cannot be resumed."), t("Stop for good"))) run("stop");
           }}
           className={quiet}
         >
@@ -96,6 +98,7 @@ function StatusControlsInner({ id, status, flow, again }: ControlsProps) {
 
 function ResendUnconfirmedInner({ id, count }: { id: string; count: number }) {
   const t = useT();
+  const ask = useConfirm();
   const { pending, error, run } = useControl(id);
   return (
     <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-wheat/50 bg-wheat-soft px-5 py-4">
@@ -108,8 +111,8 @@ function ResendUnconfirmedInner({ id, count }: { id: string; count: number }) {
       </p>
       <button
         disabled={pending}
-        onClick={() => {
-          if (confirm(t("Send this campaign again to {n, plural, one {# person} other {# people}}? Some may already have it.", { n: count }))) run("resend");
+        onClick={async () => {
+          if (await ask(t("Send this campaign again to {n, plural, one {# person} other {# people}}? Some may already have it.", { n: count }), t("Send again"))) run("resend");
         }}
         className={quiet}
       >

@@ -7,6 +7,7 @@ import { listFieldNames, listTagNames } from "@/lib/contacts/service";
 import { NewFlowButton } from "./flows-client";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m, type T } from "@/lib/i18n/translate";
+import { titled } from "@/lib/page-title";
 
 const statusLabel: Record<FlowStatus, [string, Tone]> = { live: [m("Live"), "leaf"], paused: [m("Paused"), "wheat"], draft: [m("Draft"), "grey"] };
 
@@ -22,6 +23,8 @@ function stepSummary(t: T, tree: Step[]): string {
   const said = parts.flatMap(([n, say]) => (n ? [say(n)] : []));
   return said.length ? said.join(", ") : t("No messages yet");
 }
+
+export const generateMetadata = titled(m("Flows"));
 
 export default async function Flows() {
   await requireUser("view");

@@ -18,6 +18,7 @@ import { NewCampaignButton } from "./campaigns/list-client";
 import { HomeSales, RANGES, type Range } from "./home-sales";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
+import { titled } from "@/lib/page-title";
 
 const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   draft: [m("Draft"), "grey"],
@@ -28,6 +29,8 @@ const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   cancelled: [m("Cancelled"), "grey"],
   awaiting_approval: [m("Waiting for approval"), "wheat"],
 };
+
+export const generateMetadata = titled(m("Home"));
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ days?: string }> }) {
   const owner = await requireUser("view");

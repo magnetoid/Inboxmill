@@ -10,7 +10,7 @@ import { preferencesOf } from "@/lib/contacts/topics";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await customerT();
-  return { title: t("Email preferences"), robots: { index: false } };
+  return { title: { absolute: t("Email preferences") }, robots: { index: false } };
 }
 
 // The root layout's <html lang> follows the reader's own language; this page is in the customer language, so it says so here.

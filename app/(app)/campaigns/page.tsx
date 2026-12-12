@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/session";
 import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats } from "@/lib/campaigns/stats";
 import { NewCampaignButton, RowActions } from "./list-client";
+import { titled } from "@/lib/page-title";
 
 const tabs = [
   { key: "all", label: m("All"), statuses: undefined },
@@ -26,6 +27,8 @@ const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   awaiting_approval: [m("Waiting for approval"), "wheat"],
 };
 
+export const generateMetadata = titled(m("Campaigns"));
+
 export default async function Campaigns({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
   await requireUser("view");
   const t = await getT();
@@ -41,14 +44,14 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
     <>
       <PageHeader title={t("Campaigns")} lead={t("One-off emails to everyone subscribed or to a saved filter.")} actions={<NewCampaignButton />} />
 
-      <div className="mb-4 flex gap-1" role="tablist">
+      <div className="mb-4 flex gap-1 overflow-x-auto" role="tablist">
         {tabs.map((x) => (
           <Link
             key={x.key}
             href={x.key === "all" ? "/campaigns" : `/campaigns?status=${x.key}`}
             role="tab"
             aria-selected={tab.key === x.key}
-            className={`rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab.key === x.key ? "bg-ink text-white" : "text-muted hover:bg-surface"}`}
+            className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab.key === x.key ? "bg-ink text-white" : "text-muted hover:bg-surface"}`}
           >
             {t(x.label)}
           </Link>

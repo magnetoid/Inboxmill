@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { can, ROLE_LABEL, type Role } from "@/lib/roles";
 import { usePathname } from "next/navigation";
-import { createContext, use, useState } from "react";
+import { createContext, use, useEffect, useRef, useState } from "react";
 import { signOutAction } from "@/app/(auth)/actions";
 import { m } from "@/lib/i18n/translate";
 import { useT } from "@/components/i18n";
@@ -22,6 +22,8 @@ import {
   Search,
   LogOut,
   ChevronsUpDown,
+  Menu,
+  X,
 } from "lucide-react";
 
 export type OwnerInfo = { name: string; email: string; role: Role };
@@ -51,7 +53,6 @@ const groups = [
   },
   { label: m("Assistant"), items: [{ href: "/janus", label: "Janus", icon: Sparkles }] },
 ] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string }[] }[];
-const nav = [...groups.flatMap((g) => g.items), { href: "/settings", label: m("Settings"), icon: Settings }];
 
 function Logo() {
   return (
@@ -103,6 +104,141 @@ function Switcher({ workspaces }: { workspaces: WorkspaceLink[] }) {
   );
 }
 
+type Active = (href: string) => boolean;
+const row = "flex items-center gap-2.5 rounded-lg px-3 text-[13.5px] font-medium";
+const rowTone = (active: boolean) => (active ? "bg-white text-ink shadow-sm" : "text-white/72 hover:bg-white/8 hover:text-white");
+
+/** The pages of the app, in their groups. `roomy` gives each a taller row, for fingers. */
+function Nav({ owner, isActive, roomy = false }: { owner: OwnerInfo; isActive: Active; roomy?: boolean }) {
+  const t = useT();
+  const tall = roomy ? "py-2.5" : "py-[7px]";
+  return (
+    // Settings scrolls with the rest: pinned below, it covered the last page on a short screen.
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <nav className="flex flex-1 shrink-0 flex-col" aria-label={t("Main")}>
+        {groups.filter((g) => g.label !== "Assistant" || can(owner.role, "manage")).map((g) => (
+          <div key={g.label ?? "top"} className={roomy ? "mb-2.5" : "mb-4"}>
+            {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/55">{t(g.label)}</p>}
+            <div className="flex flex-col gap-0.5">
+              {g.items.map(({ href, label, icon: Icon, count }) => {
+                const active = isActive(href);
+                return (
+                  <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`${row} ${tall} ${rowTone(active)}`}>
+                    <Icon size={17} strokeWidth={1.9} className={label === "Janus" && !active ? "text-wheat" : ""} />
+                    {t(label)}
+                    {count && <span className={`num ml-auto text-[11.5px] font-normal ${active ? "text-muted" : "text-white/55"}`}>{count}</span>}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+      <Link href="/settings" aria-current={isActive("/settings") ? "page" : undefined} className={`mb-3 shrink-0 ${row} ${tall} ${rowTone(isActive("/settings"))}`}>
+        <Settings size={17} strokeWidth={1.9} /> {t("Settings")}
+      </Link>
+    </div>
+  );
+}
+
+function Person({ owner }: { owner: OwnerInfo }) {
+  const t = useT();
+  return (
+    <>
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-xs font-semibold text-white">{initials(owner.name)}</span>
+      <span className="min-w-0">
+        <span className="block truncate text-[13px] font-medium text-white">{owner.name}</span>
+        <span className="flex items-center gap-1.5 text-[11.5px] text-white/55">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> {t(ROLE_LABEL[owner.role])}
+        </span>
+      </span>
+    </>
+  );
+}
+
+function ContactSearch({ className }: { className: string }) {
+  const t = useT();
+  return (
+    <form action="/audience" className={`relative ${className}`} role="search">
+      <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+      <input
+        type="search"
+        name="q"
+        aria-label={t("Search contacts")}
+        placeholder={t("Search contacts by name or email")}
+        className="h-10 w-full rounded-lg border border-line bg-mist pl-9 pr-3 text-base text-ink placeholder:text-muted md:h-9 md:bg-mist/60 md:text-[13px]"
+      />
+    </form>
+  );
+}
+
+/** Everything the side menu has, for screens too narrow to show it: opened by a button in the header. */
+function PhoneMenu({ owner, workspaces, isActive }: { owner: OwnerInfo; workspaces: WorkspaceLink[]; isActive: Active }) {
+  const t = useT();
+  const box = useRef<HTMLDialogElement>(null);
+  const pathname = usePathname();
+  // The page it was opened on: going to another one closes it.
+  const [openOn, setOpenOn] = useState<string | null>(null);
+  const open = openOn === pathname;
+  const close = () => setOpenOn(null);
+  useEffect(() => {
+    if (!open) return;
+    const el = box.current;
+    el?.showModal();
+    // Turned to landscape, or a window made wider: the side menu is back, and an open dialog nobody sees would block the page.
+    const wide = window.matchMedia("(min-width: 768px)");
+    const shut = () => setOpenOn(null);
+    wide.addEventListener("change", shut);
+    return () => {
+      wide.removeEventListener("change", shut);
+      el?.close();
+    };
+  }, [open]);
+  return (
+    <div className="md:hidden">
+      <button type="button" aria-haspopup="dialog" aria-label={t("Open the menu")} aria-expanded={open} onClick={() => setOpenOn(pathname)} className="-ml-2 grid h-11 w-11 place-items-center rounded-lg hover:bg-mist">
+        <Menu size={20} />
+      </button>
+      {open && (
+        <dialog
+          ref={box}
+          aria-label={t("Menu")}
+          onCancel={(e) => {
+            e.preventDefault();
+            close();
+          }}
+          // A link in it goes to its page; the empty space beside it just closes it.
+          onClick={(e) => (e.target === e.currentTarget || (e.target as Element).closest("a")) && close()}
+          className="m-0 h-dvh max-h-none w-[300px] max-w-[85vw] bg-ink p-0 text-white backdrop:bg-ink/40"
+        >
+          <div className="flex h-full flex-col px-3 py-3">
+            <div className="flex items-center justify-between pb-3 pl-2">
+              <Logo />
+              <button type="button" aria-label={t("Close")} onClick={close} className="grid h-11 w-11 place-items-center rounded-lg text-white/80 hover:bg-white/8">
+                <X size={20} />
+              </button>
+            </div>
+            <Switcher workspaces={workspaces} />
+            <ContactSearch className="mb-4" />
+            <Nav owner={owner} isActive={isActive} roomy />
+            <div className="border-t border-white/10 pt-3">
+              <div className="flex items-center gap-2.5 px-2 py-1.5">
+                <Person owner={owner} />
+              </div>
+              <p className="truncate px-2 text-xs text-white/55">{owner.email}</p>
+              <form action={signOutAction}>
+                <button className={`${row} mt-1 w-full py-2.5 text-left ${rowTone(false)}`}>
+                  <LogOut size={17} /> {t("Sign out")}
+                </button>
+              </form>
+            </div>
+          </div>
+        </dialog>
+      )}
+    </div>
+  );
+}
+
 export function Shell({ children, owner, sending, workspaces = [] }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean; workspaces?: WorkspaceLink[] }) {
   const t = useT();
   const pathname = usePathname();
@@ -118,42 +254,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
         </div>
         <Switcher workspaces={workspaces} />
 
-        <nav className="flex flex-1 flex-col overflow-y-auto" aria-label={t("Main")}>
-          {groups.filter((g) => g.label !== "Assistant" || can(owner.role, "manage")).map((g) => (
-            <div key={g.label ?? "top"} className="mb-4">
-              {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/40">{t(g.label)}</p>}
-              <div className="flex flex-col gap-0.5">
-                {g.items.map(({ href, label, icon: Icon, count }) => {
-                  const active = isActive(href);
-                  return (
-                    <Link
-                      key={href}
-                      href={href}
-                      aria-current={active ? "page" : undefined}
-                      className={`flex items-center gap-2.5 rounded-lg px-3 py-[7px] text-[13.5px] font-medium ${
-                        active ? "bg-white text-ink shadow-sm" : "text-white/72 hover:bg-white/8 hover:text-white"
-                      }`}
-                    >
-                      <Icon size={17} strokeWidth={1.9} className={label === "Janus" && !active ? "text-wheat" : ""} />
-                      {t(label)}
-                      {count && <span className={`num ml-auto text-[11.5px] font-normal ${active ? "text-muted" : "text-white/40"}`}>{count}</span>}
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </nav>
-
-        <Link
-          href="/settings"
-          aria-current={isActive("/settings") ? "page" : undefined}
-          className={`mb-3 flex items-center gap-2.5 rounded-lg px-3 py-[7px] text-[13.5px] font-medium ${
-            isActive("/settings") ? "bg-white text-ink" : "text-white/72 hover:bg-white/8 hover:text-white"
-          }`}
-        >
-          <Settings size={17} strokeWidth={1.9} /> {t("Settings")}
-        </Link>
+        <Nav owner={owner} isActive={isActive} />
 
         <div className="relative border-t border-white/10 pt-3">
           {menu && (
@@ -169,32 +270,16 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
             aria-expanded={menu}
             className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-white/8"
           >
-            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white/12 text-xs font-semibold text-white">{initials(owner.name)}</span>
-            <span className="min-w-0">
-              <span className="block truncate text-[13px] font-medium text-white">{owner.name}</span>
-              <span className="flex items-center gap-1.5 text-[11.5px] text-white/50">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#4ad295]" /> {t(ROLE_LABEL[owner.role])}
-              </span>
-            </span>
+            <Person owner={owner} />
           </button>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 md:px-6">
-          <div className="md:hidden">
-            <span className="font-display text-lg font-semibold">Inboxmill</span>
-          </div>
-          <form action="/audience" className="relative ml-auto hidden w-full max-w-sm sm:block md:ml-0" role="search">
-            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-            <input
-              type="search"
-              name="q"
-              aria-label={t("Search contacts")}
-              placeholder={t("Search contacts by name or email")}
-              className="h-9 w-full rounded-lg border border-line bg-mist/60 pl-9 pr-3 text-[13px] placeholder:text-muted"
-            />
-          </form>
+          <PhoneMenu owner={owner} workspaces={workspaces} isActive={isActive} />
+          <span className="font-display text-lg font-semibold md:hidden">Inboxmill</span>
+          <ContactSearch className="hidden w-full max-w-sm md:block" />
           <div className="ml-auto flex items-center gap-2">
             {sending ? (
               <span className="hidden items-center gap-1.5 rounded-full bg-leaf-soft px-2.5 py-1 text-xs font-medium text-leaf lg:flex">
@@ -209,21 +294,6 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
             )}
           </div>
         </header>
-
-        {/* small-screen nav */}
-        <nav className="flex gap-1 overflow-x-auto border-b border-line bg-surface px-3 py-2 md:hidden" aria-label={t("Main")}>
-          {nav.map(({ href, label }) => (
-            <Link
-              key={href}
-              href={href}
-              className={`shrink-0 rounded-md px-2.5 py-1 text-[13px] font-medium ${
-                isActive(href) ? "bg-ink text-white" : "text-muted"
-              }`}
-            >
-              {t(label)}
-            </Link>
-          ))}
-        </nav>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[1240px] px-4 py-6 md:px-8 md:py-8">

@@ -11,6 +11,10 @@ import { listTopics } from "@/lib/contacts/topics";
 import { getShop } from "@/lib/shop/connection";
 import { shopConnector } from "@/lib/shop/connectors";
 import { getT } from "@/lib/i18n/server";
+import { titledBy } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
+
+export const generateMetadata = titledBy(m("Campaign"), async (id) => (await getCampaign(id))?.name);
 
 export default async function EditCampaign({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ step?: string }> }) {
   const owner = await requireUser("view");

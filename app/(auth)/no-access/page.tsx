@@ -4,8 +4,12 @@ import { signedIn } from "@/lib/session";
 import { currentWorkspace } from "@/lib/workspace/context";
 import { workspacesFor } from "@/lib/workspace/service";
 import { signOutAction } from "../actions";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
 
 export const dynamic = "force-dynamic";
+
+export const generateMetadata = titled(m("No access"));
 
 /** Signed in, but to an account that has no place in this workspace. */
 export default async function NoAccess() {

@@ -8,9 +8,12 @@ import { listForms } from "@/lib/site/forms";
 import { InstallButton, KIND_LABEL, NewFormButton } from "./forms-client";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
+import { titled } from "@/lib/page-title";
 
 const statusTone: Record<string, Tone> = { live: "leaf", paused: "wheat", draft: "grey" };
 const statusLabel: Record<string, string> = { live: m("Live"), paused: m("Paused"), draft: m("Draft") };
+
+export const generateMetadata = titled(m("Forms"));
 
 export default async function Forms() {
   await requireUser("view");

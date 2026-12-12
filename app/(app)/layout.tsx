@@ -1,3 +1,4 @@
+import { ConfirmProvider } from "@/components/confirm";
 import { RoleProvider } from "@/components/role";
 import { Shell } from "@/components/shell";
 import { requireUser } from "@/lib/session";
@@ -12,7 +13,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <RoleProvider role={owner.role}>
       <Shell owner={{ name: owner.name, email: owner.email, role: owner.role }} sending={!!provider} workspaces={workspaces}>
-        {children}
+        <ConfirmProvider>{children}</ConfirmProvider>
       </Shell>
     </RoleProvider>
   );

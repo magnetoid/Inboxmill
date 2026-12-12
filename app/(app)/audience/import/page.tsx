@@ -3,6 +3,10 @@ import { ArrowLeft } from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { Importer } from "./importer";
 import { getT } from "@/lib/i18n/server";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
+
+export const generateMetadata = titled(m("Import contacts"));
 
 export default async function ImportPage() {
   await requireUser("view");
