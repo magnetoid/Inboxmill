@@ -38,17 +38,38 @@ Then add steps. They run from top to bottom:
 - **Wait** minutes, hours or days.
 - **Email**: written in the same editor as a campaign. It goes to each person when they reach the step.
 - **SMS**, **WhatsApp**, **Notification**: see the next section. A person who did not agree to that channel skips the step and goes on.
+- **Wait until they act**: until they order, click in an email, or your app reports an event, but at most as long as you say. Then they go on either way; put a split after it to treat the two differently.
+- **Wait for a time**: until a time of day on the days you choose, in the time zone of your quiet hours. "Weekdays at 9:00" keeps an email out of the weekend.
+- **Change the contact**: set or empty a field, put a tag on or take one off, or stop a topic. A tag put on here can start another flow, at most once a day for a person, so two flows cannot chase each other.
+- **Tell the team**: an email to one person of your team, with your words and a link to the contact. At most 50 a day from one step.
+- **Webhook**: sends the contact, and the order or event the flow is about, to one of your [webhook addresses](api.md#webhooks).
 - **Condition**: a filter, looked at when the person reaches it. People who match go on, the others leave the flow.
-- **Split**: a filter that sends people who match down the **yes** branch and the others down the **no** branch. Each branch has its own steps; both then go on with the step after the split. Splits can sit inside branches, up to 3 deep.
+- **Split**: sends some people down the **yes** branch and the others down the **no** branch: by a filter, by what started the flow (what the order or cart is worth, a product in it, a property of your event), or at random. Each branch has its own steps; both then go on with the step after the split. Splits can sit inside branches, up to 3 deep.
+
+### Testing two ways
+
+Split at random and tick **Pick the better branch by itself**. Choose what better means (clicks, opens or orders) and how many people each branch needs first. People count three days after the split. Once the difference is too large to be luck, or after four times as many people, the better branch wins and everyone new takes it. The card shows how it stands; **Start over** forgets the counts. Changing the share or the question starts over too.
+
+## Who gets in, and who leaves
+
+Above the steps, **Who gets in, and who leaves** holds the rules of the whole flow:
+
+- only people who match a filter, or only orders, carts, products or events of one kind;
+- leave as soon as they order, or once they match a filter. Use the first for a cart flow: nobody wants a reminder for something they just bought;
+- how often a person may come in: once, every time, or at most once in some days. Without a choice it is as usual for that start, see below.
+
+## Numbers on the steps
+
+Each step shows how many people came, what its messages did, and for emails the opens, clicks and sales. **Waiting** opens the list of people who wait there now; you can take someone out. Steps count people from the day this came to your Inboxmill; messages from before are counted too.
 
 An email in a flow can carry a discount code: see [Campaigns](campaigns.md#discount-codes). The code is made in your shop when you turn the flow on.
 
 **Turn on** makes the flow live. A live flow cannot be changed: **Pause** it first. While paused, people wait where they are and go on when you turn it on again. What you should know:
 
-- When someone subscribes, gets a tag or stops ordering, a person goes through a flow once. With carts, browsing, dates and events, a person comes back in for each new cart, day, year or event, but is never in the same flow twice at once.
+- Unless you set how often a person may come in: when someone subscribes, gets a tag or stops ordering, a person goes through a flow once. With carts, browsing, dates and events, a person comes back in for each new cart, day, year or event, but is never in the same flow twice at once.
 - People who were waiting in a flow before branches existed carry on from where they were.
 - Someone who unsubscribes, bounces or reports spam gets no further email from it.
-- Each step shows how many messages it sent. An email step opens its full report.
+- An email step opens its full report.
 - The worker moves people along once a minute, so a step can be up to a minute late.
 - Agents can build and change flows that are not live, branches and discount codes included, and can pause a live one. Only you turn a flow on.
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { LogoMark } from "@/components/logo";
 import Link from "next/link";
 import { can, ROLE_LABEL, type Role } from "@/lib/roles";
 import { usePathname } from "next/navigation";
@@ -57,17 +58,7 @@ const groups = [
 function Logo() {
   return (
     <div className="flex items-center gap-2.5">
-      <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-        <rect width="28" height="28" rx="7" fill="#2347e6" />
-        {/* mill sails made of four envelopes' flaps */}
-        <g fill="none" stroke="#fff" strokeWidth="1.8" strokeLinejoin="round">
-          <path d="M14 14 L14 5 L20 8 Z" />
-          <path d="M14 14 L23 14 L20 20 Z" />
-          <path d="M14 14 L14 23 L8 20 Z" />
-          <path d="M14 14 L5 14 L8 8 Z" />
-        </g>
-        <circle cx="14" cy="14" r="1.8" fill="#e9a93a" />
-      </svg>
+      <LogoMark />
       <span className="font-display text-[19px] font-semibold tracking-tight text-white">Inboxmill</span>
     </div>
   );
@@ -278,7 +269,12 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 md:px-6">
           <PhoneMenu owner={owner} workspaces={workspaces} isActive={isActive} />
-          <span className="font-display text-lg font-semibold md:hidden">Inboxmill</span>
+          <span className="flex items-center gap-2 font-display text-lg font-semibold md:hidden">
+            <span className="rounded-md bg-ink p-1">
+              <LogoMark width={20} />
+            </span>
+            Inboxmill
+          </span>
           <ContactSearch className="hidden w-full max-w-sm md:block" />
           <div className="ml-auto flex items-center gap-2">
             {sending ? (

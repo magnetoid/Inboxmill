@@ -101,7 +101,7 @@ export async function flowHoldout(id: string): Promise<HoldoutResult | null> {
   if (!f?.percent || !f.since) return null;
   return compare(
     sql`select distinct on (contact_id) contact_id, held_out as held, entered_at as since from flow_runs
-        where flow_id = ${id} and entered_at >= ${f.since.toISOString()}::timestamptz and not (status = 'waiting' and step = 0 and step_id is null)
+        where flow_id = ${id} and status <> 'skipped' and entered_at >= ${f.since.toISOString()}::timestamptz and not (status = 'waiting' and step = 0 and step_id is null)
         order by contact_id, entered_at`,
     null,
   );

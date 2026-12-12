@@ -4,7 +4,7 @@ import { contacts, orders, products, shops } from "@/db/schema";
 import { getShop, shopKeys } from "./connection";
 import { shopConnector } from "./connectors";
 import { attribute, COUNTED } from "./link";
-import { enterOrderFlows, type OrderNews } from "@/lib/flows/enter";
+import { enterOrderFlows, orderEndsWaits, type OrderNews } from "@/lib/flows/enter";
 import { upsertContact } from "@/lib/contacts/service";
 import { PER_PAGE, ShopError, type Kind, type ShopOrder, type ShopProduct } from "./types";
 import { wooIdOf, wooOrderOf, wooProductOf } from "./woo";
@@ -86,6 +86,9 @@ export async function saveOrder(o: ShopOrder): Promise<void> {
     .onConflictDoUpdate({ target: orders.externalId, set: { ...row, contactId: sql`coalesce(${orders.contactId}, ${contact?.id ?? null}::uuid)` } })
     .returning({ id: orders.id, contactId: orders.contactId });
   await attribute([saved.id]);
+  // The moment it counts as paid, not each time the shop sends it again.
+  const paid = (status: string | undefined) => (COUNTED as readonly string[]).includes(status ?? "");
+  if (saved.contactId && paid(o.status) && !paid(before?.status)) await orderEndsWaits(saved.contactId, saved.id, o.placedAt);
   const news = newsOf(before, { ...row, stage: o.stage });
   if (!news.length) return;
   let who = saved.contactId;

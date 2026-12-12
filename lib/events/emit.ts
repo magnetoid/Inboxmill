@@ -15,6 +15,7 @@ export const EVENT_TYPES = {
   "form.submitted": m("Someone signed up through one of your forms (they may still have to confirm)."),
   "campaign.sent": m("A campaign finished sending."),
   "event.tracked": m("An event about a contact came in through the API."),
+  "flow.step": m("Someone reached a webhook step of a flow. Goes only to the address that step names."),
 } as const;
 export type EventType = keyof typeof EVENT_TYPES;
 export const isEventType = (t: string): t is EventType => t in EVENT_TYPES;

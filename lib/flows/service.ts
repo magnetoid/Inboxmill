@@ -2,13 +2,18 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { campaigns, flows, sends } from "@/db/schema";
+import { campaigns, flowRuns, flows, sends } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
 import { closeFlowEmails, openFlowEmail } from "@/lib/campaigns/send";
 import { hasAddress, NO_ADDRESS } from "@/lib/campaigns/preflight";
 import { NO_PROVIDER } from "@/lib/campaigns/service";
 import { getActiveProvider } from "@/lib/providers";
-import { allSteps, canBeTransactional, MAX_DEPTH, nobodyHeldBack, PLACEHOLDER, type FlowStatus, type Step, type Trigger } from "./types";
+import { aboutOf, allSteps, canBeTransactional, MAX_DEPTH, nobodyHeldBack, PLACEHOLDER, type About, type ChangeKind, type FlowStatus, type Rules, type SplitTest, type Step, type Trigger, type WaitFor } from "./types";
+import { branchEmails, splitTests, testCounts, type Side, type TestState } from "./split-test";
+import { listEndpoints } from "@/lib/events/endpoints";
+import { listMembers } from "@/lib/team";
+import { listTopics } from "@/lib/contacts/topics";
+import { campaignRevenue } from "@/lib/shop/stats";
 import type { Block } from "@/lib/email/blocks";
 import { ensureCoupon } from "@/lib/campaigns/coupons";
 import { HOLDOUT_INVALID, isHoldout } from "@/lib/campaigns/holdout";
@@ -17,7 +22,7 @@ import { getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 
 export type { FlowStatus, Step, Trigger } from "./types";
-export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date; agentNote: string | null; holdoutPercent: number; /** About an order, not advertising: also goes to people who are not subscribed. */ transactional: boolean };
+export type Flow = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; createdAt: Date; agentNote: string | null; holdoutPercent: number; /** About an order, not advertising: also goes to people who are not subscribed. */ transactional: boolean; rules: Rules; tests: Record<string, TestState> };
 /** A step as the editor sends it: new steps have no id yet, a new email step has no campaign yet. */
 export type StepInput =
   | { id?: string; type: "wait"; amount: number; unit: "minutes" | "hours" | "days" }
@@ -25,7 +30,14 @@ export type StepInput =
   | { id?: string; type: "sms" | "whatsapp"; text: string }
   | { id?: string; type: "push"; title: string; text: string; url: string }
   | { id?: string; type: "check"; filter: unknown }
-  | { id?: string; type: "split"; filter: unknown; percent?: number; yes: StepInput[]; no: StepInput[] };
+  | { id?: string; type: "webhook"; endpointId: string }
+  | { id?: string; type: "change"; what: ChangeKind; name: string; value?: string }
+  | { id?: string; type: "notify"; memberId: string; text: string }
+  | { id?: string; type: "until"; event: WaitFor; name?: string; amount: number; unit: "minutes" | "hours" | "days" }
+  | { id?: string; type: "clock"; at: string; days: number[] }
+  | { id?: string; type: "split"; filter: unknown; percent?: number; about?: About; test?: SplitTest; yes: StepInput[]; no: StepInput[] };
+/** Rules as the editor or an agent sends them: the filters are checked here. */
+export type RulesInput = Omit<Rules, "only" | "exit"> & { only?: unknown; exit?: { ordered?: boolean; filter?: unknown } };
 
 export const LIVE_LOCKED = m("Pause the flow to change it.");
 const GONE = m("This flow no longer exists.");
@@ -46,6 +58,37 @@ const triggerSchema = z.union([
   z.object({ type: z.literal("back_in_stock") }).strict(),
   z.object({ type: z.literal("price_drop"), percent: z.number().int().min(1).max(90) }).strict(),
 ]);
+const aboutSchema = z.union([
+  z.object({ what: z.literal("value"), min: z.number().min(0).max(1_000_000_000) }).strict(),
+  z.object({ what: z.literal("product"), text: z.string().trim().min(1).max(200) }).strict(),
+  z.object({ what: z.literal("property"), name: z.string().trim().min(1).max(100), op: z.enum(["is", "contains", "at_least"]), value: z.string().trim().min(1).max(200) }).strict()
+    .refine((a) => a.op !== "at_least" || Number.isFinite(Number(a.value))),
+]);
+const rulesSchema = z
+  .object({
+    only: z.unknown(),
+    about: aboutSchema.optional(),
+    exit: z.object({ ordered: z.boolean().optional(), filter: z.unknown() }).partial().strict().optional(),
+    again: z.union([z.object({ mode: z.enum(["once", "always"]) }).strict(), z.object({ mode: z.literal("days"), days: z.number().int().min(1).max(3650) }).strict()]).optional(),
+  })
+  .partial()
+  .strict();
+/** Keeps only what limits something: a filter without conditions is no rule. */
+function cleanRules(raw: unknown): Rules {
+  const r = rulesSchema.parse(raw);
+  const real = (f: unknown) => {
+    const parsed = f ? parseFilter(f) : null;
+    return parsed?.conditions.length ? parsed : undefined;
+  };
+  const only = real(r.only);
+  const filter = real(r.exit?.filter);
+  return {
+    ...(only ? { only } : {}),
+    ...(r.about ? { about: r.about } : {}),
+    ...(filter || r.exit?.ordered ? { exit: { ...(r.exit?.ordered ? { ordered: true } : {}), ...(filter ? { filter } : {}) } } : {}),
+    ...(r.again ? { again: r.again } : {}),
+  };
+}
 const stepId = z.string().max(60).optional();
 const stepSchema: z.ZodType<StepInput> = z.lazy(() => z.union([
   z.object({ id: stepId, type: z.literal("wait"), amount: z.number().int().min(1).max(365), unit: z.enum(["minutes", "hours", "days"]) }).strict(),
@@ -53,10 +96,18 @@ const stepSchema: z.ZodType<StepInput> = z.lazy(() => z.union([
   z.object({ id: stepId, type: z.enum(["sms", "whatsapp"]), text: z.string().trim().min(1).max(1000) }).strict(),
   z.object({ id: stepId, type: z.literal("push"), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(200), url: z.url().max(1000).refine((u) => /^https?:\/\//i.test(u)) }).strict(),
   z.object({ id: stepId, type: z.literal("check"), filter: z.unknown() }).strict(),
-  z.object({ id: stepId, type: z.literal("split"), filter: z.unknown(), percent: z.number().int().min(1).max(99).optional(), yes: z.array(stepSchema).max(30), no: z.array(stepSchema).max(30) }).strict(),
+  z.object({ id: stepId, type: z.literal("webhook"), endpointId: z.uuid() }).strict(),
+  z.object({ id: stepId, type: z.literal("change"), what: z.enum(["field", "tag_add", "tag_remove", "topic_stop"]), name: z.string().trim().min(1).max(100), value: z.string().trim().max(1000).optional() }).strict()
+    .refine((s) => s.what !== "topic_stop" || isId(s.name)),
+  z.object({ id: stepId, type: z.literal("notify"), memberId: z.string().min(1).max(100), text: z.string().trim().min(1).max(1000) }).strict(),
+  z.object({ id: stepId, type: z.literal("until"), event: z.enum(["order", "click", "event"]), name: z.string().trim().min(1).max(100).optional(), amount: z.number().int().min(1).max(365), unit: z.enum(["minutes", "hours", "days"]) }).strict()
+    .refine((s) => s.event !== "event" || !!s.name),
+  z.object({ id: stepId, type: z.literal("clock"), at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), days: z.array(z.number().int().min(1).max(7)).min(1).max(7) }).strict(),
+  z.object({ id: stepId, type: z.literal("split"), filter: z.unknown(), percent: z.number().int().min(1).max(99).optional(), about: aboutSchema.optional(),
+    test: z.object({ metric: z.enum(["opens", "clicks", "orders"]), people: z.number().int().min(20).max(100_000) }).strict().optional(), yes: z.array(stepSchema).max(30), no: z.array(stepSchema).max(30) }).strict(),
 ]));
 
-const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt, agentNote: r.agentNote ?? null, holdoutPercent: r.holdoutPercent, transactional: r.transactional });
+const toFlow = (r: typeof flows.$inferSelect): Flow => ({ id: r.id, name: r.name, status: r.status as FlowStatus, trigger: r.trigger as Trigger, steps: (r.steps ?? []) as Step[], createdAt: r.createdAt, agentNote: r.agentNote ?? null, holdoutPercent: r.holdoutPercent, transactional: r.transactional, rules: (r.rules ?? {}) as Rules, tests: r.tests ?? {} });
 const isId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 export async function getFlow(id: string): Promise<Flow | null> {
@@ -71,7 +122,7 @@ export async function createFlow(input: { name: string; trigger: Trigger }): Pro
 }
 
 /** Changes a flow that is not live. New email steps get their own email (a campaign that belongs to the flow). */
-export async function updateFlow(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number; transactional?: boolean }): Promise<Flow> {
+export async function updateFlow(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number; transactional?: boolean; rules?: RulesInput }): Promise<Flow> {
   const f = await getFlow(id);
   if (!f) throw new Error(GONE);
   if (f.status === "live") throw new Error(LIVE_LOCKED);
@@ -93,6 +144,7 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
     // Another share is another pair of groups: the comparison starts over.
     set.holdoutSince = patch.holdoutPercent ? new Date() : null;
   }
+  if (patch.rules !== undefined) set.rules = cleanRules(patch.rules);
   if (patch.steps !== undefined) {
     const parsed = z.array(stepSchema).max(30).parse(patch.steps);
     const depth = (l: StepInput[]): number => Math.max(0, ...l.map((x) => (x.type === "split" ? 1 + Math.max(depth(x.yes), depth(x.no)) : 0)));
@@ -111,7 +163,7 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
         while (seen.has(sid)) sid = randomUUID().slice(0, 8);
         seen.add(sid);
         if (s.type === "check") out.push({ id: sid, type: "check", filter: parseFilter(s.filter) });
-        else if (s.type === "split") out.push({ id: sid, type: "split", filter: parseFilter(s.filter), ...(s.percent ? { percent: s.percent } : {}), yes: await build(s.yes), no: await build(s.no) });
+        else if (s.type === "split") out.push({ id: sid, type: "split", filter: parseFilter(s.filter), ...(s.percent ? { percent: s.percent, ...(s.test ? { test: s.test } : {}) } : s.about ? { about: s.about } : {}), yes: await build(s.yes), no: await build(s.no) });
         else if (s.type === "email") {
           emails++;
           let campaignId = s.campaignId && mine.has(s.campaignId) && !used.has(s.campaignId) ? s.campaignId : null;
@@ -127,6 +179,9 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
     };
     const steps = await build(parsed);
     set.steps = steps;
+    // A test goes on while its share and its question stay the same; another one starts from nothing.
+    const asked = new Map(splitTests(f.steps).map((x) => [x.id, JSON.stringify([x.percent, x.test.metric, x.test.people])]));
+    set.tests = Object.fromEntries(splitTests(steps).map((x) => [x.id, asked.get(x.id) === JSON.stringify([x.percent, x.test.metric, x.test.people]) && f.tests[x.id] ? f.tests[x.id] : { since: new Date().toISOString() }]));
     // Emails of removed steps go, unless they were already sent to someone: their report stays.
     const kept = allSteps(steps).flatMap((s) => (s.type === "email" ? [s.campaignId] : []));
     const unused = and(eq(campaigns.flowId, id), kept.length ? notInArray(campaigns.id, kept) : undefined, sql`not exists (select 1 from ${sends} where ${sends.campaignId} = ${campaigns.id})`);
@@ -155,18 +210,37 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
   }
   const t = await getT();
   if (!f.steps.length) return { ok: false, error: t("Add at least one step.") };
-  // Every email, in every branch, named the way the owner sees it: "Step 2, yes branch, step 1".
-  const emails: { campaignId: string; where: string }[] = [];
+  // Every step, in every branch, named the way the owner sees it: "Step 2, yes branch, step 1".
+  const all: { step: Step; where: string }[] = [];
   const walk = (list: Step[], prefix: string) =>
     list.forEach((s, i) => {
       const where = prefix ? t("{where}, step {n}", { where: prefix, n: i + 1 }) : t("Step {n}", { n: i + 1 });
-      if (s.type === "email") emails.push({ campaignId: s.campaignId, where });
+      all.push({ step: s, where });
       if (s.type === "split") {
         walk(s.yes, t("{where}, yes branch", { where }));
         walk(s.no, t("{where}, no branch", { where }));
       }
     });
   walk(f.steps, "");
+  const can = aboutOf(f.trigger.type);
+  if (f.rules.about && !can.includes(f.rules.about.what)) return { ok: false, error: t("Who gets in: what starts this flow does not say that. Change the rule or the start.") };
+  const [members, addresses, topics] = await Promise.all([
+    all.some((x) => x.step.type === "notify") ? listMembers() : [],
+    all.some((x) => x.step.type === "webhook") ? listEndpoints() : [],
+    all.some((x) => x.step.type === "change" && x.step.what === "topic_stop") ? listTopics() : [],
+  ]);
+  for (const { step: s, where } of all) {
+    const wrong =
+      s.type === "notify" && !members.some((x) => x.id === s.memberId) ? t("this person is no longer in the team. Choose someone else.")
+      : s.type === "webhook" && !addresses.some((x) => x.id === s.endpointId) ? t("the webhook address is gone. Choose another one.")
+      : s.type === "change" && s.what === "topic_stop" && !topics.some((x) => x.id === s.name) ? t("the topic is gone. Choose another one.")
+      : s.type === "split" && s.about && !can.includes(s.about.what) ? t("what starts this flow does not say that. Change the split or the start.")
+      : s.type === "split" && s.test && s.test.metric !== "orders" && (!branchEmails(s.yes).length || !branchEmails(s.no).length) ? t("a test by opens or clicks needs an email in both branches.")
+      : null;
+    if (wrong) return { ok: false, error: t("{where}: {error}", { where, error: wrong }) };
+  }
+  if (all.some((x) => x.step.type === "notify") && !(await getActiveProvider())) return { ok: false, error: t(NO_PROVIDER) };
+  const emails = all.flatMap(({ step: s, where }) => (s.type === "email" ? [{ campaignId: s.campaignId, where }] : []));
   const emailIds = emails.map((e) => e.campaignId);
   if (emailIds.length) {
     const rows = await db.select({ id: campaigns.id, subject: campaigns.subject, blocks: campaigns.blocks, coupon: campaigns.coupon }).from(campaigns).where(inArray(campaigns.id, emailIds));
@@ -200,43 +274,97 @@ export type FlowRow = Flow & { entered: number; /** Held back to compare with; n
 export async function listFlows(): Promise<FlowRow[]> {
   const rows = (await db.select().from(flows).orderBy(flows.createdAt)).map(toFlow);
   const counts = await db.execute<{ flow_id: string; entered: number; held: number; waiting: number; done: number; left: number }>(
-    sql`select flow_id, count(*) filter (where not held_out)::int as entered, count(*) filter (where held_out)::int as held, count(*) filter (where status = 'waiting')::int as waiting, count(*) filter (where status = 'done')::int as done, count(*) filter (where status = 'left' and not held_out)::int as left from flow_runs group by flow_id`,
+    sql`select flow_id, count(*) filter (where not held_out and status <> 'skipped')::int as entered, count(*) filter (where held_out)::int as held, count(*) filter (where status = 'waiting')::int as waiting, count(*) filter (where status = 'done')::int as done, count(*) filter (where status = 'left' and not held_out)::int as left from flow_runs group by flow_id`,
   );
   const by = new Map(counts.rows.map((c) => [c.flow_id, c]));
   return rows.map((f) => ({ ...f, held: by.get(f.id)?.held ?? 0, entered: by.get(f.id)?.entered ?? 0, waiting: by.get(f.id)?.waiting ?? 0, done: by.get(f.id)?.done ?? 0, left: by.get(f.id)?.left ?? 0 }));
 }
 
-export type StepStat = { subject?: string; sent: number; failed: number };
-/** What each sending step of a flow did so far, by step id. Waits and checks have no numbers. */
+export type StepStat = {
+  subject?: string; sent: number; failed: number;
+  /** People who reached the step, and those waiting there now. Counted since passes are kept (A3). */
+  came: number; waiting: number;
+  /** Splits and "wait until": who took which branch, or whether it happened. */
+  yes: number; no: number;
+  opened: number; clicked: number; orders: number; revenueCents: number;
+  /** A test of two ways: the counts so far and who won. */
+  test?: TestState & { counts: { yes: Side; no: Side } };
+};
+/** What each step of a flow did so far, by step id. */
 export async function flowStepStats(id: string): Promise<Record<string, StepStat>> {
   const f = await getFlow(id);
   if (!f) return {};
   const out: Record<string, StepStat> = {};
-  const mails = await db.execute<{ id: string; subject: string; sent: number; failed: number }>(
-    sql`select c.id, c.subject, count(s.id) filter (where s.status in ('sent', 'bounced', 'complained'))::int as sent, count(s.id) filter (where s.status = 'failed')::int as failed
-        from campaigns c left join sends s on s.campaign_id = c.id where c.flow_id = ${id} group by c.id`,
-  );
-  const texts = await db.execute<{ step_id: string; sent: number; failed: number }>(
-    sql`select m.step_id, count(*) filter (where m.status = 'sent')::int as sent, count(*) filter (where m.status = 'failed')::int as failed
-        from messages m join flow_runs r on r.id = m.run_id where r.flow_id = ${id} group by m.step_id`,
-  );
+  const [mails, texts, passed, waiting] = await Promise.all([
+    db.execute<{ id: string; subject: string; sent: number; failed: number; opened: number; clicked: number }>(
+      sql`select c.id, c.subject, count(s.id) filter (where s.status in ('sent', 'bounced', 'complained'))::int as sent, count(s.id) filter (where s.status = 'failed')::int as failed,
+            count(s.first_opened_at)::int as opened, count(s.first_clicked_at)::int as clicked
+          from campaigns c left join sends s on s.campaign_id = c.id where c.flow_id = ${id} group by c.id`,
+    ),
+    db.execute<{ step_id: string; sent: number; failed: number }>(
+      sql`select m.step_id, count(*) filter (where m.status = 'sent')::int as sent, count(*) filter (where m.status = 'failed')::int as failed
+          from messages m join flow_runs r on r.id = m.run_id where r.flow_id = ${id} group by m.step_id`,
+    ),
+    db.execute<{ step_id: string; n: number; yes: number; no: number; sent: number; failed: number }>(
+      sql`select p.step_id, count(*)::int as n, count(*) filter (where p.outcome = 'yes')::int as yes, count(*) filter (where p.outcome = 'no')::int as no,
+            count(*) filter (where p.outcome = 'sent')::int as sent, count(*) filter (where p.outcome = 'failed')::int as failed
+          from flow_passes p join flow_runs r on r.id = p.run_id where r.flow_id = ${id} group by 1`,
+    ),
+    db.execute<{ step_id: string; n: number }>(sql`select waiting_at as step_id, count(*)::int as n from flow_runs where flow_id = ${id} and status = 'waiting' and waiting_at is not null group by 1`),
+  ]);
+  const earned = await campaignRevenue(mails.rows.map((r) => r.id));
   for (const s of allSteps(f.steps)) {
+    const p = passed.rows.find((r) => r.step_id === s.id);
+    const w = waiting.rows.find((r) => r.step_id === s.id)?.n ?? 0;
+    // A wait is passed the moment it begins; anything else once it is over.
+    const st: StepStat = { sent: 0, failed: 0, came: (p?.n ?? 0) + (s.type === "wait" || s.type === "clock" ? 0 : w), waiting: w, yes: p?.yes ?? 0, no: p?.no ?? 0, opened: 0, clicked: 0, orders: 0, revenueCents: 0 };
     if (s.type === "email") {
-      const m = mails.rows.find((r) => r.id === s.campaignId);
-      out[s.id] = { subject: m?.subject ?? "", sent: m?.sent ?? 0, failed: m?.failed ?? 0 };
+      const c = mails.rows.find((r) => r.id === s.campaignId);
+      const money = earned.get(s.campaignId);
+      Object.assign(st, { subject: c?.subject ?? "", sent: c?.sent ?? 0, failed: c?.failed ?? 0, opened: c?.opened ?? 0, clicked: c?.clicked ?? 0, orders: money?.orders ?? 0, revenueCents: money?.revenueCents ?? 0 });
     } else if (s.type === "sms" || s.type === "whatsapp" || s.type === "push") {
-      const t = texts.rows.find((r) => r.step_id === s.id);
-      out[s.id] = { sent: t?.sent ?? 0, failed: t?.failed ?? 0 };
-    }
+      const x = texts.rows.find((r) => r.step_id === s.id);
+      Object.assign(st, { sent: x?.sent ?? 0, failed: x?.failed ?? 0 });
+    } else if (s.type === "notify" || s.type === "webhook") Object.assign(st, { sent: p?.sent ?? 0, failed: p?.failed ?? 0 });
+    out[s.id] = st;
+  }
+  const now = new Date();
+  for (const s of splitTests(f.steps)) {
+    const state = f.tests[s.id];
+    if (state) out[s.id].test = { ...state, counts: await testCounts(id, s, state.since, now) };
   }
   return out;
+}
+
+export type Waiting = { runId: string; contactId: string; email: string; name: string; enteredAt: Date; /** When they go on, at the latest. */ nextAt: Date };
+/** Who waits at a step now, those who go on first on top. */
+export async function flowPeople(id: string, stepId: string, limit = 100): Promise<Waiting[]> {
+  if (!isId(id)) return [];
+  const { rows } = await db.execute<{ id: string; contact_id: string; email: string; first_name: string | null; last_name: string | null; entered_at: string; next_at: string }>(
+    sql`select r.id, r.contact_id, c.email, c.first_name, c.last_name, r.entered_at, r.next_at from flow_runs r join contacts c on c.id = r.contact_id
+        where r.flow_id = ${id} and r.status = 'waiting' and r.waiting_at = ${stepId} order by r.next_at, c.email limit ${limit}`,
+  );
+  return rows.map((r) => ({ runId: r.id, contactId: r.contact_id, email: r.email, name: [r.first_name, r.last_name].filter(Boolean).join(" "), enteredAt: new Date(r.entered_at), nextAt: new Date(r.next_at) }));
+}
+
+/** Takes one person out of the flow. They get nothing more from it this time. */
+export async function takeOut(id: string, runId: string): Promise<void> {
+  if (!isId(id) || !isId(runId)) return;
+  await db.update(flowRuns).set({ status: "left", reason: m("Taken out by you."), waitingAt: null, waitingFor: null }).where(and(eq(flowRuns.id, runId), eq(flowRuns.flowId, id), eq(flowRuns.status, "waiting")));
+}
+
+/** Forgets who won a test and what was counted: from now on people are divided again. */
+export async function restartTest(id: string, stepId: string): Promise<void> {
+  const f = await getFlow(id);
+  if (!f?.tests[stepId]) return;
+  await db.execute(sql`update flows set tests = jsonb_set(tests, array[${stepId}::text], ${JSON.stringify({ since: new Date().toISOString() })}::jsonb) where id = ${id}`);
 }
 
 /** The flows one person entered, newest first. */
 export async function contactFlows(contactId: string): Promise<{ flowId: string; name: string; status: string; reason: string | null; heldOut: boolean; enteredAt: Date }[]> {
   if (!isId(contactId)) return [];
   const r = await db.execute<{ flow_id: string; name: string; status: string; reason: string | null; held_out: boolean; entered_at: string }>(
-    sql`select r.flow_id, f.name, r.status, r.reason, r.held_out, r.entered_at from flow_runs r join flows f on f.id = r.flow_id where r.contact_id = ${contactId} order by r.entered_at desc limit 50`,
+    sql`select r.flow_id, f.name, r.status, r.reason, r.held_out, r.entered_at from flow_runs r join flows f on f.id = r.flow_id where r.contact_id = ${contactId} and r.status <> 'skipped' order by r.entered_at desc limit 50`,
   );
   return r.rows.map((x) => ({ flowId: x.flow_id, name: x.name, status: x.status, reason: x.reason, heldOut: x.held_out, enteredAt: new Date(x.entered_at) }));
 }

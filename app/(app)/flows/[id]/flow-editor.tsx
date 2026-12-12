@@ -5,42 +5,23 @@ import { SEND_ONLY, useCan } from "@/components/role";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowLeft, ArrowUp, Bell, Clock, Filter as FilterIcon, Flag, GitFork, Mail, MessageCircle, MessageSquareText, Plus, Trash2, Zap } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Flag, Plus, Trash2, Trophy, Zap } from "lucide-react";
 import { Badge, type Tone } from "@/components/ui";
-import { FilterBuilder } from "@/components/filter-builder";
-import { describeFilter, emptyFilter, type Filter } from "@/lib/contacts/filter-types";
-import { canBeTransactional, describeTrigger, MAX_DEPTH, nobodyHeldBack, type FlowStatus, type Step, type Trigger } from "@/lib/flows/types";
+import { aboutOf, canBeTransactional, describeTrigger, MAX_DEPTH, nobodyHeldBack, type FlowStatus, type Rules, type SplitTest, type Step, type Trigger } from "@/lib/flows/types";
 import type { StepInput, StepStat } from "@/lib/flows/service";
-import { Dialog, field, primary, quiet } from "../../forms/forms-client";
+import { Dialog, primary, quiet } from "../../forms/forms-client";
 import { onceOrAgain, TriggerFields } from "../flows-client";
 import { HOLDOUT_CHOICES } from "@/lib/campaigns/holdout-types";
-import { deleteFlowAction, flowStatusAction, saveFlowAction } from "../actions";
+import { deleteFlowAction, flowStatusAction, restartTestAction, saveFlowAction } from "../actions";
+import { PeopleDialog } from "./people-dialog";
+import { RulesPanel } from "./rules-panel";
+import { StepFields } from "./step-fields";
+import { blank, describe, GROUPS, kinds, type Options, type Ready } from "./steps";
 import { useFormat, useT } from "@/components/i18n";
 import { m, type T } from "@/lib/i18n/translate";
 
-type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null; holdoutPercent: number; transactional: boolean };
-type Kind = Step["type"];
-type Ready = { email: boolean; sms: boolean; whatsapp: boolean };
-
+type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null; holdoutPercent: number; transactional: boolean; rules: Rules };
 const statusLabel: Record<FlowStatus, [string, Tone]> = { live: [m("Live"), "leaf"], paused: [m("Paused"), "wheat"], draft: [m("Draft"), "grey"] };
-const kinds: Record<Kind, { icon: typeof Mail; chip: string; label: string; about: string }> = {
-  wait: { icon: Clock, chip: "bg-mist text-muted", label: m("Wait"), about: m("Hold everyone for a set time.") },
-  email: { icon: Mail, chip: "bg-blue-soft text-blue", label: m("Email"), about: m("Send an email you write for this flow.") },
-  sms: { icon: MessageSquareText, chip: "bg-leaf-soft text-leaf", label: "SMS", about: m("Text people who agreed to SMS.") },
-  whatsapp: { icon: MessageCircle, chip: "bg-leaf-soft text-leaf", label: "WhatsApp", about: m("Message people who agreed to WhatsApp.") },
-  push: { icon: Bell, chip: "bg-wheat-soft text-[#8a5d0c]", label: m("Notification"), about: m("Notify the person's browser, if it agreed.") },
-  check: { icon: FilterIcon, chip: "bg-mist text-ink", label: m("Condition"), about: m("Only matching people go on. The others leave.") },
-  split: { icon: GitFork, chip: "bg-ink/10 text-ink", label: m("Split"), about: m("Two branches: by a condition, or at random to compare two ways.") },
-};
-const blank: Record<Kind, () => StepInput> = {
-  wait: () => ({ type: "wait", amount: 1, unit: "days" }),
-  email: () => ({ type: "email" }),
-  sms: () => ({ type: "sms", text: "" }),
-  whatsapp: () => ({ type: "whatsapp", text: "" }),
-  push: () => ({ type: "push", title: "", text: "", url: "https://" }),
-  check: () => ({ type: "check", filter: emptyFilter() }),
-  split: () => ({ type: "split", filter: emptyFilter(), yes: [], no: [] }),
-};
 
 /** Where a list of steps sits: the splits and branches that lead to it from the top list. */
 type Addr = { at: number; branch: "yes" | "no" }[];
@@ -70,37 +51,6 @@ function branchName(t: T, addr: Addr, lower = false): string {
 }
 /** "Step 3", or "Step 2, yes branch, step 1" inside a branch. */
 const placeName = (t: T, addr: Addr, index: number, lower = false) => stepName(t, branchName(t, addr, lower), index + 1, lower);
-const short = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n)}…` : s);
-
-function describe(t: T, step: Step, stat: StepStat | undefined, everyone: boolean): { title: string; sub: string } {
-  switch (step.type) {
-    case "wait": {
-      const n = step.amount;
-      const title =
-        step.unit === "minutes"
-          ? t("Wait {n, plural, one {# minute} other {# minutes}}", { n })
-          : step.unit === "hours"
-            ? t("Wait {n, plural, one {# hour} other {# hours}}", { n })
-            : t("Wait {n, plural, one {# day} other {# days}}", { n });
-      return { title, sub: t("Then everyone moves on.") };
-    }
-    case "email":
-      return { title: stat?.subject?.trim() ? stat.subject : t("Email without a subject yet"), sub: everyone ? t("To every customer, subscribed or not.") : t("To everyone still subscribed.") };
-    case "sms":
-      return { title: short(step.text), sub: t("Only to people who agreed to SMS. Others skip it.") };
-    case "whatsapp":
-      return { title: short(step.text), sub: t("Only to people who agreed to WhatsApp. Others skip it.") };
-    case "push":
-      return { title: short(step.title), sub: short(step.text) };
-    case "check":
-      return { title: short(describeFilter(step.filter, t), 110), sub: t("People who do not match leave the flow here.") };
-    case "split":
-      if (step.percent)
-        return { title: t("At random: {yes}% and {no}%", { yes: step.percent, no: 100 - step.percent }), sub: t("Chance decides, and stays the same for each person. Both branches then go on below.") };
-      return { title: short(describeFilter(step.filter, t), 110), sub: t("Matching people take the yes branch, the others the no branch. Both then go on below.") };
-  }
-}
-
 const Wire = () => <div className="mx-auto h-5 w-px bg-[#b3bdcd]" />;
 const Problem = ({ text }: { text: string | null }) =>
   text ? (
@@ -109,124 +59,36 @@ const Problem = ({ text }: { text: string | null }) =>
     </p>
   ) : null;
 
-function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onChange: (s: StepInput) => void; fields: string[]; ready: Ready }) {
+/** How a test of two ways stands, or who won. Yes is the first branch. */
+function TestResult({ test, settings, where, pending, onRestart }: { test: NonNullable<StepStat["test"]>; settings: SplitTest; where: string; pending: boolean; onRestart: () => void }) {
   const t = useT();
-  if (draft.type === "wait")
-    return (
-      <div className="grid grid-cols-2 gap-3">
-        <label className="block text-[13px] font-medium">
-          {t("How long")}
-          <input type="number" min={1} max={365} className={`${field} num mt-1`} value={draft.amount} onChange={(e) => onChange({ ...draft, amount: Number(e.target.value) })} required />
-        </label>
-        <label className="block text-[13px] font-medium">
-          {t("Unit")}
-          <select className={`${field} mt-1`} value={draft.unit} onChange={(e) => onChange({ ...draft, unit: e.target.value as "minutes" | "hours" | "days" })}>
-            <option value="minutes">{t("Minutes")}</option>
-            <option value="hours">{t("Hours")}</option>
-            <option value="days">{t("Days")}</option>
-          </select>
-        </label>
-      </div>
-    );
-  if (draft.type === "email")
-    return (
-      <div className="space-y-2 text-[13px]">
-        {draft.campaignId ? (
-          <p>
-            {t.rich("<a>Write the email</a> in the email editor: subject, content and a test send.", {
-              a: (c) => (
-                <Link href={`/campaigns/${draft.campaignId}`} className="font-semibold text-blue hover:underline">
-                  {c}
-                </Link>
-              ),
-            })}
-          </p>
-        ) : (
-          <p className="text-muted">{t("Save this step, then open it to write the email.")}</p>
-        )}
-        {!ready.email && <p className="text-stamp">{t("No mail provider is connected yet. Connect one in Settings before you turn the flow on.")}</p>}
-      </div>
-    );
-  if (draft.type === "sms" || draft.type === "whatsapp") {
-    const sms = draft.type === "sms";
-    return (
-      <div className="space-y-2">
-        <label className="block text-[13px] font-medium">
-          {t("Message")}
-          <textarea className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px]" rows={4} maxLength={1000} value={draft.text} onChange={(e) => onChange({ ...draft, text: e.target.value })} required />
-        </label>
-        <p className="text-xs text-muted">
-          {sms
-            ? t.rich("<n>{count}</n> characters. One SMS holds 160; longer texts cost more.", { count: draft.text.length, n: (c) => <span className="num">{c}</span> })
-            : t.rich("<n>{count}</n> characters.", { count: draft.text.length, n: (c) => <span className="num">{c}</span> })}{" "}
-          {t("Personal fields work, for example {name}, {product} with {url} for what the flow is about, and {order} with {tracking} for their order. Messages wait between 21:00 and 08:00.", {
-            name: "{{first_name|there}}",
-            product: "{{product}}",
-            url: "{{product_url}}",
-            order: "{{order_number}}",
-            tracking: "{{tracking_url}}",
-          })}
-        </p>
-        {sms && <p className="text-xs text-muted">{t("Say who you are and how to stop, for example “Reply STOP to opt out”.")}</p>}
-        {!sms && <p className="text-xs text-muted">{t("WhatsApp delivers a message you start only if its text is a template approved in your Twilio account.")}</p>}
-        {!(sms ? ready.sms : ready.whatsapp) && <p className="text-[13px] text-stamp">{sms ? t("No SMS sender is set up in Settings yet. Until then people skip this step.") : t("No WhatsApp sender is set up in Settings yet. Until then people skip this step.")}</p>}
-      </div>
-    );
-  }
-  if (draft.type === "push")
-    return (
-      <div className="space-y-3">
-        <label className="block text-[13px] font-medium">
-          {t("Title")}
-          <input className={`${field} mt-1`} maxLength={80} value={draft.title} onChange={(e) => onChange({ ...draft, title: e.target.value })} required />
-        </label>
-        <label className="block text-[13px] font-medium">
-          {t("Text")}
-          <input className={`${field} mt-1`} maxLength={200} value={draft.text} onChange={(e) => onChange({ ...draft, text: e.target.value })} required />
-        </label>
-        <label className="block text-[13px] font-medium">
-          {t("Opens this page when clicked")}
-          <input type="url" className={`${field} num mt-1`} value={draft.url} onChange={(e) => onChange({ ...draft, url: e.target.value })} placeholder={t("https://shop.example.com/new")} required />
-        </label>
-        <p className="text-xs text-muted">{t("Reaches the person's browsers that agreed to notifications on your site. People without one skip this step.")}</p>
-      </div>
-    );
-  if (draft.type !== "check" && draft.type !== "split") return null;
-  const byChance = draft.type === "split" && !!draft.percent;
+  const f = useFormat();
+  const canSend = useCan("send");
+  const side = (s: { people: number; good: number }) => {
+    const v = { good: s.good, people: s.people, share: s.people ? f.percent(s.good / s.people) : "–" };
+    return settings.metric === "orders"
+      ? t("{good, number} of {people, number} ordered ({share})", v)
+      : settings.metric === "clicks"
+        ? t("{good, number} of {people, number} clicked ({share})", v)
+        : t("{good, number} of {people, number} opened ({share})", v);
+  };
   return (
-    <div className="space-y-2">
-      {draft.type === "split" && (
-        <fieldset className="mb-3 space-y-2 text-[13px]">
-          <legend className="mb-1 font-medium">{t("Who takes the yes branch")}</legend>
-          <label className="flex items-center gap-2">
-            <input type="radio" name="split" checked={!byChance} onChange={() => onChange({ ...draft, percent: undefined })} className="accent-blue" />
-            {t("People who match a condition")}
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="radio" name="split" checked={byChance} onChange={() => onChange({ ...draft, percent: 50 })} className="accent-blue" />
-            {t("A random share of people")}
-          </label>
-        </fieldset>
-      )}
-      {draft.type === "split" && byChance ? (
-        <label className="block text-[13px] font-medium">
-          {t("Percent in the yes branch")}
-          <input type="number" min={1} max={99} className={`${field} num mt-1`} value={draft.percent} onChange={(e) => onChange({ ...draft, percent: Math.min(99, Math.max(1, Math.round(Number(e.target.value)) || 1)) })} required />
-          <span className="mt-1 block text-xs font-normal text-muted">{t("Use it to compare two emails or two waits. Each step shows how many it reached; open an email's report to see its opens and clicks.")}</span>
-        </label>
-      ) : (
-      <FilterBuilder value={draft.filter as Filter} onChange={(f) => onChange({ ...draft, filter: f })} fields={fields} />
-      )}
-      {!byChance && <p className="text-xs text-muted">
-        {draft.type === "check"
-          ? t("Looked at when the person reaches this step. People who match go on; the others leave the flow.")
-          : t("Looked at when the person reaches this step. People who match take the yes branch; the others take the no branch. Add the branches' steps on the canvas.")}
-      </p>}
+    <div className="mt-2.5 space-y-1 rounded-lg bg-mist px-3 py-2 text-xs">
+      <p className="flex items-center gap-1.5 font-semibold" role="status">
+        {test.winner && <Trophy size={13} className="text-leaf" />}
+        {test.winner === "yes" ? t("The yes branch won. Everyone new takes it.") : test.winner === "no" ? t("The no branch won. Everyone new takes it.") : t("The test is running")}
+      </p>
+      <p className="num text-muted">{t("Yes: {result}", { result: side(test.counts.yes) })}</p>
+      <p className="num text-muted">{t("No: {result}", { result: side(test.counts.no) })}</p>
+      {!test.winner && <p className="text-muted">{t("Needs at least {n, number} people in each, three days after the split.", { n: settings.people })}</p>}
+      <button type="button" className="font-semibold text-blue hover:underline disabled:opacity-50" disabled={pending || !canSend} title={canSend ? undefined : t(SEND_ONLY)} aria-label={t("Start the test at {where} over", { where })} onClick={onRestart}>
+        {t("Start over")}
+      </button>
     </div>
   );
 }
 
-export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow: FlowView; stats: Record<string, StepStat>; counts: { held: number; entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready }) {
+export function FlowEditor({ flow, stats, counts, tags, fields, ready, options, currency }: { flow: FlowView; stats: Record<string, StepStat>; counts: { held: number; entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready; options: Options; currency: string }) {
   const canSend = useCan("send");
   const t = useT();
   const ask = useConfirm();
@@ -240,6 +102,8 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
   const [editing, setEditing] = useState<{ addr: Addr; index: number | null; draft: StepInput } | null>(null);
   const [triggerDraft, setTriggerDraft] = useState<Trigger | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
+  /** The step whose waiting people are shown. */
+  const [people, setPeople] = useState<{ stepId: string; where: string } | null>(null);
   const [pending, start] = useTransition();
   const locked = flow.status === "live";
 
@@ -284,6 +148,29 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
     });
   };
 
+  const restart = async (stepId: string) => {
+    if (!(await ask(t("Start the test over? What was counted so far is forgotten, and people are divided again."), t("Start over"), "plain"))) return;
+    start(async () => {
+      await restartTestAction(flow.id, stepId);
+      router.refresh();
+    });
+  };
+  /** What a step did, in a few words each. */
+  const numbers = (s: Step, st: StepStat | undefined): string[] => {
+    if (!st) return [];
+    if (s.type === "split") return [t("{yes} yes, {no} no", { yes: int(st.yes), no: int(st.no) })];
+    if (s.type === "until") return [t("{came} came, {yes} did it, {no} did not", { came: int(st.came), yes: int(st.yes), no: int(st.no) })];
+    if (!["email", "sms", "whatsapp", "push", "notify", "webhook"].includes(s.type)) return [t("{n} came", { n: int(st.came) })];
+    const sent = st.failed ? t("{sent} sent, {failed} failed", { sent: int(st.sent), failed: int(st.failed) }) : t("{sent} sent", { sent: int(st.sent) });
+    if (s.type !== "email" || !st.sent) return [sent];
+    return [
+      sent,
+      t("{share} opened", { share: f.percent(st.opened / st.sent, 0) }),
+      t("{share} clicked", { share: f.percent(st.clicked / st.sent, 0) }),
+      ...(st.orders ? [t("{amount} from {n, plural, one {# order} other {# orders}}", { amount: f.money(st.revenueCents, currency), n: st.orders })] : []),
+    ];
+  };
+
   const card = "w-full max-w-[420px] rounded-xl border border-line bg-surface p-3.5 text-left shadow-[0_1px_0_rgba(20,33,61,0.06)]";
   const iconButton = "grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-mist disabled:opacity-30";
   /** One list of steps with its "Add a step" button; a split draws its two branches side by side. */
@@ -291,7 +178,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
     <>
       {list.map((s, i) => {
         const k = kinds[s.type];
-        const d = describe(t, s, stats[s.id], flow.transactional);
+        const d = describe(t, f, s, stats[s.id], { ...options, everyone: flow.transactional });
         const stat = stats[s.id];
         const where = placeName(t, addr, i);
         const whereLower = placeName(t, addr, i, true);
@@ -317,7 +204,16 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
               <p className="break-words font-semibold leading-snug">{d.title}</p>
               <p className="text-xs text-muted">{d.sub}</p>
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="num text-xs text-muted">{stat ? (stat.failed ? t("{sent} sent, {failed} failed", { sent: int(stat.sent), failed: int(stat.failed) }) : t("{sent} sent", { sent: int(stat.sent) })) : ""}</span>
+                <span className="num flex flex-wrap gap-x-2.5 text-xs text-muted">
+                  {numbers(s, stat).map((n) => (
+                    <span key={n}>{n}</span>
+                  ))}
+                  {!!stat?.waiting && (
+                    <button type="button" className="font-semibold text-blue hover:underline" aria-label={t("Who waits at {where}", { where: whereLower })} onClick={() => setPeople({ stepId: s.id, where })}>
+                      {t("{n} waiting", { n: int(stat.waiting) })}
+                    </button>
+                  )}
+                </span>
                 <span className="flex gap-2">
                   {s.type === "email" && (
                     <Link href={`/campaigns/${s.campaignId}`} className="text-[13px] font-semibold text-blue hover:underline">
@@ -331,6 +227,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
                   )}
                 </span>
               </div>
+              {s.type === "split" && s.test && stat?.test && <TestResult test={stat.test} settings={s.test} where={whereLower} pending={pending} onRestart={() => restart(s.id)} />}
             </div>
             {s.type === "split" && (
               <div className="mt-0 flex w-full items-start justify-center gap-4">
@@ -355,7 +252,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
             <Flag size={12} /> {addr.length ? t("Then on below") : t("End")}
           </span>
         ) : (
-          <button type="button" className={quiet + " bg-surface"} onClick={() => setEditing({ addr, index: null, draft: blank[steps.length || addr.length ? "wait" : "email"]() })}>
+          <button type="button" className={quiet + " bg-surface"} onClick={() => setEditing({ addr, index: null, draft: blank[steps.length || addr.length ? "wait" : "email"](options) })}>
             <Plus size={14} /> {t("Add a step")}
           </button>
         )}
@@ -491,6 +388,8 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
             : t("Let a share of people get nothing, to see what this flow really adds.")}</span>
       </div>}
 
+      <RulesPanel rules={flow.rules} trigger={trigger} fields={fields} locked={locked} pending={pending} error={dialogError} onSave={(rules, done) => save({ rules }, done)} onClose={() => setDialogError(null)} />
+
       <div className="canvas-dots overflow-x-auto rounded-2xl border border-line px-4 py-8">
         <ol className="mx-auto flex w-max min-w-full flex-col items-center" aria-label={t("Steps of the flow")}>
           <li className="flex w-full justify-center">
@@ -499,7 +398,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
                 <Zap size={13} /> {t("Start")}
               </span>
               <p className="font-semibold leading-snug">{describeTrigger(trigger, t)}</p>
-              <p className="text-xs text-muted">{onceOrAgain(t, trigger)}</p>
+              {!flow.rules.again && <p className="text-xs text-muted">{onceOrAgain(t, trigger)}</p>}
             </button>
           </li>
           {stepList(steps, [])}
@@ -530,6 +429,8 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
         </Dialog>
       )}
 
+      {people && <PeopleDialog flowId={flow.id} stepId={people.stepId} where={people.where} total={stats[people.stepId]?.waiting ?? 0} onClose={() => setPeople(null)} />}
+
       {editing && (
         <Dialog
           label={editing.index === null ? t("Add a step") : t("Change the step")}
@@ -539,7 +440,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
                 ? t("Add a step to {where}", { where: branchName(t, editing.addr, true) })
                 : t("Add a step")
               : t("{where}: {kind}", { where: placeName(t, editing.addr, editing.index), kind: t(kinds[editing.draft.type].label) })
-          } onClose={close} wide={editing.draft.type === "check" || editing.draft.type === "split"}>
+          } onClose={close} wide={editing.index === null || editing.draft.type === "check" || editing.draft.type === "split"}>
           <form
             className="space-y-4"
             onSubmit={(e) => {
@@ -550,27 +451,34 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
             {editing.index === null && (
               <fieldset>
                 <legend className="mb-1.5 text-[13px] font-medium">{t("What happens")}</legend>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {(Object.keys(kinds) as Kind[]).filter((type) => type !== "split" || editing.addr.length < MAX_DEPTH).map((type) => {
-                    const k = kinds[type];
-                    const on = editing.draft.type === type;
-                    return (
-                      <label key={type} className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 ${on ? "border-blue ring-2 ring-blue/25" : "border-line hover:border-ink/30"}`}>
-                        <input type="radio" name="kind" className="sr-only" checked={on} onChange={() => setEditing({ ...editing, draft: blank[type]() })} />
-                        <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md ${k.chip}`}>
-                          <k.icon size={13} />
-                        </span>
-                        <span>
-                          <span className="block text-[13px] font-semibold">{t(k.label)}</span>
-                          <span className="block text-xs text-muted">{t(k.about)}</span>
-                        </span>
-                      </label>
-                    );
-                  })}
+                <div className="space-y-3">
+                  {GROUPS.map(([group, list]) => (
+                    <div key={group}>
+                      <p className="mb-1 text-xs text-muted">{t(group)}</p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {list.filter((type) => type !== "split" || editing.addr.length < MAX_DEPTH).map((type) => {
+                          const k = kinds[type];
+                          const on = editing.draft.type === type;
+                          return (
+                            <label key={type} className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 ${on ? "border-blue ring-2 ring-blue/25" : "border-line hover:border-ink/30"}`}>
+                              <input type="radio" name="kind" className="sr-only" checked={on} onChange={() => setEditing({ ...editing, draft: blank[type](options) })} />
+                              <span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md ${k.chip}`}>
+                                <k.icon size={13} />
+                              </span>
+                              <span>
+                                <span className="block text-[13px] font-semibold">{t(k.label)}</span>
+                                <span className="block text-xs text-muted">{t(k.about)}</span>
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </fieldset>
             )}
-            <StepFields draft={editing.draft} onChange={(draft) => setEditing({ ...editing, draft })} fields={fields} ready={ready} />
+            <StepFields draft={editing.draft} onChange={(draft) => setEditing({ ...editing, draft })} fields={fields} tags={tags} ready={ready} options={options} can={aboutOf(trigger.type)} />
             <Problem text={dialogError} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               {editing.index !== null ? (

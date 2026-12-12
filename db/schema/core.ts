@@ -155,6 +155,10 @@ export const flows = pgTable("flows", {
   holdoutSince: ts("holdout_since"),
   /** About an order the person made, not advertising: its emails go to people who are not subscribed, without an unsubscribe line. Only the owner sets it. */
   transactional: boolean("transactional").notNull().default(false),
+  /** Who gets in, who leaves early and how often a person may come: Rules in lib/flows/types.ts. */
+  rules: jsonb("rules").$type<unknown>().notNull().default({}),
+  /** Tests of two ways (a split by chance with a winner), by the id of the split: since when it counts, and who won. */
+  tests: jsonb("tests").$type<Record<string, { since: string; winner?: "yes" | "no"; at?: string }>>().notNull().default({}),
   createdAt: createdAt(),
 });
 
@@ -234,9 +238,15 @@ export const flowRuns = pgTable(
     stepId: text("step_id"),
     /** What brought the person in this time: "" for triggers that happen once, otherwise a cart, a day, a year or an event. */
     entryKey: text("entry_key").notNull().default(""),
-    /** waiting, done or left */
+    /** waiting, done, left, or skipped: the flow's rules did not let them in, so they are in no number */
     status: text("status").notNull().default("waiting"),
     reason: text("reason"),
+    /** The step they wait at. `step_id` is where they go on, which after a wait is the step behind it. */
+    waitingAt: text("waiting_at"),
+    /** What wakes them: "order", "click" or "event:<name>". "!" once it happened. */
+    waitingFor: text("waiting_for"),
+    /** When that wait began: what happened before does not end it. */
+    waitingSince: timestamp("waiting_since", { withTimezone: true }),
     nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),
     /** A worker is on it until then. If the worker dies, the hold runs out and another takes over. */
     heldUntil: ts("held_until"),
@@ -248,6 +258,19 @@ export const flowRuns = pgTable(
     // Nobody is in the same flow twice at the same time, even when two events arrive at once.
     // Two orders are two occasions: their messages must not wait for each other.
     uniqueIndex("flow_runs_one_waiting").on(t.flowId, t.contactId).where(sql`status = 'waiting' and entry_key not like 'order:%'`), index("flow_runs_due").on(t.status, t.nextAt), index("flow_runs_contact").on(t.contactId)],
+);
+
+/** Each step a person passed, once. Keeps a step from happening twice, and is what the numbers on the canvas count. */
+export const flowPasses = pgTable(
+  "flow_passes",
+  {
+    runId: uuid("run_id").notNull().references(() => flowRuns.id, { onDelete: "cascade" }),
+    stepId: text("step_id").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+    /** yes or no for splits and "wait until"; sent, skipped or failed for what goes out; otherwise null. */
+    outcome: text("outcome"),
+  },
+  (t) => [primaryKey({ columns: [t.runId, t.stepId] }), index("flow_passes_step").on(t.stepId, t.at)],
 );
 
 export const suppressions = pgTable("suppressions", {

@@ -1,16 +1,36 @@
 import { listTopics } from "@/lib/contacts/topics";
 import { z } from "zod";
-import { getFlow, listFlows } from "@/lib/flows/service";
-import { describeTrigger, type Step } from "@/lib/flows/types";
+import { flowPeople, flowStepStats, getFlow, listFlows, type StepStat } from "@/lib/flows/service";
+import { describeAbout, describeTrigger, type Rules, type Step } from "@/lib/flows/types";
+import { listEndpoints } from "@/lib/events/endpoints";
+import { listMembers } from "@/lib/team";
 
+/** Steps that read the same way they are written, for get_flow and update_flow. */
+export function plainStep(s: Exclude<Step, { type: "wait" | "email" | "check" | "split" | "push" }>): Record<string, unknown> {
+  switch (s.type) {
+    case "webhook":
+      return { id: s.id, type: s.type, address_id: s.endpointId };
+    case "notify":
+      return { id: s.id, type: s.type, member_id: s.memberId, text: s.text };
+    default:
+      return { ...s };
+  }
+}
+/** The rules of a flow; filters in words. */
+export const rulesOut = (r: Rules) => ({
+  ...(r.only ? { only: describeFilter(r.only) } : {}),
+  ...(r.about ? { about: r.about } : {}),
+  ...(r.exit ? { exit: { ...(r.exit.ordered ? { ordered: true } : {}), ...(r.exit.filter ? { filter: describeFilter(r.exit.filter) } : {}) } } : {}),
+  ...(r.again ? { again: r.again } : {}),
+});
 /** Every step carries its id: passing the steps back to update_flow with their ids keeps each waiting person's place. */
 function readStepOut(s: Step): Record<string, unknown> {
   if (s.type === "wait") return { id: s.id, type: "wait", for: `${s.amount} ${s.unit}` };
   if (s.type === "email") return { id: s.id, type: "email", campaign_id: s.campaignId };
   if (s.type === "check") return { id: s.id, type: "continue only if", filter: describeFilter(s.filter) };
-  if (s.type === "split") return { id: s.id, type: "split", if: s.percent ? `${s.percent}% of people, at random` : describeFilter(s.filter), yes: s.yes.map(readStepOut), no: s.no.map(readStepOut) };
+  if (s.type === "split") return { id: s.id, type: "split", if: s.percent ? `${s.percent}% of people, at random` : s.about ? describeAbout(s.about) : describeFilter(s.filter), ...(s.test ? { test: s.test } : {}), yes: s.yes.map(readStepOut), no: s.no.map(readStepOut) };
   if (s.type === "push") return { id: s.id, type: "push", title: s.title, text: s.text, url: s.url };
-  return { id: s.id, type: s.type, text: s.text };
+  return plainStep(s);
 }
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { count, desc, eq, ilike, or, sql } from "drizzle-orm";
@@ -396,7 +416,7 @@ export const readTools = [
   tool({
     name: "get_flow",
     title: "Get a flow",
-    description: "One flow with its steps in order. An email step names the campaign that holds its content; read it with get_campaign or preview_campaign.",
+    description: "One flow with its rules and its steps in order, with how many people came to each step, how many wait there now, and what its emails brought. An email step names the campaign that holds its content; read it with get_campaign or preview_campaign.",
     access: "read",
     input: { id: idArg("flow") },
     summary: (a) => `flow ${a.id}`,
@@ -409,8 +429,54 @@ export const readTools = [
         status: f.status,
         trigger: describeTrigger(f.trigger),
         about_an_order: f.transactional,
-        steps: f.steps.map(readStepOut),
+        rules: rulesOut(f.rules),
+        steps: withNumbers(f.steps.map(readStepOut), await flowStepStats(f.id)),
       };
     },
   }),
+  tool({
+    name: "list_flow_options",
+    title: "What flow steps can point to",
+    description: "Ids for the steps of a flow: people of the team (notify), webhook addresses (webhook) and topics (change, topic_stop). Only the owner adds addresses, in Settings; of each you see the host.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      const [members, addresses, topics] = await Promise.all([listMembers(), listEndpoints(), listTopics()]);
+      return {
+        team: members.map((x) => ({ id: x.id, name: x.name, role: x.role })),
+        webhook_addresses: addresses.map((x) => ({ id: x.id, host: new URL(x.url).host, active: x.status === "active" })),
+        topics: topics.map((x) => ({ id: x.id, name: x.name })),
+      };
+    },
+  }),
+  tool({
+    name: "list_flow_people",
+    title: "Who waits at a step",
+    description: "People who wait at one step of a flow now, those who go on first on top. At most 100.",
+    access: "read",
+    input: { id: idArg("flow"), step_id: z.string().max(60).describe("From get_flow.") },
+    summary: (a) => `flow ${a.id}, step ${a.step_id}`,
+    async run(a) {
+      if (!(await getFlow(a.id))) throw new ToolError("No flow with that id.");
+      return { people: (await flowPeople(a.id, a.step_id)).map((p) => ({ contact_id: p.contactId, email: p.email, entered: p.enteredAt.toISOString(), goes_on: p.nextAt.toISOString() })) };
+    },
+  }),
 ];
+
+/** Puts a step's numbers next to it, in branches too. */
+function withNumbers(steps: Record<string, unknown>[], stats: Record<string, StepStat>): Record<string, unknown>[] {
+  return steps.map((s) => {
+    const n = stats[s.id as string];
+    if (!n) return s;
+    const split = s.type === "split" ? { yes: withNumbers(s.yes as Record<string, unknown>[], stats), no: withNumbers(s.no as Record<string, unknown>[], stats), took_yes: n.yes, took_no: n.no } : {};
+    return {
+      ...s,
+      ...split,
+      came: n.came,
+      waiting: n.waiting,
+      ...(s.type === "email" ? { sent: n.sent, opened: n.opened, clicked: n.clicked, orders: n.orders, revenue: n.revenueCents / 100 } : {}),
+      ...(n.test ? { test_so_far: { since: n.test.since, winner: n.test.winner ?? null, yes: n.test.counts.yes, no: n.test.counts.no } } : {}),
+    };
+  });
+}

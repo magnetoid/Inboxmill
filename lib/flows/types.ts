@@ -32,8 +32,29 @@ export type Step =
   | { id: string; type: "whatsapp"; text: string }
   | { id: string; type: "push"; title: string; text: string; url: string }
   | { id: string; type: "check"; filter: Filter }
-  /** With `percent`, the split is by chance: that share of people takes the yes branch, whatever the filter says. */
-  | { id: string; type: "split"; filter: Filter; percent?: number; yes: Step[]; no: Step[] };
+  /** Posts the person to one of the webhook addresses in Settings. */
+  | { id: string; type: "webhook"; endpointId: string }
+  /** `name` is the field, the tag, or the id of the topic. An empty `value` empties the field. */
+  | { id: string; type: "change"; what: ChangeKind; name: string; value?: string }
+  /** Emails one person of the team. */
+  | { id: string; type: "notify"; memberId: string; text: string }
+  /** Until the person does this, but never longer than the limit. Then they go on either way. */
+  | { id: string; type: "until"; event: WaitFor; name?: string; amount: number; unit: WaitUnit }
+  /** Until the next time the clock says this ("09:30") on one of these days, 1 Monday to 7 Sunday. */
+  | { id: string; type: "clock"; at: string; days: number[] }
+  /**
+   * Three ways to divide: by the filter; with `percent`, by chance: that share of people takes the yes branch; with `about`, by what
+   * started the flow. `test` picks the better branch of a split by chance after a while.
+   */
+  | { id: string; type: "split"; filter: Filter; percent?: number; about?: About; test?: SplitTest; yes: Step[]; no: Step[] };
+export type ChangeKind = "field" | "tag_add" | "tag_remove" | "topic_stop";
+export type WaitFor = "order" | "click" | "event";
+/** A question about what started the flow: the order, the cart, the product or the event. */
+export type About = { what: "value"; min: number } | { what: "product"; text: string } | { what: "property"; name: string; op: "is" | "contains" | "at_least"; value: string };
+export type SplitTest = { metric: "opens" | "clicks" | "orders"; /** In each branch, before a winner is picked. */ people: number };
+export type Again = { mode: "once" } | { mode: "always" } | { mode: "days"; days: number };
+/** Who gets in, who leaves early, and how often a person may come. Anything left out does not limit. */
+export type Rules = { only?: Filter; about?: About; exit?: { ordered?: boolean; filter?: Filter }; again?: Again };
 export type FlowStatus = "draft" | "live" | "paused";
 /** Triggers that may bring the same person in again, once for each new occasion. */
 export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event", "back_in_stock", "price_drop", "replenish"];
@@ -42,6 +63,12 @@ const ORDER_TRIGGERS: Trigger["type"][] = ["order_placed", "order_shipped", "ord
 export const canBeTransactional = (type: Trigger["type"]) => ORDER_TRIGGERS.includes(type) || type === "event";
 /** Messages people wait for: nobody is left out to compare with. */
 export const nobodyHeldBack = (f: { trigger: Trigger; transactional: boolean }) => f.transactional || f.trigger.type === "back_in_stock";
+/** What a flow with this start can ask about the thing that started it. */
+export function aboutOf(type: Trigger["type"]): About["what"][] {
+  if (ORDER_TRIGGERS.includes(type) || type === "cart_abandoned") return ["value", "product"];
+  if (type === "event") return ["property"];
+  return ["browse_abandoned", "back_in_stock", "price_drop", "replenish"].includes(type) ? ["product"] : [];
+}
 export const MAX_DEPTH = 3;
 /** Where the buttons of a ready-made flow lead when the shop is not known yet. */
 export const PLACEHOLDER = "https://example.com";
@@ -144,3 +171,13 @@ export function firstOf(steps: Step[], branch: Step[], splitId: string): string 
 }
 
 export const depthOf = (steps: Step[]): number => Math.max(0, ...steps.map((s) => (s.type === "split" ? 1 + Math.max(depthOf(s.yes), depthOf(s.no)) : 0)));
+
+/** The question about the start, in words. */
+export function describeAbout(a: About, t: T = english): string {
+  if (a.what === "value") return t("the order or cart is worth at least {amount}", { amount: String(a.min) });
+  if (a.what === "product") return t('it is about a product with "{text}" in its name', { text: a.text });
+  if (a.op === "is") return t('the event\'s "{name}" is "{value}"', { name: a.name, value: a.value });
+  return a.op === "contains" ? t('the event\'s "{name}" contains "{value}"', { name: a.name, value: a.value }) : t('the event\'s "{name}" is at least {value}', { name: a.name, value: a.value });
+}
+/** How often a person may come in, when the flow's rules say nothing. */
+export const naturalAgain = (tr: Trigger): "once" | "always" => (REPEATING.includes(tr.type) || (ORDER_TRIGGERS.includes(tr.type) && (tr.type !== "order_placed" || !!tr.every)) ? "always" : "once");

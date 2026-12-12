@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { getConnection, noteState } from "@/lib/connectors/store";
 import { campaigns, contacts, events, links, sends } from "@/db/schema";
 import { tracking, withUtm } from "@/lib/tracking";
+import { wakeFlows } from "@/lib/flows/enter";
 import { setStatus } from "@/lib/contacts/service";
 import { addSuppression } from "@/lib/contacts/suppression";
 
@@ -56,6 +57,7 @@ export async function recordClick(sendId: string, linkId: string): Promise<strin
     .set({ firstClickedAt: sql`coalesce(${sends.firstClickedAt}, now())`, firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` })
     .where(eq(sends.id, sendId));
   await wake(send.contactId);
+  if (send.contactId) await wakeFlows(send.contactId, "click");
   // On the shop's own site the script can then tell who is visiting. Other sites get the link untouched.
   return send.contactId ? withIdentity(url, send.contactId) : url;
 }

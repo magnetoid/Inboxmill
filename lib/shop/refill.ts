@@ -1,6 +1,7 @@
 // How long a product lasts, learnt from people who bought it again, and reminders before theirs runs out.
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { mayEnter } from "@/lib/flows/enter";
 import { COUNTED } from "./link";
 
 const LOOK_BACK_DAYS = 730;
@@ -59,7 +60,7 @@ export async function enterRefills(): Promise<number> {
     from flows f
     join ends e on now() >= e.at - make_interval(days => (f.trigger ->> 'daysBefore')::int) and now() < e.at - make_interval(days => (f.trigger ->> 'daysBefore')::int) + make_interval(days => ${LATE_DAYS})
     join contacts c on c.id = e.contact_id and c.status = 'subscribed'
-    where f.status = 'live' and f.trigger ->> 'type' = 'replenish'
+    where f.status = 'live' and f.trigger ->> 'type' = 'replenish' and ${mayEnter(sql`e.contact_id`, "always")}
       and not exists (select 1 from flow_runs w where w.flow_id = f.id and w.contact_id = e.contact_id and (w.status = 'waiting' or w.entered_at > now() - make_interval(days => ${REST_DAYS}) or w.entry_key = 'refill:' || e.product_id || ':' || e.order_id))
     order by f.id, e.contact_id, e.at
     on conflict do nothing`);

@@ -3,9 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/session";
-import { createFlow, deleteFlow, getFlow, setFlowStatus, TOO_DEEP, updateFlow, type Step, type StepInput, type Trigger } from "@/lib/flows/service";
+import { createFlow, deleteFlow, flowPeople, getFlow, restartTest, setFlowStatus, takeOut, TOO_DEEP, updateFlow, type Step, type StepInput, type Trigger, type Waiting } from "@/lib/flows/service";
 import { makeReadyFlow, READY_FLOWS } from "@/lib/flows/library";
-import { MAX_DEPTH } from "@/lib/flows/types";
+import { MAX_DEPTH, type Rules } from "@/lib/flows/types";
 import { getT } from "@/lib/i18n/server";
 import type { T } from "@/lib/i18n/translate";
 
@@ -45,7 +45,7 @@ export async function readyFlowAction(id: string): Promise<{ id: string } | { er
   }
 }
 
-export async function saveFlowAction(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number; transactional?: boolean }): Promise<{ steps: Step[]; trigger: Trigger; name: string } | { error: string }> {
+export async function saveFlowAction(id: string, patch: { name?: string; trigger?: Trigger; steps?: StepInput[]; holdoutPercent?: number; transactional?: boolean; rules?: Rules }): Promise<{ steps: Step[]; trigger: Trigger; name: string } | { error: string }> {
   await requireUser("edit");
   const t = await getT();
   try {
@@ -65,6 +65,27 @@ export async function flowStatusAction(id: string, status: "live" | "paused"): P
   revalidatePath("/flows");
   revalidatePath(`/flows/${id}`);
   return r.ok ? { ok: true } : { error: t(r.error) };
+}
+
+/** Who waits at a step now. */
+export async function flowPeopleAction(id: string, stepId: string): Promise<Waiting[]> {
+  await requireUser("view");
+  return flowPeople(String(id), String(stepId));
+}
+
+export async function takeOutAction(id: string, runId: string): Promise<{ ok: true }> {
+  await requireUser("send");
+  await takeOut(String(id), String(runId));
+  revalidatePath(`/flows/${id}`);
+  return { ok: true };
+}
+
+/** A test of two ways starts over, also while the flow is live. */
+export async function restartTestAction(id: string, stepId: string): Promise<{ ok: true }> {
+  await requireUser("send");
+  await restartTest(String(id), String(stepId));
+  revalidatePath(`/flows/${id}`);
+  return { ok: true };
 }
 
 export async function deleteFlowAction(id: string): Promise<{ ok: true }> {
