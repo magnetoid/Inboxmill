@@ -14,11 +14,23 @@ async function findSend(sendId: string) {
   return row ?? null;
 }
 
-/** Records an open. The first one also stamps the send row. */
-export async function recordOpen(sendId: string): Promise<boolean> {
+/** Mail services load images by themselves, often within a second or two. Nobody has read the email by then. */
+const AUTOMATIC_MS = 10_000;
+
+/** The image was loaded before the send was written down, or seconds after it. */
+const isAutomatic = (send: typeof sends.$inferSelect): boolean =>
+  send.sentAt ? Date.now() - send.sentAt.getTime() < AUTOMATIC_MS : ["queued", "sending", "handing"].includes(send.status);
+
+/**
+ * Records an open. The first one also stamps the send row. A load that comes too soon to be a person is
+ * kept as "auto_open", which no number, filter or A/B test counts. `agent` is the program that asked for the image.
+ */
+export async function recordOpen(sendId: string, agent?: string | null): Promise<boolean> {
   const send = await findSend(sendId);
   if (!send) return false;
-  await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: "open" });
+  const automatic = isAutomatic(send);
+  await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: automatic ? "auto_open" : "open", meta: agent ? { agent: agent.slice(0, 300) } : {} });
+  if (automatic) return true;
   await db.update(sends).set({ firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` }).where(eq(sends.id, sendId));
   return true;
 }
