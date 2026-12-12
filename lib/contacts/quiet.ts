@@ -22,6 +22,7 @@ export async function sunset(): Promise<Sunset> {
 const alive = (since: SQL) => sql`(
   exists (select 1 from sends s join events e on e.send_id = s.id where s.contact_id = contacts.id and e.kind in ('open', 'click') and e.created_at > ${since})
   or exists (select 1 from orders o where o.contact_id = contacts.id and o.status in (${sql.join(COUNTED.map((s) => sql`${s}`), sql`, `)}) and o.placed_at > ${since})
+  or coalesce(contacts.last_visit_at > ${since}, false)
   or exists (select 1 from site_events v where v.contact_id = contacts.id and v.created_at > ${since}))`;
 
 /** Subscribed, written to often enough, for long enough, and not a sign of life in all that time. */

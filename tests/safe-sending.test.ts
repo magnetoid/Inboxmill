@@ -23,6 +23,7 @@ import { saveTracking, tracking, withUtm } from "@/lib/tracking";
 import { countWouldBeQuiet, quietCount, saveSunset, sunset, sweepQuiet, wakePeople } from "@/lib/contacts/quiet";
 import { createFlow, setFlowStatus, updateFlow } from "@/lib/flows/service";
 import { createForm } from "@/lib/site/forms";
+import { pruneSiteEvents } from "@/lib/site/events";
 import { stopBoss } from "@/lib/queue";
 
 const DAY = 86_400_000;
@@ -330,6 +331,34 @@ describe("safe sending", () => {
       // And the next night does not put them back.
       await sweepQuiet();
       expect(await quietCount()).toBe(0);
+    });
+
+    it("remembers a visit and a signup through a form after the nightly clean-up of old activity", async () => {
+      const visited = await reader(330, 8);
+      await visit(visited.id, ago(250));
+      await visit(visited.id, ago(210));
+      const silent = await reader(330, 8);
+      await visit(silent.id, ago(320));
+      const formId = (await createForm({ name: "Popup", kind: "popup" })).id;
+      const p = await makeContact();
+      await visit(p.id, ago(300), "form_submit", formId);
+      await visit(p.id, ago(200), "form_submit", formId);
+      await order(p.id, ago(310), 9999);
+      await order(p.id, ago(250), 1000);
+      await order(p.id, ago(5), 500);
+      const earned = { orders: 2, revenueCents: 1500 };
+      expect((await formRevenue([formId])).get(formId)).toEqual(earned);
+
+      await pruneSiteEvents();
+      await pruneSiteEvents();
+      expect(await db.$count(siteEvents)).toBe(0);
+      expect((await formRevenue([formId])).get(formId)).toEqual(earned);
+      // A signup since does not move the start
+      await visit(p.id, ago(1), "form_submit", formId);
+      expect((await formRevenue([formId])).get(formId)).toEqual(earned);
+      await saveSunset({ months: 9 });
+      expect(await isQuiet(visited.id)).toBe(false);
+      expect(await isQuiet(silent.id)).toBe(true);
     });
 
     it("brings everyone back when it is turned off", async () => {

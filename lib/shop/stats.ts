@@ -58,9 +58,12 @@ export async function flowRevenue(ids: string[]): Promise<Map<string, Earned>> {
 export async function formRevenue(ids: string[]): Promise<Map<string, Earned>> {
   if (!ids.length) return new Map();
   const cur = inCurrency((await getShop())?.currency ?? null);
+  const wanted = sql`form_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)})`;
   const r = await db.execute<{ id: string; n: number; revenue: number }>(
     sql`select f.form_id as id, count(*)::int as n, coalesce(sum(o.total_cents), 0)::bigint as revenue
-        from (select form_id, contact_id, min(created_at) as at from site_events where kind = 'form_submit' and contact_id is not null and form_id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) group by 1, 2) f
+        from (select form_id, contact_id, min(at) as at from (
+                select form_id, contact_id, created_at as at from site_events where kind = 'form_submit' and contact_id is not null and ${wanted}
+                union all select form_id, contact_id, at from form_signups where ${wanted}) s group by 1, 2) f
         join (select * from orders where ${counted} and ${cur}) o on o.contact_id = f.contact_id and o.placed_at >= f.at group by 1`,
   );
   return new Map(r.rows.map((x) => [x.id, { orders: x.n, revenueCents: Number(x.revenue) }]));

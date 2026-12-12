@@ -90,6 +90,8 @@ export const contacts = pgTable("contacts", {
   whatsappConsentAt: ts("whatsapp_consent_at"),
   /** Set when the person stopped reading (the owner's rule, lib/contacts/quiet.ts): campaigns leave them out, flows do not. Any sign of life clears it. */
   quietAt: ts("quiet_at"),
+  /** The last visit to the owner's site among the activity already cleaned up (lib/site/events.ts). Newer visits are in site_events. */
+  lastVisitAt: ts("last_visit_at"),
   confirmSentAt: ts("confirm_sent_at"),
   /** Set by a website signup that needs a confirmation email; the worker sends it and clears this. */
   confirmWantedAt: ts("confirm_wanted_at"),
@@ -402,6 +404,17 @@ export const formPrizes = pgTable(
     label: text("label").notNull(),
     code: text("code"),
     createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.formId, t.contactId] })],
+);
+
+/** When somebody first signed up through a form, kept once the activity it was in is cleaned up (lib/site/events.ts). */
+export const formSignups = pgTable(
+  "form_signups",
+  {
+    formId: uuid("form_id").notNull().references(() => forms.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    at: ts("at").notNull(),
   },
   (t) => [primaryKey({ columns: [t.formId, t.contactId] })],
 );
