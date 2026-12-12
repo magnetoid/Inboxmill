@@ -48,6 +48,7 @@ function QuietDialog({ months, onClose }: { months: number | null; onClose: () =
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
+          setError(null);
           start(async () => {
             const r = await saveSunsetAction(v);
             if ("error" in r) return setError(t(r.error));

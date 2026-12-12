@@ -1693,7 +1693,6 @@ test("the owner is told what to fix before sending, chooses what counts as a sal
   await page.getByRole("button", { name: "Next: review and send" }).click();
   const look = page.getByRole("list", { name: "Worth a look" });
   await expect(look.getByText(/^Add your business name and postal address first/)).toBeVisible();
-  await expect(look.getByText("No preview text.", { exact: false })).toBeVisible();
   await expect(look.getByText("You have not sent a test of this email yet.")).toBeVisible();
   await expect(look.getByText("This link leads nowhere: http://nowhere.invalid/teas")).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/check-before-sending.png`, fullPage: true });
@@ -1702,7 +1701,7 @@ test("the owner is told what to fix before sending, chooses what counts as a sal
   await brandText("Tea Shop\n1 Main Street, Dublin");
   await page.goto(edit);
   await page.getByRole("button", { name: /^3 / }).click();
-  await expect(look.getByText("No preview text.", { exact: false })).toBeVisible();
+  await expect(look.getByText("You have not sent a test of this email yet.")).toBeVisible();
   await expect(look.getByText(/^Add your business name/)).toHaveCount(0);
   await page.getByRole("button", { name: "Send a test", exact: true }).click();
   await expect(page.getByText(/^Last test: /)).toBeVisible();
@@ -1738,5 +1737,5 @@ test("the owner is told what to fix before sending, chooses what counts as a sal
   const services = page.getByRole("region", { name: "How mail services treat your emails" });
   await expect(services.getByRole("row", { name: /^Others/ })).toBeVisible();
   await expect(page.getByText("within 7 days after a click")).toBeVisible();
-  if (shots) await page.screenshot({ path: `${shots}/reports-delivery.png`, fullPage: true });
+  if (shots) await services.screenshot({ path: `${shots}/reports-delivery.png` });
 });

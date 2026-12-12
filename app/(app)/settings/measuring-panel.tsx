@@ -42,6 +42,7 @@ function MeasuringDialog({ view, onClose }: { view: Tracking; onClose: () => voi
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
+          setError(null);
           start(async () => {
             const r = await saveTrackingAction(v);
             if ("error" in r) return setError(t(r.error));

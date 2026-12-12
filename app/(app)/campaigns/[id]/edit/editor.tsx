@@ -519,7 +519,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                     onChange={() => go(1)}
                   />
                 )}
-                {!isText && <CheckRow ok label={t("Preview text")} value={d.previewText.trim() || t("None: inboxes show the start of the email")} onChange={() => go(1)} />}
+                {!isText && <CheckRow ok={!!d.previewText.trim()} label={t("Preview text")} value={d.previewText.trim() || t("None: inboxes show the start of the email")} onChange={() => go(1)} />}
                 {!flow && <CheckRow ok label={t("Send to")} value={<>{d.topicId ? t("{audience}, topic {topic}.", { audience: audienceName, topic: topics.find((x) => x.id === d.topicId)?.name ?? "" }) : `${audienceName}.`} <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} resendOf={d.resendOf} inline /></>} onChange={() => go(1)} />}
                 {(d.coupon || showsCoupon(d)) && (
                   <CheckRow
@@ -795,7 +795,8 @@ function MoreChecks({ id }: { id: string }) {
   }, [id]);
   if (!view) return null;
   const rows = [
-    ...view.findings.map((x) => ({ key: x.id as string, stop: x.level === "stop", text: findingText(t, x) as React.ReactNode })),
+    // The preview text has its own row above.
+    ...view.findings.filter((x) => x.id !== "preview").map((x) => ({ key: x.id as string, stop: x.level === "stop", text: findingText(t, x) as React.ReactNode })),
     ...broken.map((u) => ({ key: u, stop: false, text: t("This link leads nowhere: {url}", { url: u }) as React.ReactNode })),
   ];
   return (
