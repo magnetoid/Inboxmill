@@ -398,7 +398,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready, options, 
                 <Zap size={13} /> {t("Start")}
               </span>
               <p className="font-semibold leading-snug">{describeTrigger(trigger, t)}</p>
-              <p className="text-xs text-muted">{onceOrAgain(t, trigger)}</p>
+              {!flow.rules.again && <p className="text-xs text-muted">{onceOrAgain(t, trigger)}</p>}
             </button>
           </li>
           {stepList(steps, [])}

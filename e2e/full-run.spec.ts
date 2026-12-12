@@ -1844,6 +1844,7 @@ test("a flow tags people, waits for a click, tests two ways and shows who waits"
   await expect(rules).toHaveCount(0);
   await expect(page.getByText("People leave as soon as they order.")).toBeVisible();
   await expect(page.getByText("A person comes in at most once in 30 days.")).toBeVisible();
+  await expect(page.getByText("A person goes through this flow once.")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
