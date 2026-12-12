@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { m } from "@/lib/i18n/translate";
+import { settleEntries } from "./let-in";
 
 export type OrderNews = "order_placed" | "order_shipped" | "order_delivered" | "order_refunded" | "order_cancelled";
 export const ORDERED = m("Ordered.");
@@ -28,6 +29,7 @@ export const plainKey = sql`(case when f.rules = '{}'::jsonb then '' else 'n:' |
 export async function enterOrderFlows(what: OrderNews, contactId: string, entryKey: string): Promise<void> {
   try {
     const usual = what === "order_placed" ? sql`case when coalesce((f.trigger ->> 'every')::boolean, false) then 'always' else 'once' end` : "always";
+    await settleEntries(contactId);
     await db.transaction(async (tx) => {
       // Two orders of one person at the same moment: the second looks only after the first is in.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`flow-orders:${contactId}`}, 0))`);
@@ -57,6 +59,7 @@ export async function enterFlows(
     const match =
       what.type === "tag_added" ? sql`and lower(f.trigger ->> 'tag') = ${what.tag.trim().toLowerCase()}` : what.type === "event" ? sql`and lower(f.trigger ->> 'name') = ${what.name.trim().toLowerCase()}` : sql``;
     const rest = opts.byFlow ? sql`and not exists (select 1 from flow_runs d where d.flow_id = f.id and d.contact_id = ${contactId}::uuid and d.entered_at > now() - interval '1 day')` : sql``;
+    await settleEntries(contactId);
     await db.execute(sql`
       insert into flow_runs (flow_id, contact_id, entry_key)
       select f.id, ${contactId}::uuid, ${entryKey ? sql`${entryKey}` : plainKey} from flows f
@@ -72,10 +75,14 @@ export async function enterFlows(
 /** The name under which a flow waits for a custom event. */
 export const eventKey = (name: string) => `event:${name.trim().toLowerCase()}`;
 
-/** The person did something some of their flows may wait for: "click" or an `eventKey`. Those go on in the next round. Never throws. */
-export async function wakeFlows(contactId: string, what: string): Promise<void> {
+/**
+ * The person did something some of their flows may wait for: "click" or an `eventKey`. Those go on in the next round. Never throws.
+ * `at`: when it happened, for what is reported later. What happened before the wait began does not end it; a minute is forgiven, because two clocks differ.
+ */
+export async function wakeFlows(contactId: string, what: string, at: Date = new Date()): Promise<void> {
   try {
-    await db.execute(sql`update flow_runs set waiting_for = ${HAPPENED}, next_at = now() where contact_id = ${contactId}::uuid and status = 'waiting' and waiting_for = ${what}`);
+    await db.execute(sql`update flow_runs set waiting_for = ${HAPPENED}, next_at = now() where contact_id = ${contactId}::uuid and status = 'waiting' and waiting_for = ${what}
+      and (waiting_since is null or waiting_since <= ${at.toISOString()}::timestamptz + interval '1 minute')`);
   } catch (e) {
     console.error("[flows] could not wake a flow", e instanceof Error ? e.message : e);
   }

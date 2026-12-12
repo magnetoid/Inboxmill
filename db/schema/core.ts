@@ -245,6 +245,8 @@ export const flowRuns = pgTable(
     waitingAt: text("waiting_at"),
     /** What wakes them: "order", "click" or "event:<name>". "!" once it happened. */
     waitingFor: text("waiting_for"),
+    /** When that wait began: what happened before does not end it. */
+    waitingSince: timestamp("waiting_since", { withTimezone: true }),
     nextAt: timestamp("next_at", { withTimezone: true }).notNull().defaultNow(),
     /** A worker is on it until then. If the worker dies, the hold runs out and another takes over. */
     heldUntil: ts("held_until"),

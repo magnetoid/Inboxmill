@@ -1,7 +1,6 @@
 import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, flowPasses, flowRuns, flows, suppressions } from "@/db/schema";
-import { filterToSql } from "@/lib/contacts/filter";
 import { queueFlowEmail } from "@/lib/campaigns/send";
 import { mayGetOrderEmail } from "@/lib/channels/consent";
 import { deliverStep } from "@/lib/channels/deliver";
@@ -11,6 +10,7 @@ import { aboutMatches, startedBy, type Start } from "./about";
 import { nextClock } from "./clock";
 import { changeContact, notifyTeam, tellWebhook } from "./do";
 import { eventKey, HAPPENED, mayEnter, ORDERED, plainKey } from "./enter";
+import { contactMatches, letIn } from "./let-in";
 import type { TestState } from "./split-test";
 import { byChance, findStep, firstOf, stepAfter, waitMinutes, type About, type Rules, type Step, type Trigger } from "./types";
 import { bare, cartEmptied, productOf } from "@/lib/shop/personal";
@@ -20,7 +20,6 @@ import { m } from "@/lib/i18n/translate";
 type Due = { id: string; flow_id: string; contact_id: string; step: number; step_id: string | null; entry_key: string; entered_at: string; waiting_at: string | null; waiting_for: string | null };
 type FlowNow = { steps: Step[]; trigger: Trigger; rules: Rules; tests: Record<string, TestState>; holdoutPercent: number; holdoutSince: Date | null; transactional: boolean };
 export const HELD_BACK = m("Held back, to measure what this flow adds.");
-const NOT_LET_IN = m("The rules of the flow did not let them in.");
 const HOLD_MINUTES = 10;
 const REMOVED = m("The step they were waiting at was removed.");
 
@@ -64,13 +63,13 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
   let back = run.waiting_at ? { at: run.waiting_at, came: run.waiting_for === HAPPENED } : null;
   // Nothing is written over someone who left meanwhile, because they ordered or the owner took them out.
   const save = async (set: Partial<typeof flowRuns.$inferInsert>) =>
-    (await db.update(flowRuns).set({ heldUntil: null, waitingAt: null, waitingFor: null, ...set }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"))).returning({ id: flowRuns.id })).length > 0;
+    (await db.update(flowRuns).set({ heldUntil: null, waitingAt: null, waitingFor: null, waitingSince: null, ...set }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"))).returning({ id: flowRuns.id })).length > 0;
   const pass = (stepId: string, outcome: string | null = null) => db.insert(flowPasses).values({ runId: run.id, stepId, outcome, at: now }).onConflictDoNothing();
-  const matches = async (filter: Filter) => (await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.id, run.contact_id), filterToSql(filter)))).length > 0;
+  const matches = (filter: Filter) => contactMatches(run.contact_id, filter);
   let start: Start | null = null;
   const about = async (a: About) => aboutMatches(a, (start ??= await startedBy({ contactId: run.contact_id, entryKey: run.entry_key }, now)));
   if (run.step === 0 && run.step_id === null) {
-    if ((rules.only && !(await matches(rules.only))) || (rules.about && !(await about(rules.about)))) return void (await save({ status: "skipped", reason: NOT_LET_IN }));
+    if (!(await letIn({ id: run.id, contactId: run.contact_id, entryKey: run.entry_key }, rules, now))) return;
     // Someone who just came in may belong to the share that gets nothing. It is the same people each time, or a second cart would mix the groups.
     if (flow.holdoutPercent && flow.holdoutSince && new Date(run.entered_at) >= flow.holdoutSince && byChance(run.contact_id, `holdout:${run.flow_id}`, flow.holdoutPercent))
       return void (await save({ status: "left", reason: HELD_BACK, heldOut: true }));
@@ -90,7 +89,7 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
       return void (await save({ step: passed + 1, stepId: next, nextAt: until, waitingAt: id }));
     }
     if (step.type === "until") {
-      if (back?.at !== id) return void (await save({ step: passed, stepId: id, waitingAt: id, waitingFor: step.event === "event" ? eventKey(step.name ?? "") : step.event, nextAt: new Date(now.getTime() + waitMinutes(step) * 60_000) }));
+      if (back?.at !== id) return void (await save({ step: passed, stepId: id, waitingAt: id, waitingFor: step.event === "event" ? eventKey(step.name ?? "") : step.event, waitingSince: now, nextAt: new Date(now.getTime() + waitMinutes(step) * 60_000) }));
       outcome = back.came ? "yes" : "no";
     }
     back = null;
@@ -121,7 +120,7 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
     passed++;
     id = next;
     // Saved after every step, so a crash repeats at most the step it was in, and every step is safe to repeat.
-    const still = await db.update(flowRuns).set({ step: passed, stepId: id, waitingAt: null, waitingFor: null }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"))).returning({ id: flowRuns.id });
+    const still = await db.update(flowRuns).set({ step: passed, stepId: id, waitingAt: null, waitingFor: null, waitingSince: null }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"))).returning({ id: flowRuns.id });
     if (!still.length) return;
   }
 }

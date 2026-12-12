@@ -205,6 +205,24 @@ describe("flows v3", () => {
       expect(at("2026-12-12T20:00:00Z", "08:00", [7], "Asia/Tokyo")).toBe("2026-12-12T23:00:00.000Z");
     });
 
+    it("when the clocks go back and an hour comes twice, takes the first one still ahead", () => {
+      const next = (iso: string) => nextClock(new Date(iso), "Europe/Belgrade", "02:30", [7]).toISOString();
+      expect(next("2027-10-31T00:00:00Z")).toBe("2027-10-31T00:30:00.000Z");
+      expect(next("2027-10-31T00:45:00Z")).toBe("2027-10-31T01:30:00.000Z");
+    });
+
+    it("an event that happened before the wait began does not end it, however late it is reported", async () => {
+      const f = await live(GO, [{ type: "until", event: "event", name: "Booked", amount: 3, unit: "days" }]);
+      const c = await start("late@example.com");
+      await advanceFlows();
+      await trackEvent({ email: "late@example.com", name: "Booked", occurredAt: later(-DAY) });
+      await advanceFlows();
+      expect((await runsOf(c.id))[0]).toMatchObject({ status: "waiting", waitingAt: f.steps[0].id });
+      await trackEvent({ email: "late@example.com", name: "Booked" });
+      await advanceFlows();
+      expect(await passes(f.steps[0].id)).toEqual(["yes"]);
+    });
+
     it("holds people at a clock step until that time", async () => {
       await setQuietZone("UTC");
       const f = await live(GO, [{ type: "clock", at: "09:00", days: [1] }, { type: "change", what: "tag_add", name: "on" }]);
@@ -275,6 +293,27 @@ describe("flows v3", () => {
       await storeOrder(order(2, c.email, { total: "60.00" }));
       await advanceFlows();
       expect((await listFlows()).find((x) => x.id === f.id)).toMatchObject({ entered: 1, waiting: 1 });
+    });
+
+    it("an order that does not count does not use up the one time for the next order, which does", async () => {
+      const f = await live({ type: "order_placed" }, [{ type: "change", what: "tag_add", name: "big" }], { about: { what: "value", min: 50 } });
+      await makeContact({ email: "two@example.com" });
+      // Both arrive before the worker's next round.
+      await storeOrder(order(1, "two@example.com", { total: "10.00" }));
+      await storeOrder(order(2, "two@example.com", { total: "90.00" }));
+      await advanceFlows();
+      const [c] = await db.select().from(contacts).where(eq(contacts.email, "two@example.com"));
+      expect((await runsOf(c.id)).filter((x) => x.flowId === f.id).map((x) => x.status).sort()).toEqual(["done", "skipped"]);
+      expect((await getContact(c.id))!.tags).toEqual(["big"]);
+    });
+
+    it("an event that does not count does not stand in the way of the next one", async () => {
+      await live({ type: "event", name: "Plan" }, [{ type: "change", what: "tag_add", name: "pro" }], { about: { what: "property", name: "plan", op: "is", value: "pro" } });
+      const c = await makeContact({ email: "plan@example.com" });
+      await trackEvent({ email: "plan@example.com", name: "Plan", properties: { plan: "free" } });
+      await trackEvent({ email: "plan@example.com", name: "Plan", properties: { plan: "pro" } });
+      await advanceFlows();
+      expect((await getContact(c.id))!.tags).toEqual(["pro"]);
     });
 
     it("a filter on who comes in is looked at when they do", async () => {

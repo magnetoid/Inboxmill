@@ -803,7 +803,7 @@ test("the owner adds a webhook, and a key works with the REST API", async ({ pag
     const panel = page.locator("#webhooks");
     await panel.getByRole("button", { name: "Add a webhook" }).click();
     const add = page.getByRole("dialog", { name: "Add a webhook" });
-    await add.getByLabel("Address").fill(hook);
+    await add.getByRole("textbox", { name: /^Address/ }).fill(hook);
     await add.getByRole("checkbox", { name: /contact\.unsubscribed/ }).check();
     await add.getByRole("button", { name: "Add webhook" }).click();
     const added = page.getByRole("dialog", { name: "Webhook added" });
@@ -1823,9 +1823,9 @@ test("a flow tags people, waits for a click, tests two ways and shows who waits"
   await add("Change the contact", () => step.getByLabel("Tag", { exact: true }).fill("drinks tea"));
   await expect(page.getByText("Put the tag “drinks tea” on")).toBeVisible();
   await add("Tell the team", () => step.getByLabel("What to tell them").fill("{{first_name|Someone}} likes tea."));
-  await add("Wait until they act", () => step.getByLabel("Until they").selectOption("click"));
+  await add("Wait until they act", () => step.getByRole("combobox", { name: /^Until they/ }).selectOption("click"));
   await expect(page.getByText("Wait until they click in an email")).toBeVisible();
-  await add("Wait for a time", () => step.getByLabel("Time of day").fill("09:30"));
+  await add("Wait for a time", () => step.getByLabel("Time of day", { exact: true }).fill("09:30"));
   await expect(page.getByText("Wait until 09:30")).toBeVisible();
   await add("Split", async () => {
     await step.getByLabel("A random share of people").check();

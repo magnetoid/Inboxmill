@@ -42,7 +42,7 @@ export async function trackEvent(input: TrackInput, now: Date = new Date()): Pro
   // A flow that starts on this event takes the person in, once for every time it happens.
   // An event sent in later, as when an app fills in its history, is not a reason to write to someone now.
   if (contactId && at.getTime() >= now.getTime() - FLOW_DAYS * 86_400_000) {
-    await wakeFlows(contactId, eventKey(name));
+    await wakeFlows(contactId, eventKey(name), at);
     await enterFlows({ type: "event", name }, contactId, `event:${row.id}`);
   }
   await emit("event.tracked", { event: { ...event, email, properties }, contact: contactId ? await contactData(contactId) : null });

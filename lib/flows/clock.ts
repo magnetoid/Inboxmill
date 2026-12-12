@@ -17,8 +17,12 @@ export function nextClock(now: Date, zone: string, at: string, days: number[]): 
     if (!days.includes(new Date(local).getUTCDay() || 7)) continue;
     // The offset that holds at that hour, not the one now: the clocks may change in between.
     const guess = new Date(local - offset(new Date(local), zone));
-    const moment = new Date(local - offset(guess, zone));
-    if (moment > now) return moment;
+    // When the clocks go back, an hour comes twice: the first one still ahead counts.
+    const twice = [-3, 3].map((h) => new Date(local - offset(new Date(guess.getTime() + h * 3600_000), zone))).filter((x) => wall(x, zone).asUtc === local);
+    // When they go forward, an hour is missing: then the moment right after it.
+    const all = twice.length ? twice : [new Date(local - offset(guess, zone))];
+    const moment = all.sort((a, b) => a.getTime() - b.getTime()).find((x) => x > now);
+    if (moment) return moment;
   }
   // No day chosen: nothing to wait for.
   return now;

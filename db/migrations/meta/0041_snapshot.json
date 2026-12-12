@@ -1,5 +1,5 @@
 {
-  "id": "44663d21-9c8f-4aa0-b158-8c772e4e7bd5",
+  "id": "2c606f3d-1740-4c82-82d2-c7bcde7130b3",
   "prevId": "b841d53b-4282-4e25-af27-4089cb2c1d2d",
   "version": "7",
   "dialect": "postgresql",
@@ -1262,6 +1262,12 @@
         "waiting_for": {
           "name": "waiting_for",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "waiting_since": {
+          "name": "waiting_since",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
