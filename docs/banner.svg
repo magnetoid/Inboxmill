@@ -11,14 +11,9 @@
     <circle cx="1090" cy="160" r="170"/>
     <circle cx="1090" cy="160" r="230"/>
   </g>
-  <g transform="translate(96 96)">
-    <rect width="128" height="128" rx="30" fill="#2545e6"/>
-    <g transform="translate(64 64)" stroke="#ffffff" stroke-width="9" stroke-linecap="round">
-      <line x1="0" y1="-36" x2="0" y2="36"/>
-      <line x1="-31" y1="-18" x2="31" y2="18"/>
-      <line x1="-31" y1="18" x2="31" y2="-18"/>
-      <circle r="9" fill="#2545e6" stroke-width="7"/>
-    </g>
+  <g transform="translate(88 106) scale(0.385) translate(-140 -183)" fill="#02f79d">
+    <path d="M180 183H221Q231 183 239 189L331 252L423 189Q431 183 441 183H482Q514 183 522 221L331 354L140 221Q148 183 180 183Z"/>
+    <path d="M140 240L331 380L522 240V424Q522 464 482 464H404V374L331 434L259 374V464H180Q140 464 140 424Z"/>
   </g>
   <text x="264" y="158" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="76" font-weight="700" fill="#ffffff">Inboxmill</text>
   <text x="266" y="206" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" fill="#c3cdf0">Email, SMS and social marketing for online shops, on your own server.</text>
