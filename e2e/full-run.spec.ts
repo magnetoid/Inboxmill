@@ -1854,7 +1854,8 @@ test("a flow tags people, waits for a click, tests two ways and shows who waits"
   await page.waitForURL(/\/audience\/[0-9a-f-]{36}$/);
   const contactUrl = new URL(page.url()).pathname;
   await page.locator('input[name="tags"]').fill("tea");
-  await page.locator('form:has(input[name="tags"])').getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save changes" }).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   await expect(async () => {
     await page.goto(flowUrl);
     await expect(page.getByRole("button", { name: "Who waits at step 3" })).toBeVisible({ timeout: 2000 });
