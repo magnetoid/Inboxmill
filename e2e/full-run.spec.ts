@@ -1780,6 +1780,7 @@ test("the owner takes a ready-made flow, says it is about an order, and turns it
   await page.getByRole("button", { name: "It is about their order" }).click();
   await expect(page.getByLabel("About an order")).toBeChecked();
   await expect(page.getByLabel("Hold back")).toHaveCount(0);
+  await expect(page.getByText("To every customer, subscribed or not.")).toBeVisible();
   if (shots) await page.screenshot({ path: `${shots}/flow-about-order.png`, fullPage: true });
   await page.getByRole("button", { name: "Turn on", exact: true }).click();
   await page.getByRole("button", { name: "Yes, turn on" }).click();

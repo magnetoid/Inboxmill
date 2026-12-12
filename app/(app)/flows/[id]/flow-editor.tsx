@@ -72,7 +72,7 @@ function branchName(t: T, addr: Addr, lower = false): string {
 const placeName = (t: T, addr: Addr, index: number, lower = false) => stepName(t, branchName(t, addr, lower), index + 1, lower);
 const short = (s: string, n = 70) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
-function describe(t: T, step: Step, stat: StepStat | undefined): { title: string; sub: string } {
+function describe(t: T, step: Step, stat: StepStat | undefined, everyone: boolean): { title: string; sub: string } {
   switch (step.type) {
     case "wait": {
       const n = step.amount;
@@ -85,7 +85,7 @@ function describe(t: T, step: Step, stat: StepStat | undefined): { title: string
       return { title, sub: t("Then everyone moves on.") };
     }
     case "email":
-      return { title: stat?.subject?.trim() ? stat.subject : t("Email without a subject yet"), sub: t("To everyone still subscribed.") };
+      return { title: stat?.subject?.trim() ? stat.subject : t("Email without a subject yet"), sub: everyone ? t("To every customer, subscribed or not.") : t("To everyone still subscribed.") };
     case "sms":
       return { title: short(step.text), sub: t("Only to people who agreed to SMS. Others skip it.") };
     case "whatsapp":
@@ -274,13 +274,15 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
     [next[i], next[j]] = [next[j], next[i]];
     save({ steps: withList(steps, addr, next) });
   };
-  const setStatus = (status: "live" | "paused") =>
+  const setStatus = async (status: "live" | "paused") => {
+    // Asked before the transition: a question opened inside one would wait for it to end, and it for the answer.
+    if (status === "live" && flow.transactional && !(await ask(t("This flow also reaches people who are not subscribed, without an unsubscribe link. Is everything in it about their order, and nothing in it advertising?"), t("Yes, turn on"), "plain"))) return;
     start(async () => {
-      if (status === "live" && flow.transactional && !(await ask(t("This flow also reaches people who are not subscribed, without an unsubscribe link. Is everything in it about their order, and nothing in it advertising?"), t("Yes, turn on"), "plain"))) return;
       const r = await flowStatusAction(flow.id, status);
       setError("error" in r ? r.error : null);
       router.refresh();
     });
+  };
 
   const card = "w-full max-w-[420px] rounded-xl border border-line bg-surface p-3.5 text-left shadow-[0_1px_0_rgba(20,33,61,0.06)]";
   const iconButton = "grid h-7 w-7 place-items-center rounded-md text-muted hover:bg-mist disabled:opacity-30";
@@ -289,7 +291,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
     <>
       {list.map((s, i) => {
         const k = kinds[s.type];
-        const d = describe(t, s, stats[s.id]);
+        const d = describe(t, s, stats[s.id], flow.transactional);
         const stat = stats[s.id];
         const where = placeName(t, addr, i);
         const whereLower = placeName(t, addr, i, true);
