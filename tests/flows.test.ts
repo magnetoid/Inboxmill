@@ -191,7 +191,7 @@ describe("flows", () => {
     await deliver(f.campaignId);
     const steps = (await getFlow(f.id))!.steps;
     const stats = await flowStepStats(f.id);
-    expect(stats[steps[1].id]).toEqual({ subject: "Welcome, {{first_name|friend}}", sent: 2, failed: 0 });
+    expect(stats[steps[1].id]).toMatchObject({ subject: "Welcome, {{first_name|friend}}", sent: 2, failed: 0 });
     expect(stats[steps[0].id]).toBeUndefined();
     expect(await contactFlows(contact.id)).toMatchObject([{ flowId: f.id, name: "Welcome", status: "done" }]);
   });

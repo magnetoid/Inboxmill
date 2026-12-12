@@ -1792,3 +1792,80 @@ test("the owner takes a ready-made flow, says it is about an order, and turns it
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
   await expect(page.getByLabel("About an order")).toBeDisabled();
 });
+
+test("a flow tags people, waits for a click, tests two ways and shows who waits", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  await page.goto("/flows");
+  await page.getByRole("button", { name: "New flow" }).first().click();
+  const create = page.getByRole("dialog", { name: "New flow" });
+  await create.getByLabel("Name").fill("Tea lovers");
+  await create.getByLabel("Starts when").selectOption("tag_added");
+  await create.getByLabel("Tag", { exact: true }).fill("tea");
+  await create.getByRole("button", { name: "Create flow" }).click();
+  await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
+  const flowUrl = page.url();
+
+  const step = page.getByRole("dialog", { name: "Add a step" });
+  const add = async (kind: string, fill: () => Promise<unknown>) => {
+    await page.getByRole("button", { name: "Add a step", exact: true }).last().click();
+    await step.getByText(kind, { exact: true }).click();
+    await fill();
+    if (shots) await page.screenshot({ path: `${shots}/flow-step-${kind.toLowerCase().replaceAll(" ", "-")}.png` });
+    await step.getByRole("button", { name: "Add step" }).click();
+    await expect(step).toHaveCount(0);
+  };
+  await add("Change the contact", () => step.getByLabel("Tag", { exact: true }).fill("drinks tea"));
+  await expect(page.getByText("Put the tag “drinks tea” on")).toBeVisible();
+  await add("Tell the team", () => step.getByLabel("What to tell them").fill("{{first_name|Someone}} likes tea."));
+  await add("Wait until they act", () => step.getByLabel("Until they").selectOption("click"));
+  await expect(page.getByText("Wait until they click in an email")).toBeVisible();
+  await add("Wait for a time", () => step.getByLabel("Time of day").fill("09:30"));
+  await expect(page.getByText("Wait until 09:30")).toBeVisible();
+  await add("Split", async () => {
+    await step.getByLabel("A random share of people").check();
+    await step.getByLabel("Pick the better branch by itself").check();
+    await step.getByLabel("Better means more people who").selectOption("orders");
+  });
+  await expect(page.getByText("The test is running")).toBeVisible();
+
+  // Who gets in and who leaves
+  await page.getByRole("button", { name: "Change who gets in and who leaves" }).click();
+  const rules = page.getByRole("dialog", { name: "Who gets in, and who leaves" });
+  await rules.getByLabel("Leave as soon as they order").check();
+  await rules.getByLabel("How often a person may come in").selectOption("days");
+  if (shots) await page.screenshot({ path: `${shots}/flow-rules.png` });
+  await rules.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(rules).toHaveCount(0);
+  await expect(page.getByText("People leave as soon as they order.")).toBeVisible();
+  await expect(page.getByText("A person comes in at most once in 30 days.")).toBeVisible();
+
+  await page.getByRole("button", { name: "Turn on", exact: true }).click();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+
+  // Someone gets the tag, is tagged by the flow, and waits for a click
+  await page.goto("/audience");
+  await page.locator('a[href^="/audience/"]').filter({ hasText: "@" }).first().click();
+  await page.waitForURL(/\/audience\/[0-9a-f-]{36}$/);
+  const contactUrl = new URL(page.url()).pathname;
+  await page.locator('input[name="tags"]').fill("tea");
+  await page.locator('form:has(input[name="tags"])').getByRole("button", { name: "Save" }).click();
+  await expect(async () => {
+    await page.goto(flowUrl);
+    await expect(page.getByRole("button", { name: "Who waits at step 3" })).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 150_000 });
+  if (shots) await page.screenshot({ path: `${shots}/flow-v3.png`, fullPage: true });
+  await page.getByRole("button", { name: "Who waits at step 3" }).click();
+  const people = page.getByRole("dialog", { name: "Step 3: waiting now" });
+  await expect(people.getByRole("listitem")).toHaveCount(1);
+  await expect(people.getByRole("link")).toHaveAttribute("href", contactUrl);
+  if (shots) await page.screenshot({ path: `${shots}/flow-people.png` });
+  await people.getByRole("button", { name: /^Take .* out of the flow$/ }).click();
+  await page.getByRole("button", { name: "Take out", exact: true }).last().click();
+  await expect(people.getByText("Nobody waits here now.")).toBeVisible();
+});

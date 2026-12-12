@@ -16,7 +16,7 @@ import { listSites } from "@/lib/site/sites";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { idArg, tool, ToolError } from "./tool";
 import { createRequest, declineRequest, listRequests, REQUEST_KINDS, RequestRefused, VALUES_HELP } from "./connection-requests";
-import { filterArg, readFilter } from "./tools-read";
+import { filterArg, plainStep, readFilter, rulesOut } from "./tools-read";
 
 const NO_FLOW = "No flow with that id.";
 const NO_FORM = "No form with that id.";
@@ -55,13 +55,35 @@ const leafArg = [
   z.object({ id: z.string().max(60).optional(), type: z.enum(["sms", "whatsapp"]), text: z.string().trim().min(1).max(1000) }),
   z.object({ id: z.string().max(60).optional(), type: z.literal("push"), title: z.string().trim().min(1).max(80), text: z.string().trim().min(1).max(200), url: z.string().max(1000).regex(/^https?:\/\//i, "The address must start with http:// or https://.") }),
   z.object({ id: z.string().max(60).optional(), type: z.literal("check"), filter: filterArg }),
+  z.object({ id: z.string().max(60).optional(), type: z.literal("webhook"), address_id: z.uuid() }),
+  z.object({ id: z.string().max(60).optional(), type: z.literal("change"), what: z.enum(["field", "tag_add", "tag_remove", "topic_stop"]), name: z.string().trim().min(1).max(100), value: z.string().max(1000).optional() }),
+  z.object({ id: z.string().max(60).optional(), type: z.literal("notify"), member_id: z.string().min(1).max(100), text: z.string().trim().min(1).max(1000) }),
+  z.object({ id: z.string().max(60).optional(), type: z.literal("until"), event: z.enum(["order", "click", "event"]), name: z.string().trim().min(1).max(100).optional(), amount: z.number().int().min(1).max(365), unit: z.enum(["minutes", "hours", "days"]) }),
+  z.object({ id: z.string().max(60).optional(), type: z.literal("clock"), at: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Write the time as 09:30."), days: z.array(z.number().int().min(1).max(7)).min(1).max(7) }),
 ] as const;
-type StepArg = z.infer<(typeof leafArg)[number]> | { id?: string; type: "split"; filter?: unknown; percent?: number; yes: StepArg[]; no: StepArg[] };
+const aboutArg = z.union([
+  z.object({ what: z.literal("value"), min: z.number().min(0) }),
+  z.object({ what: z.literal("product"), text: z.string().trim().min(1).max(200) }),
+  z.object({ what: z.literal("property"), name: z.string().trim().min(1).max(100), op: z.enum(["is", "contains", "at_least"]), value: z.string().trim().min(1).max(200) }),
+]);
+const testArg = z.object({ metric: z.enum(["opens", "clicks", "orders"]), people: z.number().int().min(20).max(100_000).default(200) });
+const rulesArg = z
+  .object({
+    only: filterArg.optional(),
+    about: aboutArg.optional(),
+    exit: z.object({ ordered: z.boolean().optional(), filter: filterArg.optional() }).optional(),
+    again: z.union([z.object({ mode: z.enum(["once", "always"]) }), z.object({ mode: z.literal("days"), days: z.number().int().min(1).max(3650) })]).optional(),
+  })
+  .describe(
+    'Who gets in, who leaves early and how often a person may come; replaces the rules there are. "only": a filter for who gets in. "about": {"what":"value","min":100} (order or cart worth at least that), {"what":"product","text":"tea"} or, for an event, {"what":"property","name":"plan","op":"is"|"contains"|"at_least","value":"pro"}. ' +
+      '"exit": {"ordered":true} (leaves once they order) and/or {"filter":{...}} (leaves at the next step once they match). "again": {"mode":"once"}, {"mode":"always"} or {"mode":"days","days":30} (at most once in that many days). {} takes all rules away.',
+  );
+type StepArg = z.infer<(typeof leafArg)[number]> | { id?: string; type: "split"; filter?: unknown; percent?: number; about?: z.infer<typeof aboutArg>; test?: z.infer<typeof testArg>; yes: StepArg[]; no: StepArg[] };
 /** Branches nest at most three deep, so the schema is written out to that depth instead of being recursive. */
 const stepAt = (depth: number): z.ZodType<StepArg> =>
   depth === 0
     ? z.union(leafArg)
-    : z.union([...leafArg, z.object({ id: z.string().max(60).optional(), type: z.literal("split"), filter: filterArg.optional(), percent: z.number().int().min(1).max(99).optional(), yes: z.array(stepAt(depth - 1)).max(30), no: z.array(stepAt(depth - 1)).max(30) })]);
+    : z.union([...leafArg, z.object({ id: z.string().max(60).optional(), type: z.literal("split"), filter: filterArg.optional(), percent: z.number().int().min(1).max(99).optional(), about: aboutArg.optional(), test: testArg.optional(), yes: z.array(stepAt(depth - 1)).max(30), no: z.array(stepAt(depth - 1)).max(30) })]);
 const stepArg = stepAt(3);
 const readStep = (s: StepArg): StepInput =>
   s.type === "email"
@@ -69,18 +91,25 @@ const readStep = (s: StepArg): StepInput =>
     : s.type === "check"
       ? { id: s.id, type: "check", filter: readFilter(s.filter as never) }
       : s.type === "split"
-        ? { id: s.id, type: "split", filter: s.percent ? emptyFilter() : readFilter(s.filter as never), percent: s.percent, yes: s.yes.map(readStep), no: s.no.map(readStep) }
-        : (s as StepInput);
+        ? { id: s.id, type: "split", filter: s.percent || s.about ? emptyFilter() : readFilter(s.filter as never), percent: s.percent, about: s.about, test: s.test, yes: s.yes.map(readStep), no: s.no.map(readStep) }
+        : s.type === "webhook"
+          ? { id: s.id, type: "webhook", endpointId: s.address_id }
+          : s.type === "notify"
+            ? { id: s.id, type: "notify", memberId: s.member_id, text: s.text }
+            : (s as StepInput);
 const STEPS_HELP =
   'The whole list of steps in order; it replaces the current list. Each is one of: {"type":"wait","amount":1,"unit":"days"}, {"type":"email"} (a new empty email is made; write it with update_campaign using the campaign_id you get back; pass that campaign_id again to keep the email), ' +
   '{"type":"sms","text":"..."}, {"type":"whatsapp","text":"..."}, {"type":"push","title":"...","text":"...","url":"https://..."}, {"type":"check","filter":{...}} (only people matching the filter go on), ' +
-  '{"type":"split","filter":{...},"yes":[steps],"no":[steps]} (people matching the filter take the yes branch, others the no branch; both then go on with the step after the split; at most 3 deep), or with "percent":50 instead of the filter, a random share of people takes the yes branch. Pass a step\'s id to keep it as the same step.';
+  '{"type":"split","filter":{...},"yes":[steps],"no":[steps]} (people matching the filter take the yes branch, others the no branch; both then go on with the step after the split; at most 3 deep), or with "percent":50 instead of the filter, a random share of people takes the yes branch; add "test":{"metric":"opens"|"clicks"|"orders","people":200} and the better branch gets everyone once that many went through each. Or "about" instead of the filter: see rules.about. ' +
+  '{"type":"webhook","address_id":"..."}, {"type":"notify","member_id":"...","text":"..."} (ids from list_flow_options), {"type":"change","what":"field"|"tag_add"|"tag_remove"|"topic_stop","name":"the field, the tag or the topic id","value":"for a field; empty clears it"}, ' +
+  '{"type":"until","event":"order"|"click"|"event","name":"for event","amount":3,"unit":"days"} (waits for it at most that long, then goes on either way), {"type":"clock","at":"09:00","days":[1,2,3,4,5]} (the next such time; 1 is Monday). Pass a step\'s id to keep it as the same step.';
 
 const flowOut = (f: Flow) => ({
   id: f.id,
   name: f.name,
   status: f.status,
   trigger: describeTrigger(f.trigger),
+  rules: rulesOut(f.rules),
   steps: f.steps.map(stepOut),
   held_back_percent: f.holdoutPercent,
   about_an_order: f.transactional,
@@ -96,11 +125,11 @@ function stepOut(s: Step): Record<string, unknown> {
     case "check":
       return { id: s.id, type: "check", filter: describeFilter(s.filter) };
     case "split":
-      return { id: s.id, type: "split", ...(s.percent ? { percent: s.percent } : { filter: describeFilter(s.filter) }), yes: s.yes.map(stepOut), no: s.no.map(stepOut) };
+      return { id: s.id, type: "split", ...(s.percent ? { percent: s.percent, ...(s.test ? { test: s.test } : {}) } : s.about ? { about: s.about } : { filter: describeFilter(s.filter) }), yes: s.yes.map(stepOut), no: s.no.map(stepOut) };
     case "push":
       return { id: s.id, type: "push", title: s.title, text: s.text, url: s.url };
     default:
-      return { id: s.id, type: s.type, text: s.text };
+      return plainStep(s);
   }
 }
 
@@ -172,14 +201,15 @@ export const buildTools = [
   tool({
     name: "update_flow",
     title: "Change a flow that is not live",
-    description: `Changes the name, the trigger or the steps of a draft or paused flow. A live flow must be paused first. ${OWNER_TURNS_ON}`,
+    description: `Changes the name, the trigger, the steps or the rules of a draft or paused flow. A live flow must be paused first. ${OWNER_TURNS_ON}`,
     access: "prepare",
-    input: { id: idArg("flow"), name: z.string().trim().min(1).max(200).optional(), trigger: triggerArg.optional(), steps: z.array(stepArg).max(30).optional().describe(STEPS_HELP) },
-    summary: (a) => `flow ${a.id}: ${["name", "trigger", "steps"].filter((k) => (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
+    input: { id: idArg("flow"), name: z.string().trim().min(1).max(200).optional(), trigger: triggerArg.optional(), steps: z.array(stepArg).max(30).optional().describe(STEPS_HELP), rules: rulesArg.optional() },
+    summary: (a) => `flow ${a.id}: ${["name", "trigger", "steps", "rules"].filter((k) => (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
     async run(a, key) {
       if (!(await getFlow(a.id))) throw new ToolError(NO_FLOW);
       const steps: StepInput[] | undefined = a.steps?.map(readStep);
-      const f = await plain(() => updateFlow(a.id, { name: a.name, trigger: a.trigger ? readTrigger(a.trigger) : undefined, steps }));
+      const rules = a.rules && { ...a.rules, only: a.rules.only ? readFilter(a.rules.only) : undefined, exit: a.rules.exit && { ordered: a.rules.exit.ordered, filter: a.rules.exit.filter ? readFilter(a.rules.exit.filter) : undefined } };
+      const f = await plain(() => updateFlow(a.id, { name: a.name, trigger: a.trigger ? readTrigger(a.trigger) : undefined, steps, rules }));
       await noteAgentChange(f.id, key.name);
       return flowOut((await getFlow(f.id))!);
     },

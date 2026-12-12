@@ -158,6 +158,18 @@ export async function setTags(contactId: string, names: string[], opts: { noFlow
   for (const tag of added) await enterFlows({ type: "tag_added", tag }, contactId);
 }
 
+/** Puts one tag on, for a flow. Other flows may start on it, but once a day at most (see enterFlows). */
+export async function tagByFlow(contactId: string, name: string): Promise<void> {
+  const [added] = await addTags(contactId, [name]);
+  if (!added) return;
+  const [c] = await db.select({ status: contacts.status }).from(contacts).where(eq(contacts.id, contactId));
+  if (c && c.status !== "pending") await enterFlows({ type: "tag_added", tag: added }, contactId, "", { byFlow: true });
+}
+
+export async function removeTag(contactId: string, name: string): Promise<void> {
+  await db.delete(contactTags).where(and(eq(contactTags.contactId, contactId), inArray(contactTags.tagId, db.select({ id: tags.id }).from(tags).where(sql`lower(${tags.name}) = ${name.trim().toLowerCase()}`))));
+}
+
 export async function listTagNames(): Promise<string[]> {
   return (await db.select({ name: tags.name }).from(tags).orderBy(tags.name)).map((r) => r.name);
 }

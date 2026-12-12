@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/db";
-import { flowRuns } from "@/db/schema";
+import { flowRuns, webhookEndpoints } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { startFakeSmtp } from "./helpers/smtp";
 import { saveProvider } from "@/lib/providers";
@@ -34,6 +34,37 @@ describe("an agent builds flows and forms, the owner switches them on", () => {
     // Nobody enters a draft, so nothing can go out.
     await upsertContact({ email: "new@example.com" });
     expect(await db.select().from(flowRuns)).toHaveLength(0);
+  });
+
+  it("uses the newer steps, rules and tests, and sees an address only by its host", async () => {
+    const agent = await agentWith();
+    const [ep] = await db.insert(webhookEndpoints).values({ url: "https://hooks.test/T0/secret-path", events: ["flow.step"], secret: "x" }).returning();
+    const options = await call(agent, "list_flow_options", {});
+    expect(options.data.webhook_addresses).toEqual([{ id: ep.id, host: "hooks.test", active: true }]);
+    expect(options.text).not.toContain("secret-path");
+    const id = (await call(agent, "create_flow", { name: "Big orders", trigger: { type: "order_placed", every: true } })).data.id as string;
+    const r = await call(agent, "update_flow", {
+      id,
+      steps: [
+        { type: "webhook", address_id: ep.id },
+        { type: "change", what: "field", name: "last_order", value: "{{order_number}}" },
+        { type: "until", event: "click", amount: 2, unit: "days" },
+        { type: "clock", at: "09:00", days: [1, 2, 3, 4, 5] },
+        { type: "split", about: { what: "product", text: "tea" }, yes: [], no: [] },
+        { type: "split", percent: 50, test: { metric: "opens", people: 100 }, yes: [{ type: "email" }], no: [{ type: "email" }] },
+      ],
+      rules: { about: { what: "value", min: 100 }, exit: { ordered: true }, again: { mode: "days", days: 30 } },
+    });
+    expect(r.text).not.toMatch(/not accepted/);
+    expect(r.data.steps.map((s: { type: string }) => s.type)).toEqual(["webhook", "change", "until", "clock", "split", "split"]);
+    expect(r.data.steps[0].address_id).toBe(ep.id);
+    expect(r.data.steps[5].test).toMatchObject({ metric: "opens", people: 100 });
+    expect(r.data.rules).toMatchObject({ exit: { ordered: true }, again: { mode: "days", days: 30 } });
+    const read = await call(agent, "get_flow", { id });
+    expect(read.data.rules).toEqual(r.data.rules);
+    expect(read.data.steps[2]).toMatchObject({ type: "until", came: 0, waiting: 0 });
+    expect((await call(agent, "list_flow_people", { id, step_id: read.data.steps[2].id })).data).toEqual({ people: [] });
+    expect((await call(agent, "update_flow", { id, steps: [{ type: "clock", at: "25:00", days: [1] }] })).ok).toBe(false);
   });
 
   it("builds an abandoned-cart flow with a split and a discount code, and nothing is made in the shop", async () => {

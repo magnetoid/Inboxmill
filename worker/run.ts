@@ -12,6 +12,7 @@ import { syncShop } from "@/lib/shop/sync";
 import { computeProductPairs } from "@/lib/shop/personal";
 import { computeProductGaps, enterRefills } from "@/lib/shop/refill";
 import { enqueue } from "@/lib/queue";
+import { decideSplitTests } from "@/lib/flows/split-test";
 import { advanceFlows, enterTimedFlows, enterWinback } from "@/lib/flows/engine";
 import { readSetting, writeSetting } from "@/lib/channels/settings";
 import { recoverApprovals } from "@/lib/social/posts";
@@ -130,6 +131,8 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   if (now.getUTCMinutes() === 30) await recheckDue().catch((e) => console.error("[domains] check failed", e instanceof Error ? e.message : e));
   // Abandoned carts and browsing, and dates, every 15 minutes: a few minutes after each shop check, so a fresh order counts.
   if (now.getUTCMinutes() % 15 === 3) await enterTimedFlows(now).catch((e) => console.error("[flows] timed entries failed", e instanceof Error ? e.message : e));
+  // Tests of two ways in a flow that have enough people by now.
+  if (now.getUTCMinutes() % 15 === 8) await decideSplitTests(now).catch((e) => console.error("[flows] calling a test failed", e instanceof Error ? e.message : e));
   if (now.getUTCMinutes() % 15 === 4) await wakePeople().catch((e) => console.error("[contacts] waking quiet people failed", e instanceof Error ? e.message : e));
   // Predictions follow the orders: a few minutes after each regular shop check.
   if (now.getUTCMinutes() % 15 === 5) await computePredictions().catch((e) => console.error("[predictions] failed", e instanceof Error ? e.message : e));

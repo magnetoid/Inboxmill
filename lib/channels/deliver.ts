@@ -14,6 +14,13 @@ import { sendPushTo } from "./push";
 export type ChannelStep = Extract<Step, { type: "sms" | "whatsapp" | "push" }>;
 export type Delivery = "sent" | "skipped" | { waitUntil: Date };
 
+/** Whose words go into a text: the contact with the product and the order it is about, read only when the words ask for them. */
+export async function personFor(c: typeof contacts.$inferSelect, entryKey: string, words: string[], now: Date) {
+  const who = { contactId: c.id, entryKey };
+  const finder = productFinder(now, await customerLocale());
+  return { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(...words) ? await finder.subject(who) : null, order: usesOrder(...words) ? await finder.order(who) : null };
+}
+
 /**
  * Sends one SMS, WhatsApp or push step of a flow to one person. Consent is looked at now, not when they entered.
  * The message is written down before the provider is called, so the same step can never reach a person twice.
@@ -24,10 +31,7 @@ export async function deliverStep(input: { runId: string; contactId: string; ste
   if (!c) return "skipped";
   // A spam complaint ends every channel, and someone who has not confirmed their signup is not a contact yet.
   if (c.status === "complained" || c.status === "pending") return "skipped";
-  const words = [step.text, step.type === "push" ? step.title : ""];
-  const who = { contactId: c.id, entryKey: input.entryKey ?? "" };
-  const finder = productFinder(input.now, await customerLocale());
-  const person = { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(...words) ? await finder.subject(who) : null, order: usesOrder(...words) ? await finder.order(who) : null };
+  const person = await personFor(c, input.entryKey ?? "", [step.text, step.type === "push" ? step.title : ""], input.now);
 
   if (step.type === "push") {
     // A notification has no consent switch of its own in Inboxmill, so it follows the email status, unless it is about their order.
