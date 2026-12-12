@@ -1,4 +1,4 @@
-import { isProductLink } from "@/lib/email/merge";
+import { isPersonalLink } from "@/lib/email/merge";
 import { Code, Columns2, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Share2, ShoppingBag, Sparkles, Type } from "lucide-react";
 import type { Block, Leaf, ProductSource } from "@/lib/email/blocks";
 import type { Template } from "@/lib/email/templates";
@@ -45,7 +45,7 @@ export const SOURCES: Record<ProductSource, [string, string]> = {
 };
 
 export const isUrl = (u: string | undefined) => !!u && /^https?:\/\/\S+$/i.test(u);
-const isLink = (u: string | undefined) => isUrl(u) || (!!u && isProductLink(u));
+const isLink = (u: string | undefined) => isUrl(u) || (!!u && isPersonalLink(u));
 /** What a block still needs before it can be saved, or null. Show it with t(). */
 export function missing(b: Block): string | null {
   switch (b.type) {

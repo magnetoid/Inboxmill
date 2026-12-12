@@ -3,14 +3,15 @@ import { customerLocale, customerT } from "@/lib/i18n/server";
 import { baseUrl } from "@/lib/workspace/context";
 import { and, eq, inArray, isNull, sql, lte } from "drizzle-orm";
 import { db, type Tx } from "@/db";
-import { campaigns, contacts, links, sends, suppressions, topicOptouts } from "@/db/schema";
+import { campaigns, contacts, flows, links, sends, suppressions, topicOptouts } from "@/db/schema";
 import { campaignRecipientsWhere, countCampaignRecipients } from "./audience";
 import { assignVariants, decideAt, decideIfDue, releasedSql, testing } from "./ab";
 import { AB_MIN_RECIPIENTS, senderMissing } from "./service";
 import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings";
 import { sendText, STOPPED } from "@/lib/channels/twilio";
-import { withdrawByPhone } from "@/lib/channels/consent";
+import { mayGetOrderEmail, withdrawByPhone } from "@/lib/channels/consent";
 import { applyMerge, fillProductLink, usesProduct } from "@/lib/email/merge";
+import { usesOrder } from "@/lib/email/order";
 import { blocksFor, isPersonal } from "@/lib/email/personal";
 import { productFinder, type Who } from "@/lib/shop/personal";
 import { ensureCoupon } from "./coupons";
@@ -428,6 +429,7 @@ async function sendLoop(
     await pauseCampaign(id, reason);
   };
   const otherBlocks = blocksOfB(c);
+  const transactional = !!c.flowId && !!(await db.select({ on: flows.transactional }).from(flows).where(eq(flows.id, c.flowId)))[0]?.on;
   /** A flow's emails are awaited by the person: they go out whatever the message limit or the warm-up says, and count towards both. */
   const limitHours = c.flowId || c.ignoreLimit ? null : (await sendingRules()).limitHours;
   /** What each version of the email says. B may have its own preview text, which is part of the HTML. */
@@ -485,8 +487,8 @@ async function sendLoop(
             .from(contacts)
             .where(eq(contacts.id, row.contact_id))
         : [];
-      const [blocked] = await db.select({ email: suppressions.email }).from(suppressions).where(eq(suppressions.email, row.email));
-      if (!contact || contact.status !== "subscribed" || blocked || (await saidNo(c, row.contact_id))) {
+      const [blocked] = await db.select({ reason: suppressions.reason }).from(suppressions).where(eq(suppressions.email, row.email));
+      if (!contact || (transactional ? !mayGetOrderEmail(contact.status, blocked?.reason) : contact.status !== "subscribed" || blocked || (await saidNo(c, row.contact_id)))) {
         await db.update(sends).set({ status: "skipped", error: null }).where(mine);
         continue;
       }
@@ -506,11 +508,16 @@ async function sendLoop(
       let email: ReturnType<typeof prepareForRecipient>;
       try {
         let html = await htmlOf(v, who);
-        const about = /^(stock|price):/.test(row.entry_key);
+        const about = /^(stock|price|refill):/.test(row.entry_key);
         const product = about || usesProduct(v.subject, html) ? await finder.subject(who) : null;
         if (about && !product) {
           // "It is back" or "it costs less", about something that sold out or was withdrawn since.
           await db.update(sends).set({ status: "skipped", error: m("The product can no longer be bought.") }).where(mine);
+          continue;
+        }
+        const order = row.entry_key.startsWith("order:") || usesOrder(v.subject, html) ? await finder.order(who) : null;
+        if (row.entry_key.startsWith("order:") && !order) {
+          await db.update(sends).set({ status: "skipped", error: m("The shop removed the order.") }).where(mine);
           continue;
         }
         const linked = fillProductLink(html, product?.url);
@@ -522,7 +529,8 @@ async function sendLoop(
           t: footer,
           subject: v.subject,
           html,
-          contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product },
+          contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product, order },
+          transactional,
           sendId: row.id,
           linkIds,
         });
@@ -677,7 +685,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
       }
       let body: string;
       try {
-        body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product: aboutProduct ? await finder.subject({ contactId: row.contact_id!, entryKey: row.entry_key }) : null }, "none");
+        body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product: aboutProduct ? await finder.subject({ contactId: row.contact_id!, entryKey: row.entry_key }) : null, order: usesOrder(c.text) ? await finder.order({ contactId: row.contact_id!, entryKey: row.entry_key }) : null }, "none");
       } catch (e) {
         await unmade(row, e);
         if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) {

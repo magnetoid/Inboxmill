@@ -109,10 +109,12 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   const phone = content.askPhone && input.phone?.trim() ? normalizePhone(input.phone) : null;
   if (content.askPhone && input.phone?.trim() && !phone) return failure(INVALID_PHONE);
 
-  const [before] = await db.select().from(contacts).where(eq(contacts.email, email));
+  const [known] = await db.select().from(contacts).where(eq(contacts.email, email));
+  // A buyer who only got messages about their order signs up like anyone new.
+  const before = known?.customerOnly ? undefined : known;
   const firstName = input.firstName?.trim().slice(0, 200) || undefined;
-  let contact = before;
-  if (!before) {
+  let contact = known;
+  if (!before || !contact) {
     contact = (await upsertContact({ email, firstName, tags: form.tags, source: `Form: ${form.name}`, pending: form.confirm })).contact;
   } else if (before.status === "subscribed" || before.status === "pending") {
     // Tags only: a stranger typing someone's address must not be able to rename them.
@@ -216,7 +218,7 @@ export async function confirmSignup(token: string): Promise<{ ok: boolean }> {
   if (c.status === "unsubscribed") await removeSuppression(c.email);
   const changed = await db
     .update(contacts)
-    .set({ status: "subscribed", statusChangedAt: new Date(), confirmNonce: null, confirmWantedAt: null, confirmSends: 0 })
+    .set({ status: "subscribed", customerOnly: false, statusChangedAt: new Date(), confirmNonce: null, confirmWantedAt: null, confirmSends: 0 })
     .where(and(eq(contacts.id, c.id), inArray(contacts.status, ["pending", "unsubscribed"])))
     .returning({ id: contacts.id });
   if (changed.length) {

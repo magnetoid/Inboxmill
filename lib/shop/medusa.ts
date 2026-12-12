@@ -2,7 +2,7 @@
 // Changes arrive with the regular copy.
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { cents, idOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { cents, idOf, nameOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const REFUSED = m("Medusa refused this secret API key. Check it in Settings → Secret API Keys.");
@@ -53,12 +53,32 @@ function orderOf(r: Row): ShopOrder | null {
     quantity: quantity(i.quantity),
     totalCents: cents(i.total) ?? 0,
   }));
-  return { externalId: id, number: text(r.display_id, 60) ?? id, email: normalizeEmail(String(r.email ?? "")), status: statusOf(String(r.status ?? ""), String(r.payment_status ?? "")), totalCents, currency: text(r.currency_code, 3)?.toUpperCase() ?? "EUR", placedAt, items };
+  const list = (v: unknown) => (Array.isArray(v) ? (v as Row[]) : []);
+  const to = (r.shipping_address ?? r.billing_address ?? {}) as Row;
+  const label = list(r.fulfillments).flatMap((f) => list(f.labels))[0];
+  const status = statusOf(String(r.status ?? ""), String(r.payment_status ?? ""));
+  const back = list(r.payment_collections).reduce((n, p) => n + (cents(p.refunded_amount) ?? 0), 0);
+  const gone = String(r.fulfillment_status ?? "");
+  return {
+    externalId: id,
+    number: text(r.display_id, 60) ?? id,
+    email: normalizeEmail(String(r.email ?? "")),
+    status,
+    totalCents,
+    currency: text(r.currency_code, 3)?.toUpperCase() ?? "EUR",
+    placedAt,
+    items,
+    // "fulfilled" is only packed in Medusa.
+    stage: gone === "delivered" ? "delivered" : ["shipped", "partially_shipped", "partially_delivered"].includes(gone) ? "shipped" : "none",
+    refundedCents: back || (status === "refunded" ? totalCents : 0),
+    tracking: label ? trackingOf(label.tracking_number, label.tracking_url, null) : undefined,
+    ...nameOf(to.first_name, to.last_name),
+  };
 }
 
 const FIELDS = {
   products: "id,title,handle,status,thumbnail,updated_at,*variants,*variants.prices",
-  orders: "id,display_id,email,status,payment_status,currency_code,total,created_at,updated_at,*items",
+  orders: "id,display_id,email,status,payment_status,currency_code,total,created_at,updated_at,*items,fulfillment_status,*fulfillments,*fulfillments.labels,*payment_collections,*shipping_address",
 };
 
 async function storeCurrency(k: ShopKeys): Promise<string> {

@@ -90,6 +90,8 @@ export const contacts = pgTable("contacts", {
   whatsappConsentAt: ts("whatsapp_consent_at"),
   /** Set when the person stopped reading (the owner's rule, lib/contacts/quiet.ts): campaigns leave them out, flows do not. Any sign of life clears it. */
   quietAt: ts("quiet_at"),
+  /** Known only from an order in the shop: they never signed up and never said no. Their status is "unsubscribed" and they are not on the suppression list. */
+  customerOnly: boolean("customer_only").notNull().default(false),
   /** The last visit to the owner's site among the activity already cleaned up (lib/site/events.ts). Newer visits are in site_events. */
   lastVisitAt: ts("last_visit_at"),
   confirmSentAt: ts("confirm_sent_at"),
@@ -151,6 +153,8 @@ export const flows = pgTable("flows", {
   holdoutPercent: integer("holdout_percent").notNull().default(0),
   /** Who entered since then is compared. A new share starts a new comparison. */
   holdoutSince: ts("holdout_since"),
+  /** About an order the person made, not advertising: its emails go to people who are not subscribed, without an unsubscribe line. Only the owner sets it. */
+  transactional: boolean("transactional").notNull().default(false),
   createdAt: createdAt(),
 });
 
@@ -242,7 +246,8 @@ export const flowRuns = pgTable(
   },
   (t) => [uniqueIndex("flow_runs_entry").on(t.flowId, t.contactId, t.entryKey),
     // Nobody is in the same flow twice at the same time, even when two events arrive at once.
-    uniqueIndex("flow_runs_one_waiting").on(t.flowId, t.contactId).where(sql`status = 'waiting'`), index("flow_runs_due").on(t.status, t.nextAt), index("flow_runs_contact").on(t.contactId)],
+    // Two orders are two occasions: their messages must not wait for each other.
+    uniqueIndex("flow_runs_one_waiting").on(t.flowId, t.contactId).where(sql`status = 'waiting' and entry_key not like 'order:%'`), index("flow_runs_due").on(t.status, t.nextAt), index("flow_runs_contact").on(t.contactId)],
 );
 
 export const suppressions = pgTable("suppressions", {
@@ -538,10 +543,22 @@ export const orders = pgTable(
     sendId: uuid("send_id").references(() => sends.id, { onDelete: "set null" }),
     /** click or open */
     creditedBy: text("credited_by"),
+    /** none, shipped or delivered. Null for an order copied before this was kept: what happened to it is not news. */
+    stage: text("stage"),
+    refundedCents: bigint("refunded_cents", { mode: "number" }),
+    tracking: jsonb("tracking").$type<{ number?: string; url?: string; carrier?: string }>(),
     createdAt: createdAt(),
   },
   (t) => [index("orders_contact").on(t.contactId, t.placedAt), index("orders_email").on(t.email), index("orders_placed").on(t.placedAt), index("orders_campaign").on(t.campaignId), index("orders_send").on(t.sendId)],
 );
+
+/** How many days one piece of a product lasts, learnt each night from people who bought it again (lib/shop/refill.ts). */
+export const productGaps = pgTable("product_gaps", {
+  /** The shop's id of the product. */
+  product: text("product").primaryKey(),
+  days: doublePrecision("days").notNull(),
+  people: integer("people").notNull(),
+});
 
 /** What we expect of a customer, worked out from their paid orders. One row per contact who bought. */
 export const predictions = pgTable(

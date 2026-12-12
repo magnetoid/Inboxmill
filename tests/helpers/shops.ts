@@ -104,7 +104,7 @@ export async function startFakeShopify(opts: { products?: ReturnType<typeof shop
     if (!kind) return json(res, 200, { errors: [{ message: "Unknown query" }] });
     // Shopify refuses a query that would cost more than 1000 points: a connection costs its size times what each node costs.
     const lines = Number(/lineItems\(first:\s*(\d+)/.exec(query)?.[1] ?? 0);
-    const cost = Number(variables.first ?? 50) * (kind === "orders" ? lines * 3 + 5 : 7) + 2;
+    const cost = Number(variables.first ?? 50) * (kind === "orders" ? lines * 3 + (/fulfillments\(/.test(query) ? 17 : 5) : 7) + 2;
     if (cost > 1000) return json(res, 200, { errors: [{ message: `Query cost is ${cost}, which exceeds the single query max cost limit (1000).`, extensions: { code: "MAX_COST_EXCEEDED", cost } }] });
     const since = /updated_at:>='([^']+)'/.exec(String(variables.query ?? ""))?.[1];
     const all = byUpdated(state[kind] as { updatedAt: string }[]).filter((r) => !since || r.updatedAt >= since);

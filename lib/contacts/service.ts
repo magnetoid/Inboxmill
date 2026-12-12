@@ -58,6 +58,8 @@ export async function upsertContact(input: {
   fromImport?: boolean;
   /** Set for a contact an agent adds: an agent must never be the one who starts a flow, since a flow sends. */
   noFlows?: boolean;
+  /** A buyer who gets messages about their order and nothing else. Ignored for an address that exists. */
+  customerOnly?: boolean;
 }): Promise<{ contact: Contact; outcome: "added" | "updated" }> {
   const email = normalizeEmail(input.email);
   if (!email) throw new Error(INVALID_EMAIL);
@@ -65,7 +67,9 @@ export async function upsertContact(input: {
 
   let contact: Contact;
   let outcome: "added" | "updated";
-  if (existing) {
+  // Someone known only as a buyer never said yes or no: signing up, being added or imported is their first time.
+  const joins = !!existing?.customerOnly && !input.customerOnly;
+  if (existing && !joins) {
     const patch: Partial<Contact> = { fields: { ...existing.fields, ...(input.fields ?? {}) } };
     if (input.firstName) patch.firstName = input.firstName.trim();
     if (input.lastName) patch.lastName = input.lastName.trim();
@@ -73,18 +77,18 @@ export async function upsertContact(input: {
     outcome = "updated";
   } else {
     const sup = await getSuppression(email);
-    [contact] = await db
-      .insert(contacts)
-      .values({
-        email,
-        firstName: input.firstName?.trim() || null,
-        lastName: input.lastName?.trim() || null,
-        fields: input.fields ?? {},
-        source: input.source?.slice(0, 300) || null,
-        status: sup ? sup.reason : input.pending ? "pending" : "subscribed",
-        statusChangedAt: sup ? new Date() : null,
-      })
-      .returning();
+    const values = {
+      email,
+      firstName: input.firstName?.trim() || existing?.firstName || null,
+      lastName: input.lastName?.trim() || existing?.lastName || null,
+      fields: { ...existing?.fields, ...input.fields },
+      source: input.source?.slice(0, 300) || null,
+      status: sup ? sup.reason : input.customerOnly ? ("unsubscribed" as const) : input.pending ? ("pending" as const) : ("subscribed" as const),
+      statusChangedAt: sup || joins ? new Date() : null,
+      customerOnly: !sup && !!input.customerOnly,
+    };
+    // Two orders of one new buyer can arrive at once: the second finds the first one's contact.
+    [contact] = await db.insert(contacts).values(values).onConflictDoUpdate({ target: contacts.email, set: joins ? values : { email } }).returning();
     outcome = "added";
     // Orders this person placed in the shop, and events about them, from before they were a contact are theirs now.
     await linkOrders(email);
@@ -133,7 +137,7 @@ export async function setStatus(contactId: string, status: ContactStatus, opts: 
     if (c.status === "complained" && status !== "complained") return; // a complaint is final
     await addSuppression(c.email, status, opts.campaignId);
   }
-  await db.update(contacts).set({ status, statusChangedAt: new Date() }).where(eq(contacts.id, contactId));
+  await db.update(contacts).set({ status, statusChangedAt: new Date(), customerOnly: false }).where(eq(contacts.id, contactId));
   if (c.status !== status) await emitContact(`contact.${status}` as EventType, contactId, status === "subscribed" ? { how: "resubscribed" } : opts.campaignId ? { campaign_id: opts.campaignId } : {});
 }
 
@@ -193,7 +197,7 @@ export async function listFieldNames(): Promise<string[]> {
 }
 
 export async function audienceCounts() {
-  const r = await db.execute<{ status: string; n: number }>(sql`select status, count(*)::int as n from contacts group by status`);
+  const r = await db.execute<{ status: string; n: number }>(sql`select case when customer_only then 'customers' else status::text end as status, count(*)::int as n from contacts group by 1`);
   const by = Object.fromEntries(r.rows.map((x) => [x.status, x.n])) as Record<string, number>;
-  return { total: Object.values(by).reduce((a, b) => a + b, 0), subscribed: by.subscribed ?? 0, unsubscribed: by.unsubscribed ?? 0, bounced: by.bounced ?? 0, complained: by.complained ?? 0, pending: by.pending ?? 0 };
+  return { total: Object.values(by).reduce((a, b) => a + b, 0), subscribed: by.subscribed ?? 0, unsubscribed: by.unsubscribed ?? 0, bounced: by.bounced ?? 0, complained: by.complained ?? 0, pending: by.pending ?? 0, customers: by.customers ?? 0 };
 }

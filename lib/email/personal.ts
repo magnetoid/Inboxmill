@@ -5,6 +5,7 @@ import { contacts } from "@/db/schema";
 import { filterToSql } from "@/lib/contacts/filter";
 import { describeFilter, type Filter } from "@/lib/contacts/filter-types";
 import type { ProductFinder, Shown, Who } from "@/lib/shop/personal";
+import { onlyTracking, SAMPLE_ORDER, type OrderShown } from "./order";
 import { isHttpUrl, type Block, type Leaf, type ProductSource } from "./blocks";
 import { m, makeT, type T } from "@/lib/i18n/translate";
 
@@ -12,7 +13,7 @@ type Products = Extract<Leaf, { type: "products" }>;
 const every = (blocks: Block[]): Block[] => blocks.flatMap((b) => (b.type === "columns" ? [b, ...b.columns.flat()] : [b]));
 
 /** Whether this email differs between people in more than its words. */
-export const isPersonal = (blocks: Block[]) => every(blocks).some((b) => b.type === "products" || b.showTo);
+export const isPersonal = (blocks: Block[]) => every(blocks).some((b) => b.type === "products" || b.type === "order" || (b.type === "button" && onlyTracking(b.href)) || b.showTo);
 
 export const SOURCE_WORDS: Record<ProductSource, string> = {
   cart: m("what they left in their cart"),
@@ -23,10 +24,13 @@ export const SOURCE_WORDS: Record<ProductSource, string> = {
   newest: m("new products they do not have yet"),
 };
 const ENGLISH = makeT("en", {});
+/** An order block with the order in it. Only lib/email/render.tsx reads it; it is never stored. */
+export type FilledOrder = Extract<Leaf, { type: "order" }> & { order?: OrderShown };
 /** What the preview cannot show, in words, for whoever approves the email. In English unless given the reader's `t`. */
 export function describePersonal(blocks: Block[], t: T = ENGLISH): string[] {
   return every(blocks).flatMap((b) => [
     ...(b.type === "products" ? [t("Up to {n, plural, one {# product} other {# products}}, different for each person: {source}.", { n: b.max, source: t(SOURCE_WORDS[b.source]) })] : []),
+    ...(b.type === "order" ? [t("The items and the total of each person's own order.")] : []),
     ...(b.showTo ? [t("One {type} block goes only to “{name}”. {filter}.", { type: b.type, name: b.showTo.name, filter: describeFilter(b.showTo.filter, t) })] : []),
   ]);
 }
@@ -44,7 +48,7 @@ function layOut(list: Shown[], b: Products, inColumn: boolean): Block[] {
   return rows;
 }
 
-async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, products: (b: Products) => Promise<Shown[]>): Promise<Block[]> {
+async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, products: (b: Products) => Promise<Shown[]>, order: () => Promise<OrderShown | null>): Promise<Block[]> {
   const list = async (from: Block[], inColumn: boolean): Promise<Block[]> => {
     const out: Block[] = [];
     for (const b of from) {
@@ -52,6 +56,10 @@ async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, pro
       const { showTo: _, ...rest } = b;
       const plain = rest as Block;
       if (plain.type === "products") out.push(...layOut(await products(plain), plain, inColumn));
+      else if (plain.type === "order") {
+        const o = await order();
+        if (o) out.push({ ...plain, order: o } as FilledOrder);
+      } else if (plain.type === "button" && onlyTracking(plain.href) && !(await order())?.trackingUrl) continue;
       else if (plain.type === "columns") {
         const columns: Leaf[][] = [];
         for (const c of plain.columns) columns.push((await list(c, true)) as Leaf[]);
@@ -82,6 +90,7 @@ export async function blocksFor(blocks: Block[], who: Who, finder: ProductFinder
       for (const p of found) used.add(p.id);
       return found;
     },
+    () => finder.order(who),
   );
 }
 
@@ -99,8 +108,9 @@ export async function sampleBlocks(blocks: Block[], finder: ProductFinder): Prom
       for (const p of found) used.add(p.id);
       return found;
     },
+    async () => SAMPLE_ORDER,
   );
 }
 
 /** Every part, without the products that are only known per person. For finding the links everyone may get. */
-export const sharedBlocks = (blocks: Block[]): Promise<Block[]> => build(blocks, async () => true, async () => []);
+export const sharedBlocks = (blocks: Block[]): Promise<Block[]> => build(blocks, async () => true, async () => [], async () => null);

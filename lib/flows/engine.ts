@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { contacts, flowRuns, flows, suppressions } from "@/db/schema";
 import { filterToSql } from "@/lib/contacts/filter";
 import { queueFlowEmail } from "@/lib/campaigns/send";
+import { mayGetOrderEmail } from "@/lib/channels/consent";
 import { deliverStep } from "@/lib/channels/deliver";
 import { COUNTED } from "@/lib/shop/link";
 import { byChance, findStep, firstOf, stepAfter, waitMinutes, type Step, type Trigger } from "./types";
@@ -11,7 +12,7 @@ import type { Filter } from "@/lib/contacts/filter-types";
 import { m } from "@/lib/i18n/translate";
 
 type Due = { id: string; flow_id: string; contact_id: string; step: number; step_id: string | null; entry_key: string; entered_at: string };
-type FlowNow = { steps: Step[]; trigger: Trigger; holdoutPercent: number; holdoutSince: Date | null };
+type FlowNow = { steps: Step[]; trigger: Trigger; holdoutPercent: number; holdoutSince: Date | null; transactional: boolean };
 export const HELD_BACK = m("Held back, to measure what this flow adds.");
 const HOLD_MINUTES = 10;
 const REMOVED = m("The step they were waiting at was removed.");
@@ -30,7 +31,10 @@ async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
     const since = sql`(${entered} - make_interval(days => ${LOOK_BACK_DAYS}))`;
     return (await db.execute<{ gone: boolean }>(sql`select ${cartEmptied(sql`${run.contact_id}::uuid`, since)} as gone`)).rows[0]?.gone ? m("Took everything out of the cart.") : null;
   }
-  if (trigger.type === "price_drop" && id)
+  // "How do you like it?" about something that never came, or went back.
+  if (["order_placed", "order_shipped", "order_delivered"].includes(trigger.type) && id)
+    return (await db.execute(sql`select 1 from orders o where o.id = ${id}::uuid and o.status in (${counted})`)).rows.length ? null : m("The order was cancelled.");
+  if ((trigger.type === "price_drop" || trigger.type === "replenish") && id)
     return (await db.execute(ordered(entered, sql`exists (select 1 from jsonb_array_elements(o.items) i join products p on p.external_id = i ->> 'productId' where p.id = ${id})`))).rows.length ? m("Ordered.") : null;
   if (trigger.type === "back_in_stock" && id)
     return (await db.execute(sql`select 1 from stock_alerts a join products p on p.id = a.product_id where a.id = ${id} and p.in_stock is distinct from false and p.status = 'publish'`)).rows.length ? null : m("The product sold out again.");
@@ -65,10 +69,10 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
     } else if (step.type === "email") {
       // Consent is looked at now, not when the person entered: they may have unsubscribed while waiting.
       const [c] = await db.select({ id: contacts.id, email: contacts.email, status: contacts.status }).from(contacts).where(eq(contacts.id, run.contact_id));
-      const [blocked] = c ? await db.select({ email: suppressions.email }).from(suppressions).where(eq(suppressions.email, c.email)) : [];
-      if (c && c.status === "subscribed" && !blocked) await queueFlowEmail(step.campaignId, c, run.entry_key);
+      const [blocked] = c ? await db.select({ reason: suppressions.reason }).from(suppressions).where(eq(suppressions.email, c.email)) : [];
+      if (c && (flow.transactional ? mayGetOrderEmail(c.status, blocked?.reason) : c.status === "subscribed" && !blocked)) await queueFlowEmail(step.campaignId, c, run.entry_key);
     } else {
-      const r = await deliverStep({ runId: run.id, contactId: run.contact_id, step, now, entryKey: run.entry_key });
+      const r = await deliverStep({ runId: run.id, contactId: run.contact_id, step, now, entryKey: run.entry_key, transactional: flow.transactional });
       if (typeof r === "object") return void (await save({ step: passed, stepId: id, nextAt: r.waitUntil })); // quiet hours: the same step again later
     }
     passed++;
@@ -93,8 +97,8 @@ export async function advanceFlows(now: Date = new Date(Date.now() + 1), limit =
   const flowOf = new Map<string, FlowNow>();
   for (const run of due.rows) {
     if (!flowOf.has(run.flow_id)) {
-      const [f] = await db.select({ steps: flows.steps, trigger: flows.trigger, holdoutPercent: flows.holdoutPercent, holdoutSince: flows.holdoutSince }).from(flows).where(eq(flows.id, run.flow_id));
-      flowOf.set(run.flow_id, { steps: (f?.steps ?? []) as Step[], trigger: (f?.trigger ?? { type: "subscribed" }) as Trigger, holdoutPercent: f?.holdoutPercent ?? 0, holdoutSince: f?.holdoutSince ?? null });
+      const [f] = await db.select({ steps: flows.steps, trigger: flows.trigger, holdoutPercent: flows.holdoutPercent, holdoutSince: flows.holdoutSince, transactional: flows.transactional }).from(flows).where(eq(flows.id, run.flow_id));
+      flowOf.set(run.flow_id, { steps: (f?.steps ?? []) as Step[], trigger: (f?.trigger ?? { type: "subscribed" }) as Trigger, holdoutPercent: f?.holdoutPercent ?? 0, holdoutSince: f?.holdoutSince ?? null, transactional: f?.transactional ?? false });
     }
     try {
       await advanceRun(run, flowOf.get(run.flow_id)!, now);

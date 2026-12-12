@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { cents, quantity, ShopError, shopFetch, text, TOO_SLOW, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { cents, nameOf, quantity, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 export { ShopError, TOO_SLOW, type ShopKeys };
@@ -56,6 +56,15 @@ export function wooProductOf(raw: unknown): ShopProduct | null {
   return { externalId: p.data.id, name: p.data.name.trim().slice(0, 300) || `Product ${p.data.id}`, sku: text(r.sku, 200), priceCents: cents(r.price), url: webUrl(r.permalink), image: webUrl(images[0]?.src), status: text(r.status, 40) ?? "publish", ...(typeof r.stock_status === "string" ? { inStock: r.stock_status !== "outofstock" } : {}) };
 }
 
+type Row = Record<string, unknown>;
+/** Shipping plugins add these order statuses. They are paid orders, further on. */
+const SHIPPED = new Set(["completed", "shipped", "partial-shipped"]);
+/** The first parcel, as the shipment tracking plugins keep it on the order. */
+function wooTracking(meta: unknown) {
+  const items = (Array.isArray(meta) ? (meta as Row[]) : []).find((x) => x?.key === "_wc_shipment_tracking_items")?.value;
+  const i = Array.isArray(items) ? (items[0] as Row | undefined) : undefined;
+  return i ? trackingOf(i.tracking_number, i.custom_tracking_link || i.tracking_link, i.custom_tracking_provider || i.tracking_provider) : undefined;
+}
 /** A WooCommerce order as Inboxmill keeps it. Null for anything that is not an order. */
 export function wooOrderOf(raw: unknown): ShopOrder | null {
   const o = orderShape.safeParse(raw);
@@ -72,8 +81,11 @@ export function wooOrderOf(raw: unknown): ShopOrder | null {
     quantity: quantity(i.quantity),
     totalCents: cents(i.total) ?? 0,
   }));
-  const email = normalizeEmail(String((r.billing as { email?: unknown } | undefined)?.email ?? ""));
-  return { externalId: o.data.id, number: text(r.number, 60) ?? o.data.id, email, status: o.data.status, totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "EUR", placedAt, items };
+  const billing = (r.billing ?? {}) as Row;
+  const email = normalizeEmail(String(billing.email ?? ""));
+  const stage = o.data.status === "delivered" ? "delivered" : SHIPPED.has(o.data.status) ? "shipped" : "none";
+  const back = (Array.isArray(r.refunds) ? (r.refunds as Row[]) : []).reduce((n, x) => n + Math.abs(Number(x?.total) || 0), 0);
+  return { externalId: o.data.id, number: text(r.number, 60) ?? o.data.id, email, status: stage === "none" ? o.data.status : "completed", totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "EUR", placedAt, items, stage, refundedCents: Math.round(back * 100), tracking: wooTracking(r.meta_data), ...nameOf(billing.first_name, billing.last_name) };
 }
 export const wooIdOf = (raw: unknown): string | null => {
   const p = onlyId.safeParse(raw);
@@ -82,7 +94,7 @@ export const wooIdOf = (raw: unknown): string | null => {
 
 const FIELDS = {
   products: "id,name,sku,price,permalink,images,status,stock_status,date_modified_gmt",
-  orders: "id,number,status,currency,total,date_created_gmt,date_created,date_modified_gmt,billing,line_items",
+  orders: "id,number,status,currency,total,date_created_gmt,date_created,date_modified_gmt,billing,line_items,refunds,meta_data",
 };
 const TOPICS = ["order.created", "order.updated", "order.deleted", "product.created", "product.updated", "product.deleted"] as const;
 /** WooCommerce writes change times without a zone: "2026-11-20T10:00:00", in GMT when asked for _gmt. */

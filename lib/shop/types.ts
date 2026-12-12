@@ -14,7 +14,37 @@ export type ShopProduct = { externalId: string; name: string; sku: string | null
  * Statuses are WooCommerce's words, whatever the shop: "processing" and "completed" are paid for and count,
  * "pending", "on-hold", "cancelled", "refunded", "failed" do not, and "trash" removes the order.
  */
-export type ShopOrder = { externalId: string; number: string; email: string | null; status: string; totalCents: number; currency: string; placedAt: Date; items: OrderItem[] };
+export type ShopOrder = {
+  externalId: string;
+  number: string;
+  email: string | null;
+  status: string;
+  totalCents: number;
+  currency: string;
+  placedAt: Date;
+  items: OrderItem[];
+  /** How far the goods got. Left out when the shop does not say. */
+  stage?: OrderStage;
+  /** Money given back so far. */
+  refundedCents?: number;
+  tracking?: Tracking;
+  firstName?: string;
+  lastName?: string;
+};
+export type OrderStage = "none" | "shipped" | "delivered";
+export type Tracking = { number?: string; url?: string; carrier?: string };
+/** Where the parcel is, from what the shop says. Undefined when it says nothing of use. */
+export function trackingOf(number: unknown, url: unknown, carrier: unknown): Tracking | undefined {
+  const t: Tracking = {};
+  const n = text(number, 200);
+  const u = webUrl(url);
+  const c = text(carrier, 100);
+  if (n) t.number = n;
+  if (u) t.url = u;
+  if (c) t.carrier = c;
+  return n || u ? t : undefined;
+}
+export const nameOf = (first: unknown, last: unknown) => ({ ...(text(first, 200) ? { firstName: text(first, 200)! } : {}), ...(text(last, 200) ? { lastName: text(last, 200)! } : {}) });
 
 export type Kind = "products" | "orders";
 /** One row of a page: null when it is not something to keep (an open cart), but its change time still moves the copy on. */
