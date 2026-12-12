@@ -44,14 +44,14 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
     <>
       <PageHeader title={t("Campaigns")} lead={t("One-off emails to everyone subscribed or to a saved filter.")} actions={<NewCampaignButton />} />
 
-      <div className="mb-4 flex gap-1" role="tablist">
+      <div className="mb-4 flex gap-1 overflow-x-auto" role="tablist">
         {tabs.map((x) => (
           <Link
             key={x.key}
             href={x.key === "all" ? "/campaigns" : `/campaigns?status=${x.key}`}
             role="tab"
             aria-selected={tab.key === x.key}
-            className={`rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab.key === x.key ? "bg-ink text-white" : "text-muted hover:bg-surface"}`}
+            className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] font-medium ${tab.key === x.key ? "bg-ink text-white" : "text-muted hover:bg-surface"}`}
           >
             {t(x.label)}
           </Link>

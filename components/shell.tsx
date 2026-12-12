@@ -113,10 +113,11 @@ function Nav({ owner, isActive, roomy = false }: { owner: OwnerInfo; isActive: A
   const t = useT();
   const tall = roomy ? "py-2.5" : "py-[7px]";
   return (
-    <>
-      <nav className="flex flex-1 flex-col overflow-y-auto" aria-label={t("Main")}>
+    // Settings scrolls with the rest: pinned below, it covered the last page on a short screen.
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <nav className="flex flex-1 shrink-0 flex-col" aria-label={t("Main")}>
         {groups.filter((g) => g.label !== "Assistant" || can(owner.role, "manage")).map((g) => (
-          <div key={g.label ?? "top"} className="mb-4">
+          <div key={g.label ?? "top"} className={roomy ? "mb-2.5" : "mb-4"}>
             {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/55">{t(g.label)}</p>}
             <div className="flex flex-col gap-0.5">
               {g.items.map(({ href, label, icon: Icon, count }) => {
@@ -133,10 +134,10 @@ function Nav({ owner, isActive, roomy = false }: { owner: OwnerInfo; isActive: A
           </div>
         ))}
       </nav>
-      <Link href="/settings" aria-current={isActive("/settings") ? "page" : undefined} className={`mb-3 ${row} ${tall} ${rowTone(isActive("/settings"))}`}>
+      <Link href="/settings" aria-current={isActive("/settings") ? "page" : undefined} className={`mb-3 shrink-0 ${row} ${tall} ${rowTone(isActive("/settings"))}`}>
         <Settings size={17} strokeWidth={1.9} /> {t("Settings")}
       </Link>
-    </>
+    </div>
   );
 }
 
