@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Thumb, UploadButton } from "@/components/media-picker";
@@ -14,6 +15,7 @@ const size = (f: Format, n: number) => (n < 1024 * 1024 ? `${f.number(Math.max(1
 
 function Details({ m, onClose }: { m: MediaView; onClose: () => void }) {
   const t = useT();
+  const ask = useConfirm();
   const f = useFormat();
   const router = useRouter();
   const [alt, setAlt] = useState(m.alt);
@@ -51,8 +53,8 @@ function Details({ m, onClose }: { m: MediaView; onClose: () => void }) {
             type="button"
             className={quiet}
             disabled={pending}
-            onClick={() => {
-              if (!confirm(t("Delete {name}? This cannot be undone.", { name: m.filename }))) return;
+            onClick={async () => {
+              if (!(await ask(t("Delete {name}? This cannot be undone.", { name: m.filename }), t("Delete")))) return;
               start(async () => {
                 const r = await deleteMediaAction(m.id);
                 if ("error" in r) return setError(r.error);

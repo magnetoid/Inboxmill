@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { isProductLink } from "@/lib/email/merge";
@@ -8,6 +8,8 @@ import { Bold, Italic, Link as LinkIcon, List, ListOrdered, Underline } from "lu
 import { useT } from "@/components/i18n";
 import { m } from "@/lib/i18n/translate";
 
+/** The start of a web address: the same in every language. */
+const WEB = "https://";
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 /** Text written before the visual editor, as the editor wants it. */
 export const textToHtml = (text: string) =>
@@ -34,6 +36,8 @@ export function RichText({ html, onChange, onActive }: { html: string; onChange:
     if (editor && !editor.isFocused && html !== editor.getHTML()) editor.commands.setContent(html, { emitUpdate: false });
   }, [editor, html]);
   const on = useEditorState({ editor, selector: ({ editor: e }) => (e ? { bold: e.isActive("bold"), italic: e.isActive("italic"), underline: e.isActive("underline"), link: e.isActive("link"), list: e.isActive("bulletList"), numbers: e.isActive("orderedList") } : null) });
+  // The address being written for the chosen words, or null while nobody makes a link.
+  const [link, setLink] = useState<{ url: string; bad: boolean } | null>(null);
   if (!editor) return null;
   const tools = [
     [m("Bold"), Bold, on?.bold, () => editor.chain().focus().toggleBold().run()],
@@ -45,14 +49,15 @@ export function RichText({ html, onChange, onActive }: { html: string; onChange:
       m("Link"),
       LinkIcon,
       on?.link,
-      () => {
-        const url = prompt(t("Link address. Leave it empty to remove the link."), editor.getAttributes("link").href ?? "https://");
-        if (url === null) return;
-        if (!/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url) && !isProductLink(url)) editor.chain().focus().extendMarkRange("link").unsetLink().run();
-        else editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
-      },
+      () => setLink({ url: editor.getAttributes("link").href ?? "", bad: false }),
     ],
   ] as const;
+  const keepLink = () => {
+    const url = link?.url.trim() ?? "";
+    if (!/^(https?:\/\/|mailto:|tel:)\S+$/i.test(url) && !isProductLink(url)) return setLink({ url, bad: true });
+    editor.chain().focus().extendMarkRange("link").setLink({ href: url }).run();
+    setLink(null);
+  };
   return (
     <div>
       <div role="toolbar" aria-label={t("Text formatting")} className="mb-2 inline-flex rounded-lg border border-line bg-white p-0.5 shadow-sm">
@@ -62,6 +67,49 @@ export function RichText({ html, onChange, onActive }: { html: string; onChange:
           </button>
         ))}
       </div>
+      {link && (
+        <div className="mb-2 rounded-lg border border-line bg-white p-2 text-ink shadow-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              autoFocus
+              type="text"
+              inputMode="url"
+              aria-label={t("Link address")}
+              aria-invalid={link.bad}
+              placeholder={WEB}
+              value={link.url}
+              onChange={(e) => setLink({ url: e.target.value, bad: false })}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" && e.key !== "Escape") return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.key === "Enter") keepLink();
+                else setLink(null);
+              }}
+              className="h-9 min-w-0 flex-1 basis-48 rounded-lg border border-line px-3 text-[13px]"
+            />
+            <button type="button" onClick={keepLink} className="inline-flex h-9 items-center rounded-lg bg-blue px-3 text-[13px] font-semibold text-white hover:bg-[#1b39c4]">
+              {t("Save")}
+            </button>
+            {on?.link && (
+              <button
+                type="button"
+                onClick={() => {
+                  editor.chain().focus().extendMarkRange("link").unsetLink().run();
+                  setLink(null);
+                }}
+                className="inline-flex h-9 items-center rounded-lg border border-line px-3 text-[13px] font-semibold hover:bg-mist"
+              >
+                {t("Remove link")}
+              </button>
+            )}
+            <button type="button" onClick={() => setLink(null)} className="inline-flex h-9 items-center rounded-lg px-2 text-[13px] font-semibold text-muted hover:text-ink">
+              {t("Cancel")}
+            </button>
+          </div>
+          {link.bad && <p role="alert" className="mt-1.5 text-xs text-stamp">{t("Start the address with https://, mailto: or tel:.")}</p>}
+        </div>
+      )}
       <EditorContent editor={editor} className="rich" />
     </div>
   );

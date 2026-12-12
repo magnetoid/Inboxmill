@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm, useUnsaved } from "@/components/confirm";
 import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useMemo, useState, useTransition } from "react";
@@ -38,6 +39,7 @@ function LivePreview({ form }: { form: Pick<EditForm, "id" | "kind" | "content">
 export function FormEditor({ form, hasProvider, test, starts }: { form: EditForm; hasProvider: boolean; /** Numbers of a running A/B test. */ test: Record<FormSide, SideNumbers> | null; starts: Starts }) {
   const canSend = useCan("send");
   const t = useT();
+  const ask = useConfirm();
   const router = useRouter();
   const [name, setName] = useState(form.name);
   const [contentA, setContentA] = useState(form.content);
@@ -56,6 +58,8 @@ export function FormEditor({ form, hasProvider, test, starts }: { form: EditForm
   const [pending, start] = useTransition();
   const [deleting, setDeleting] = useState(false);
 
+  useUnsaved(!saved);
+
   const touch = <T,>(set: (v: T) => void) => (v: T) => (set(v), setSaved(false));
   const c = <K extends keyof FormContent>(k: K, v: FormContent[K]) => touch(setContent)({ ...content, [k]: v });
   const setTriggerField = <K extends keyof FormTrigger>(k: K, v: FormTrigger[K]) => touch(setTrigger)({ ...trigger, [k]: v });
@@ -73,8 +77,8 @@ export function FormEditor({ form, hasProvider, test, starts }: { form: EditForm
     if (!!v.b !== !!form.contentB) router.refresh();
     return true;
   };
-  const endTest = (winner: FormSide) => {
-    if (!contentB || !window.confirm(winner === "a" ? t("End the test and show version A to everyone? The other version is deleted.") : t("End the test and show version B to everyone? The other version is deleted."))) return;
+  const endTest = async (winner: FormSide) => {
+    if (!contentB || !(await ask(winner === "a" ? t("End the test and show version A to everyone? The other version is deleted.") : t("End the test and show version B to everyone? The other version is deleted."), t("End the test")))) return;
     const a = winner === "b" ? contentB : contentA;
     start(async () => {
       if (!(await save({ a, b: null }))) return;

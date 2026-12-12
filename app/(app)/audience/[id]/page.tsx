@@ -16,6 +16,12 @@ import { GROUP_LABEL } from "@/lib/predictions/groups";
 import { getPrediction } from "@/lib/predictions/compute";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
+import { titledBy } from "@/lib/page-title";
+
+export const generateMetadata = titledBy(m("Contact"), async (id) => {
+  const c = await getContact(id);
+  return c && ([c.firstName, c.lastName].filter(Boolean).join(" ") || c.email);
+});
 
 export default async function ContactPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("view");

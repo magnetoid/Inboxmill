@@ -11,11 +11,14 @@ import { requireUser } from "@/lib/session";
 import { quiet } from "../../forms/styles";
 import { CheckButton } from "./[id]/answer";
 import { formatWhen, KIND, KINDS } from "../shared";
+import { titled } from "@/lib/page-title";
 
 const SIZE = 50;
 /** The kinds of reading that can fail, as pollInbox names them. */
 const READ: Record<string, string> = { comments: m("<b>Comments</b> could not be read."), messages: m("<b>Messages</b> could not be read."), reviews: m("<b>Reviews</b> could not be read."), mentions: m("<b>Mentions</b> could not be read.") };
 const WORDS: string[] = Object.values(REVIEW_WORDS);
+
+export const generateMetadata = titled(m("Social inbox"));
 
 export default async function SocialInbox({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requireUser("view");

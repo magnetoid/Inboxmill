@@ -31,6 +31,7 @@ import { showMessage } from "@/lib/campaigns/messages";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { AutoRefresh, ResendUnconfirmed, StatusControls } from "./report-controls";
+import { titledBy } from "@/lib/page-title";
 
 const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   draft: [m("Draft"), "grey"],
@@ -71,6 +72,8 @@ const helpers = (f: Format) => ({
   dateTime: (d: Date | null) => (d ? f.dateTime(d) : ""),
 });
 const PAGE = 50;
+
+export const generateMetadata = titledBy(m("Campaign"), async (id) => (await getCampaign(id))?.name);
 
 export default async function CampaignReport({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ outcome?: string; page?: string }> }) {
   await requireUser("view");

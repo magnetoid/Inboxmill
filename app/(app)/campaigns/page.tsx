@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/session";
 import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats } from "@/lib/campaigns/stats";
 import { NewCampaignButton, RowActions } from "./list-client";
+import { titled } from "@/lib/page-title";
 
 const tabs = [
   { key: "all", label: m("All"), statuses: undefined },
@@ -25,6 +26,8 @@ const statusLabel: Record<CampaignStatus, [string, Tone]> = {
   cancelled: [m("Cancelled"), "grey"],
   awaiting_approval: [m("Waiting for approval"), "wheat"],
 };
+
+export const generateMetadata = titled(m("Campaigns"));
 
 export default async function Campaigns({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
   await requireUser("view");

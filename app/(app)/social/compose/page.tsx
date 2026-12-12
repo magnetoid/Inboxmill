@@ -8,6 +8,10 @@ import { listAccounts } from "@/lib/social/accounts";
 import { getPost } from "@/lib/social/posts";
 import { requireUser } from "@/lib/session";
 import { Composer } from "./composer";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
+
+export const generateMetadata = titled(m("Write a post"));
 
 export default async function Compose({ searchParams }: { searchParams: Promise<{ id?: string; day?: string }> }) {
   await requireUser("view");

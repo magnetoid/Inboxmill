@@ -2,10 +2,14 @@ import { redirect } from "next/navigation";
 import { AuthForm } from "@/components/auth-form";
 import { getT } from "@/lib/i18n/server";
 import { needsSetup, setupAction } from "../actions";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
 
 // Asks the database on every visit; without this the answer is fixed when the app is built,
 // and the build fails where no database is reachable (the Docker image).
 export const dynamic = "force-dynamic";
+
+export const generateMetadata = titled(m("Set up Inboxmill"));
 
 export default async function Setup() {
   if (!(await needsSetup())) redirect("/sign-in");

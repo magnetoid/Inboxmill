@@ -9,6 +9,7 @@ import { FormEditor } from "./editor";
 import { customerT, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { STEP_HEADING } from "@/lib/site/form-content";
+import { titledBy } from "@/lib/page-title";
 
 const PHONE_NOTE = m("By giving your number you agree to get offers by text message. Reply STOP to stop.");
 const START_PRIZES = [
@@ -16,6 +17,8 @@ const START_PRIZES = [
   { label: m("Free shipping"), code: "", weight: 5 },
   { label: m("No luck today"), code: "", weight: 2 },
 ];
+
+export const generateMetadata = titledBy(m("Form"), async (id) => (await getForm(id))?.name);
 
 export default async function FormPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("view");

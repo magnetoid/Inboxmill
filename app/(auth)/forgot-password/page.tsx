@@ -2,6 +2,10 @@ import Link from "next/link";
 import { AuthForm } from "@/components/auth-form";
 import { getT } from "@/lib/i18n/server";
 import { forgotAction } from "../actions";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
+
+export const generateMetadata = titled(m("Forgot your password?"));
 
 export default async function ForgotPassword() {
   const t = await getT();

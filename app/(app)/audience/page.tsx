@@ -19,11 +19,14 @@ import { topicOptouts } from "@/db/schema";
 import { sql } from "drizzle-orm";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
+import { titled } from "@/lib/page-title";
 
 const PAGE_SIZE = 50;
 const RISK: Record<Risk, [string, Tone]> = { low: [m("Ordering as usual"), "leaf"], medium: [m("Later than usual"), "wheat"], high: [m("Probably lost"), "stamp"] };
 
 type Search = { tab?: string; group?: string; q?: string; page?: string; filter?: string };
+
+export const generateMetadata = titled(m("Audience"));
 
 export default async function Audience({ searchParams }: { searchParams: Promise<Search> }) {
   await requireUser("view");

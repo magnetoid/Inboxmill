@@ -11,9 +11,9 @@
   --color-blue-soft: #e6ebff;
   --color-wheat: #e9a93a;
   --color-wheat-soft: #fcf1da;
-  --color-stamp: #d8452f;
+  --color-stamp: #b53a27;
   --color-stamp-soft: #fbe6e2;
-  --color-leaf: #1f8a5b;
+  --color-leaf: #1b774e;
   --color-leaf-soft: #dff3e9;
 
   --font-sans: var(--font-body), ui-sans-serif, system-ui, sans-serif;
@@ -48,6 +48,14 @@ body {
   background-color: #f6f8fb;
   background-image: radial-gradient(#cfd7e3 1px, transparent 1px);
   background-size: 18px 18px;
+}
+
+/* Loading shapes: hidden for the first moment, so a quick page does not flash them. */
+.late {
+  animation: late 0s linear 180ms backwards;
+}
+@keyframes late {
+  from, to { visibility: hidden; }
 }
 
 @media (prefers-reduced-motion: reduce) {

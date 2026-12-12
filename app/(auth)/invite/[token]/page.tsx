@@ -6,8 +6,12 @@ import { signedIn } from "@/lib/session";
 import { findInvitation } from "@/lib/team";
 import { currentWorkspace } from "@/lib/workspace/context";
 import { acceptInviteAction, joinInviteAction } from "../../actions";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
 
 export const dynamic = "force-dynamic";
+
+export const generateMetadata = titled(m("Invitation"));
 
 export default async function Invite({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;

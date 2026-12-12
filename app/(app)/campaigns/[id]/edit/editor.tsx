@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/confirm";
 import { SEND_ONLY, useCan } from "@/components/role";
 import { useFormat, useT } from "@/components/i18n";
 import { m, type T } from "@/lib/i18n/translate";
@@ -695,14 +696,15 @@ const AB_DEFAULT: AbTest = { subjectB: "", previewTextB: "", testPercent: 20, wa
 /** The A/B test: off, or a second subject (and content, when wanted) and how the winner is picked. */
 function AbFields({ value, onChange, track, blocks }: { value: AbTest | null; /** Told how to change the test as it is at that moment: a personal field can be put in long after its box was drawn. */ onChange: (next: (now: AbTest | null) => AbTest | null) => void; track: (set: (v: string) => void) => object; /** The content of A, when it is made of blocks. */ blocks: Block[] | null }) {
   const t = useT();
+  const ask = useConfirm();
   const ab = value ?? AB_DEFAULT;
   const put = (p: Partial<AbTest>) => onChange((now) => (now ? { ...now, ...p } : now));
   return (
     <fieldset className="rounded-xl border border-line p-4">
       <label className="flex items-center gap-2 text-[13px] font-medium">
-        <input type="checkbox" checked={!!value} onChange={(e) => {
+        <input type="checkbox" checked={!!value} onChange={async (e) => {
             const on = e.target.checked;
-            if (!on && value?.blocksB && !confirm(t("Turn the test off and remove the content of version B?"))) return;
+            if (!on && value?.blocksB && !(await ask(t("Turn the test off and remove the content of version B?"), t("Turn off")))) return;
             onChange(() => (on ? AB_DEFAULT : null));
           }}
           className="accent-blue"
@@ -724,9 +726,10 @@ function AbFields({ value, onChange, track, blocks }: { value: AbTest | null; /*
               <input
                 type="checkbox"
                 checked={!!ab.blocksB}
-                onChange={(e) => {
-                  if (!e.target.checked && !confirm(t("Remove the content of version B?"))) return;
-                  put({ blocksB: e.target.checked ? blocks : null });
+                onChange={async (e) => {
+                  const on = e.target.checked;
+                  if (!on && !(await ask(t("Remove the content of version B?"), t("Remove")))) return;
+                  put({ blocksB: on ? blocks : null });
                 }}
                 className="mt-0.5 accent-blue"
               />

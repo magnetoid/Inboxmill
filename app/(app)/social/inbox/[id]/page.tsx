@@ -12,9 +12,12 @@ import { requireUser } from "@/lib/session";
 import { quiet } from "../../../forms/styles";
 import { formatWhen } from "../../shared";
 import { DoneButton, ReplyBox, SuggestedReply } from "./answer";
+import { titled } from "@/lib/page-title";
 
 const REPLY: Record<string, [string, Tone]> = { awaiting_approval: [m("Waits for your approval"), "wheat"], sending: [m("Sending"), "blue"], sent: [m("Sent"), "leaf"], failed: [m("Failed"), "stamp"], unconfirmed: [m("Not confirmed"), "wheat"], declined: [m("Declined"), "grey"] };
 const WORDS: string[] = Object.values(REVIEW_WORDS);
+
+export const generateMetadata = titled(m("Social inbox"));
 
 export default async function InboxItemPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("view");

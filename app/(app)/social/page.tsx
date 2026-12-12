@@ -14,6 +14,7 @@ import { requireUser } from "@/lib/session";
 import { primary, quiet } from "../forms/styles";
 import { Channels, ChoosePages } from "./channels";
 import { formatWhen, StatusBadge } from "./shared";
+import { titled } from "@/lib/page-title";
 
 const tabs = [
   { key: "all", label: m("All"), statuses: undefined },
@@ -23,6 +24,8 @@ const tabs = [
   { key: "published", label: m("Published"), statuses: ["published", "partial"] },
   { key: "failed", label: m("Failed"), statuses: ["failed", "partial"] },
 ];
+
+export const generateMetadata = titled(m("Social"));
 
 export default async function Social({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   await requireUser("view");

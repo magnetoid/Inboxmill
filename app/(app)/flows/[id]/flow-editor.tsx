@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/confirm";
 import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useState, useTransition } from "react";
@@ -226,6 +227,7 @@ function StepFields({ draft, onChange, fields, ready }: { draft: StepInput; onCh
 export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow: FlowView; stats: Record<string, StepStat>; counts: { held: number; entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready }) {
   const canSend = useCan("send");
   const t = useT();
+  const ask = useConfirm();
   const f = useFormat();
   const int = (n: number) => f.number(n);
   const router = useRouter();
@@ -258,9 +260,9 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
     const next: StepInput[] = editing.index === null ? [...list, editing.draft] : list.map((s, i) => (i === editing.index ? editing.draft : s));
     save({ steps: withList(steps, editing.addr, next) }, close);
   };
-  const removeStep = (addr: Addr, i: number) => {
+  const removeStep = async (addr: Addr, i: number) => {
     const s = listAt(steps, addr)[i];
-    if (s?.type === "split" && s.yes.length + s.no.length > 0 && !confirm(t("Remove the split with every step in its branches?"))) return;
+    if (s?.type === "split" && s.yes.length + s.no.length > 0 && !(await ask(t("Remove the split with every step in its branches?"), t("Remove")))) return;
     save({ steps: withList(steps, addr, listAt(steps, addr).filter((_, j) => j !== i)) }, close);
   };
   const moveStep = (addr: Addr, i: number, by: number) => {
@@ -383,8 +385,8 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
                 type="button"
                 className={quiet}
                 disabled={pending}
-                onClick={() => {
-                  if (!confirm(counts.entered ? t("Delete this flow? {n, plural, one {# person} other {# people}} entered it. Their places and the reports of its emails go too.", { n: counts.entered }) : t("Delete this flow?"))) return;
+                onClick={async () => {
+                  if (!(await ask(counts.entered ? t("Delete this flow? {n, plural, one {# person} other {# people}} entered it. Their places and the reports of its emails go too.", { n: counts.entered }) : t("Delete this flow?"), t("Delete")))) return;
                   start(async () => {
                     await deleteFlowAction(flow.id);
                     router.push("/flows");
@@ -437,9 +439,9 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready }: { flow:
           <select
             value={flow.holdoutPercent}
             disabled={locked || pending}
-            onChange={(e) => {
+            onChange={async (e) => {
               const p = Number(e.target.value);
-              if (flow.holdoutPercent && counts.held + counts.entered && !confirm(t("Change how many are held back? The comparison below starts over."))) return;
+              if (flow.holdoutPercent && counts.held + counts.entered && !(await ask(t("Change how many are held back? The comparison below starts over."), t("Change")))) return;
               save({ holdoutPercent: p });
             }}
             className="h-8 rounded-lg border border-line bg-surface px-2 disabled:opacity-60"

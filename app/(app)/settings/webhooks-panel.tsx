@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui";
@@ -138,6 +139,7 @@ function EditDialog({ row, choices, onClose }: { row: WebhookRow | null; choices
 
 function DetailsDialog({ row, onClose, onEdit }: { row: WebhookRow; onClose: () => void; onEdit: () => void }) {
   const t = useT();
+  const ask = useConfirm();
   const f = useFormat();
   const router = useRouter();
   const [rows, setRows] = useState<DeliveryRow[] | null>(null);
@@ -184,8 +186,8 @@ function DetailsDialog({ row, onClose, onEdit }: { row: WebhookRow; onClose: () 
           type="button"
           className={quiet}
           disabled={pending}
-          onClick={() => {
-            if (!confirm(t("Make a new secret? The old one stops working at once."))) return;
+          onClick={async () => {
+            if (!(await ask(t("Make a new secret? The old one stops working at once."), t("New secret")))) return;
             start(async () => {
               const r = await webhookSecretAction(row.id, true);
               if (r.ok) setSecret(r.secret);
@@ -198,8 +200,8 @@ function DetailsDialog({ row, onClose, onEdit }: { row: WebhookRow; onClose: () 
           type="button"
           className={`${quiet} text-stamp`}
           disabled={pending}
-          onClick={() => {
-            if (!confirm(t("Remove this webhook? Events waiting for it are dropped."))) return;
+          onClick={async () => {
+            if (!(await ask(t("Remove this webhook? Events waiting for it are dropped."), t("Remove")))) return;
             start(async () => {
               await deleteWebhookAction(row.id);
               router.refresh();

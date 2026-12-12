@@ -1,5 +1,6 @@
 "use client";
 
+import { useConfirm } from "@/components/confirm";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { RefreshCw, Store } from "lucide-react";
@@ -142,6 +143,7 @@ function ConnectDialog({ onClose, current }: { onClose: () => void; current: { p
 
 export function ShopPanel({ shop }: { shop: ShopView }) {
   const t = useT();
+  const ask = useConfirm();
   const f = useFormat();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -181,8 +183,8 @@ export function ShopPanel({ shop }: { shop: ShopView }) {
                 type="button"
                 className={quiet}
                 disabled={pending}
-                onClick={() => {
-                  if (!confirm(t("Disconnect the shop? Orders and products already copied stay, but nothing new arrives."))) return;
+                onClick={async () => {
+                  if (!(await ask(t("Disconnect the shop? Orders and products already copied stay, but nothing new arrives."), t("Disconnect")))) return;
                   start(async () => {
                     await disconnectShopAction();
                     setNote(null);

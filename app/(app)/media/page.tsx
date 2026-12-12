@@ -4,6 +4,10 @@ import { baseUrl } from "@/lib/workspace/context";
 import { requireUser } from "@/lib/session";
 import { Library } from "./library";
 import { getT } from "@/lib/i18n/server";
+import { titled } from "@/lib/page-title";
+import { m } from "@/lib/i18n/translate";
+
+export const generateMetadata = titled(m("Media"));
 
 export default async function MediaPage() {
   await requireUser("view");
