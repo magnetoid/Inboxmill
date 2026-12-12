@@ -188,6 +188,32 @@ describe("transactional flows", () => {
     });
   });
 
+  it("remembers which order started a flow that takes a person once, and takes them once", async () => {
+    const f = await live({ type: "order_placed" }, { steps: [{ type: "wait", amount: 1, unit: "days" }, { type: "email" }], blocks: [{ id: "a", type: "text", text: "Order {{order_number}}" }] });
+    await makeContact({ email: "ana@example.com" });
+    await Promise.all([storeOrder(fresh(1, "ana@example.com")), storeOrder(fresh(2, "ana@example.com"))]);
+    await storeOrder(fresh(3, "ana@example.com"));
+    const runs = await db.select().from(flowRuns);
+    expect(runs).toHaveLength(1);
+    const [first] = await db.select().from(orders).where(eq(orders.id, runs[0].entryKey.split(":")[1]));
+    await advanceFlows();
+    await advanceFlows(new Date(Date.now() + 25 * 3600_000));
+    for (const id of emailOf(f)) await runCampaign(id, { sleep: async () => {} });
+    expect(smtp.messages).toHaveLength(1);
+    expect(smtp.messages[0].html).toContain(`Order ${first.number}`);
+  });
+
+  it("lets go of a person waiting in a once-only flow when that order is cancelled", async () => {
+    await live({ type: "order_placed" }, { steps: [{ type: "wait", amount: 1, unit: "days" }, { type: "email" }] });
+    await makeContact({ email: "bo@example.com" });
+    await storeOrder(fresh(1, "bo@example.com"));
+    await advanceFlows();
+    await storeOrder(fresh(1, "bo@example.com", { status: "cancelled" }));
+    await storeOrder(fresh(2, "bo@example.com"));
+    await advanceFlows(new Date(Date.now() + 25 * 3600_000));
+    expect((await db.select().from(flowRuns)).map((r) => [r.status, r.reason])).toEqual([["left", "The order was cancelled."]]);
+  });
+
   it("keeps one contact when a buyer's order and their signup arrive at once", async () => {
     const all = await Promise.all([1, 2, 3].flatMap(() => [upsertContact({ email: "both@example.com", customerOnly: true }), upsertContact({ email: "both@example.com", firstName: "Bo" })]));
     expect(new Set(all.map((r) => r.contact.id)).size).toBe(1);

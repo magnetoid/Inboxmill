@@ -148,7 +148,12 @@ test("owner sets up, imports, sends, tracks and a reader unsubscribes", async ({
 
   // Import 1,000 contacts
   await page.goto("/audience/import");
-  await page.locator('input[type="file"]').setInputFiles({ name: "contacts.csv", mimeType: "text/csv", buffer: Buffer.from(makeContactsCsv(1000)) });
+  // On a busy machine the page can be there before it listens: then the file is chosen again.
+  await expect(async () => {
+    await page.locator('input[type="file"]').setInputFiles([]);
+    await page.locator('input[type="file"]').setInputFiles({ name: "contacts.csv", mimeType: "text/csv", buffer: Buffer.from(makeContactsCsv(1000)) });
+    await expect(page.getByText("These people agreed to receive email from me.")).toBeVisible({ timeout: 5_000 });
+  }).toPass({ timeout: 60_000 });
   await page.getByText("These people agreed to receive email from me.").click();
   await page.getByRole("button", { name: "Import contacts" }).click();
   await expect(page.getByRole("link", { name: "See contacts" })).toBeVisible({ timeout: 3 * 60_000 });
