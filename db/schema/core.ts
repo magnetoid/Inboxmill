@@ -568,7 +568,7 @@ export const stockAlerts = pgTable(
   (t) => [uniqueIndex("stock_alerts_open").on(t.contactId, t.productId).where(sql`${t.notifiedAt} is null`), index("stock_alerts_product").on(t.productId)],
 );
 
-export type OrderItem = { productId: string; name: string; sku?: string; quantity: number; totalCents: number };
+export type OrderItem = { productId: string; name: string; sku?: string; quantity: number; /** Left out when the shop does not say. */ totalCents?: number };
 export const orders = pgTable(
   "orders",
   {

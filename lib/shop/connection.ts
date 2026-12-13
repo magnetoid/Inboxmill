@@ -23,7 +23,7 @@ export async function shopKeys(s: Shop): Promise<ShopKeys> {
   const c = await getConnection("shop");
   if (!c || c.id !== s.connectionId) throw new ShopError(m("The keys for this shop are missing. Connect it again."));
   const storefront = typeof c.config.storefront === "string" && c.config.storefront ? c.config.storefront : undefined;
-  return { url: s.url, key: String(c.config.consumerKey ?? c.config.clientId ?? ""), secret: secretOf(c), ...(storefront ? { storefront } : {}) };
+  return { url: s.url, key: String(c.config.consumerKey ?? c.config.clientId ?? c.config.collection ?? ""), secret: secretOf(c), ...(storefront ? { storefront } : {}) };
 }
 
 /** The secret WooCommerce signs its webhooks with. Made from this app's own secret, so it is never stored and survives reconnecting. */
@@ -48,7 +48,7 @@ export async function connectShop(input: ConnectInput): Promise<{ ok: true } | {
   const secret = String(input.secret ?? "").trim();
   if (platform === "woocommerce" && (!key || !secret)) return { ok: false, error: m("Enter the consumer key and the consumer secret.") };
   if (platform === "shopify" && (!key || !secret)) return { ok: false, error: m("Enter the app's client ID and client secret.") };
-  if (!secret) return { ok: false, error: platform === "vendure" ? m("Enter the API key.") : m("Enter the secret API key.") };
+  if (!secret) return { ok: false, error: platform === "vendure" || platform === "payload" ? m("Enter the API key.") : m("Enter the secret API key.") };
   let storefront: string | undefined;
   if (input.storefront?.trim()) {
     const s = webAddress(input.storefront, "https://shop.example.com");
@@ -78,7 +78,7 @@ export async function connectShop(input: ConnectInput): Promise<{ ok: true } | {
       // What customers wrote stays, but belongs to no product of this shop.
       await tx.update(reviews).set({ product: sql`'gone:' || ${reviews.id}` });
     }
-    const config = { url: n.url, ...(platform === "woocommerce" ? { consumerKey: key } : platform === "shopify" ? { clientId: key } : {}), ...(storefront ? { storefront } : {}) };
+    const config = { url: n.url, ...(platform === "woocommerce" ? { consumerKey: key } : platform === "shopify" ? { clientId: key } : platform === "payload" && key ? { collection: key } : {}), ...(storefront ? { storefront } : {}) };
     const connection = await saveConnection({ kind: "shop", connector: platform, config, secret }, tx);
     // The same shop with new keys carries on where the copy was.
     await tx.insert(shops).values({

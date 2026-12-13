@@ -11,14 +11,14 @@ import { m, type T } from "@/lib/i18n/translate";
 
 export type ShopView = { platform: string; url: string; currency: string; webhooks: boolean; lastSyncAt: string | null; lastError: string | null; products: number; orders: number } | null;
 
-type Platform = "woocommerce" | "shopify" | "vendure" | "medusa";
-const LABEL: Record<Platform, string> = { woocommerce: "WooCommerce", shopify: "Shopify", vendure: "Vendure", medusa: "Medusa" };
+type Platform = "woocommerce" | "shopify" | "vendure" | "medusa" | "payload";
+const LABEL: Record<Platform, string> = { woocommerce: "WooCommerce", shopify: "Shopify", vendure: "Vendure", medusa: "Medusa", payload: "Payload" };
 const labelOf = (p: string) => LABEL[p as Platform] ?? "WooCommerce";
 /** What each shop asks for, and where the owner finds it. */
 const strong = (c: React.ReactNode[]) => <span className="font-medium text-ink">{c}</span>;
 const code = (c: React.ReactNode[]) => <span className="num">{c}</span>;
 /** Field labels are marked for translation; the second of each pair is an example value. */
-const FORM: Record<Platform, { help: (t: T) => React.ReactNode; address: [string, string]; key?: [string, string]; secret: [string, string]; storefront?: boolean }> = {
+const FORM: Record<Platform, { help: (t: T) => React.ReactNode; address: [string, string]; key?: [string, string]; /** The second field may stay empty. */ keyOptional?: boolean; secret: [string, string]; storefront?: boolean }> = {
   woocommerce: {
     help: (t) =>
       t.rich("In your shop, open WooCommerce → Settings → Advanced → REST API and add a key with <b>Read/Write</b> access. Inboxmill only reads products and orders; it needs write access once, to ask the shop to report new orders.", { b: strong }),
@@ -50,6 +50,15 @@ const FORM: Record<Platform, { help: (t: T) => React.ReactNode; address: [string
     help: (t) => t("In the Medusa admin, open Settings → Secret API Keys and add one. Medusa does not report changes itself: Inboxmill checks every 15 minutes."),
     address: [m("Medusa server address"), "https://api.shop.example.com"],
     secret: [m("Secret API key"), "sk_…"],
+    storefront: true,
+  },
+  payload: {
+    help: (t) =>
+      t.rich("For a website made with Payload CMS and its ecommerce plugin. Turn on API keys for your users collection (<c>useAPIKey: true</c>), then open an admin user in Payload and make a key. Inboxmill only reads, and checks every 15 minutes.", { c: code }),
+    address: [m("Website address"), "https://shop.example.com"],
+    key: [m("Collection the key belongs to (users, if left empty)"), "users"],
+    keyOptional: true,
+    secret: [m("API key"), "…"],
     storefront: true,
   },
 };
@@ -108,7 +117,7 @@ function ConnectDialog({ onClose, current }: { onClose: () => void; current: { p
         {f.key && (
           <label className="block text-[13px] font-medium">
             {t(f.key[0])}
-            <input className={`${field} num mt-1`} value={key} onChange={(e) => setKey(e.target.value)} placeholder={f.key[1]} autoComplete="off" required />
+            <input className={`${field} num mt-1`} value={key} onChange={(e) => setKey(e.target.value)} placeholder={f.key[1]} autoComplete="off" required={!f.keyOptional} />
           </label>
         )}
         <label className="block text-[13px] font-medium">
@@ -202,7 +211,7 @@ export function ShopPanel({ shop }: { shop: ShopView }) {
             </p>
           )}
           {!shop.webhooks &&
-            (shop.platform === "vendure" || shop.platform === "medusa" ? (
+            (["vendure", "medusa", "payload"].includes(shop.platform) ? (
               <p className="mt-3 text-[13px] text-muted">{t("{platform} does not report changes itself, so new orders arrive with the 15-minute update.", { platform: labelOf(shop.platform) })}</p>
             ) : (
               <p className="mt-3 text-[13px] text-muted">{t("The shop does not report changes itself (the key may not create webhooks, or the shop cannot reach this address). New orders arrive with the 15-minute update instead.")}</p>
@@ -211,7 +220,7 @@ export function ShopPanel({ shop }: { shop: ShopView }) {
         </>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="max-w-xl text-[13px] text-muted">{t("Connect your WooCommerce, Shopify, Vendure or Medusa shop to see what contacts bought, build filters on orders and spending, and see what each campaign earned.")}</p>
+          <p className="max-w-xl text-[13px] text-muted">{t("Connect your WooCommerce, Shopify, Vendure, Medusa or Payload shop to see what contacts bought, build filters on orders and spending, and see what each campaign earned.")}</p>
           <button type="button" className={primary} onClick={() => setOpen(true)}>
             <Store size={15} /> {t("Connect a shop")}
           </button>

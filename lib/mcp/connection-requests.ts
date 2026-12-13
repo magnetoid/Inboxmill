@@ -40,7 +40,7 @@ const texts = z.object({
   whatsapp_sender: z.string().trim().max(40).default(""),
 });
 const shop = z.object({
-  platform: z.enum(["woocommerce", "shopify", "vendure", "medusa"]).default("woocommerce"),
+  platform: z.enum(["woocommerce", "shopify", "vendure", "medusa", "payload"]).default("woocommerce"),
   address: z.string().trim().min(1).max(500),
   consumer_key: z.string().trim().max(500).default(""),
   consumer_secret: z.string().trim().min(1).max(500),
@@ -51,7 +51,7 @@ type Payload = { kind: "mail_provider"; values: z.infer<typeof mail> } | { kind:
 
 export const VALUES_HELP =
   'For "mail_provider": {"type":"smtp","host","port","secure","user","password","from_name","from_email","rate_per_second"} or {"type":"ses","region","access_key_id","secret_access_key","configuration_set","from_name","from_email","rate_per_second"}, or {"type":"postmark","server_token","message_stream"}, {"type":"resend","api_key"}, {"type":"mailgun","domain","region":"us"|"eu","api_key"}, {"type":"sendgrid","api_key"}, each with "from_name","from_email","rate_per_second". ' +
-  'For "text_messages": {"account_sid","auth_token","sms_sender","whatsapp_sender"} (numbers with country code). For "shop": {"platform":"woocommerce"|"shopify"|"vendure"|"medusa","address","consumer_key","consumer_secret","storefront"}: for WooCommerce the consumer key and secret; for Shopify the client ID and client secret of the app; for Vendure (Admin API address) and Medusa (backend address) only consumer_secret, the API key, and optionally storefront, the website of the shop, for product links. ' +
+  'For "text_messages": {"account_sid","auth_token","sms_sender","whatsapp_sender"} (numbers with country code). For "shop": {"platform":"woocommerce"|"shopify"|"vendure"|"medusa"|"payload","address","consumer_key","consumer_secret","storefront"}: for WooCommerce the consumer key and secret; for Shopify the client ID and client secret of the app; for Vendure (Admin API address) and Medusa (backend address) only consumer_secret, the API key, and optionally storefront, the website of the shop, for product links; for Payload (CMS with its ecommerce plugin; address of the website) consumer_secret, the API key of an admin, consumer_key, the slug of the collection the key belongs to ("users" when left out), and optionally storefront. ' +
   DIALOG_CONNECTORS.map((c) => `For "${c.id}": {${c.fields!.map((f) => `"${f.name}"`).join(",")}}. `).join("") +
   "An empty password, secret or token keeps the one already saved.";
 
@@ -75,8 +75,8 @@ function summarize(p: Payload): string {
     return `Twilio account ${start(v.account_sid, 8)}. SMS sender ${v.sms_sender || "none"}, WhatsApp sender ${v.whatsapp_sender || "none"}.${v.auth_token ? "" : " Keeps the saved auth token."}`;
   }
   if (p.kind === "connector") return describeValues(findConnector(p.id)!, p.values);
-  const label = { woocommerce: "WooCommerce", shopify: "Shopify", vendure: "Vendure", medusa: "Medusa" }[p.values.platform ?? "woocommerce"];
-  const key = p.values.consumer_key ? `, ${p.values.platform === "shopify" ? "client ID" : "consumer key"} ${start(p.values.consumer_key, 7)}` : "";
+  const label = { woocommerce: "WooCommerce", shopify: "Shopify", vendure: "Vendure", medusa: "Medusa", payload: "Payload" }[p.values.platform ?? "woocommerce"];
+  const key = p.values.consumer_key ? `, ${p.values.platform === "shopify" ? "client ID" : p.values.platform === "payload" ? "collection" : "consumer key"} ${start(p.values.consumer_key, 7)}` : "";
   return `${label} shop at ${p.values.address}${key}${p.values.storefront ? `, product links to ${p.values.storefront}` : ""}.`;
 }
 

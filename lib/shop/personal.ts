@@ -165,7 +165,7 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
   }
   async function readOrder(who: Who): Promise<OrderShown | null> {
     const [kind, id, what, part] = who.entryKey.split(":");
-    const { rows } = await db.execute<{ id: string; status: string; number: string; total_cents: string; refunded_cents: string | null; currency: string; placed_at: string; items: { productId: string; name: string; quantity: number; totalCents: number }[]; tracking: { number?: string; url?: string; carrier?: string } | null }>(
+    const { rows } = await db.execute<{ id: string; status: string; number: string; total_cents: string; refunded_cents: string | null; currency: string; placed_at: string; items: { productId: string; name: string; quantity: number; totalCents?: number }[]; tracking: { number?: string; url?: string; carrier?: string } | null }>(
       kind === "order" && id
         ? sql`select * from orders o where o.id = ${id}::uuid and o.contact_id = ${who.contactId}`
         : sql`select * from orders o where o.contact_id = ${who.contactId} and o.status in (${counted}) order by o.placed_at desc limit 1`,
@@ -190,7 +190,7 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
       toReview: toReview.map((p) => ({ product: p.external_id, name: p.name, ...(p.image ? { image: p.image } : {}) })),
       lines: o.items.map((i) => {
         const p = known.find((x) => x.external_id === i.productId);
-        return { name: i.name, quantity: i.quantity, price: say(i.totalCents), ...(p?.image ? { image: p.image } : {}), ...(p?.url ? { url: p.url } : {}) };
+        return { name: i.name, quantity: i.quantity, price: i.totalCents === undefined ? "" : say(i.totalCents), ...(p?.image ? { image: p.image } : {}), ...(p?.url ? { url: p.url } : {}) };
       }),
     };
   }
