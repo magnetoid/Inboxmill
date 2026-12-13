@@ -154,6 +154,24 @@ describe("posts in an email", () => {
     expect(await htmlNow(again.id)).not.toContain("Third");
   });
 
+  it("a scheduled email does not take a blog that cannot be read, and stays as it was", async () => {
+    const c = await createCampaign("Later");
+    await updateCampaign(c.id, { subject: "Hi", blocks: parseBlocks([{ id: "t", type: "text", text: "Hello" }]) });
+    expect((await startCampaign(c.id, { at: new Date(Date.now() + 3600_000) })).ok).toBe(true);
+    forgetFeeds();
+    down = true;
+    await expect(updateCampaign(c.id, { blocks: block() })).rejects.toThrow(/blog/);
+    const version = { subjectB: "Hey", previewTextB: "", testPercent: 20, waitHours: 4, metric: "opens" as const, blocksB: block() };
+    await expect(updateCampaign(c.id, { abTest: version })).rejects.toThrow(/blog/);
+    expect((await getCampaign(c.id))!).toMatchObject({ status: "scheduled", abTest: null, blocks: [{ type: "text" }] });
+    // Once the blog answers, its posts are kept with the change, those of version B too.
+    down = false;
+    forgetFeeds();
+    await updateCampaign(c.id, { abTest: version });
+    expect(Object.values((await getCampaign(c.id))!.posts ?? {}).flat().map((p) => p.title)).toContain("First");
+    expect((await updateCampaign(c.id, { blocks: block() })).posts).toBeTruthy();
+  });
+
   it("a blog that does not answer stops the start, and is said before", async () => {
     const c = await news();
     forgetFeeds();
@@ -219,6 +237,17 @@ describe("posts in an email", () => {
     down = false;
     await savePostDrafts({ on: false, feed: `${blog.url}/feed`, templateId: null });
     newPost("Fifth");
+    expect(await makePostDrafts()).toBe(0);
+  });
+
+  it("makes at most five at once, the oldest first, and the rest in the next round", async () => {
+    await savePostDrafts({ on: true, feed: `${blog.url}/feed`, templateId: null });
+    const many = ["P1", "P2", "P3", "P4", "P5", "P6", "P7"];
+    many.forEach((t) => newPost(t));
+    expect(await makePostDrafts()).toBe(5);
+    expect((await listCampaigns()).map((c) => c.subject).sort()).toEqual(many.slice(0, 5));
+    expect(await makePostDrafts()).toBe(2);
+    expect((await listCampaigns()).map((c) => c.subject).sort()).toEqual(many);
     expect(await makePostDrafts()).toBe(0);
   });
 });

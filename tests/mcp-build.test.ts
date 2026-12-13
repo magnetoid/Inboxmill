@@ -79,7 +79,7 @@ describe("an agent builds flows and forms, the owner switches them on", () => {
     expect([split.type, split.yes.map((s: { type: string }) => s.type), split.no.map((s: { type: string }) => s.type)]).toEqual(["split", ["email"], ["wait", "email"]]);
     const mail = await call(agent, "update_campaign", { id: split.yes[0].campaign_id, subject: "Your cart", blocks: [{ type: "text", text: "Use {{coupon}}" }], coupon: { type: "percent", amount: 10, days: 7 } });
     expect(mail.ok).toBe(true);
-    expect(mail.data.coupon).toEqual({ type: "percent", amount: 10, days: 7, code: null });
+    expect(mail.data.coupon).toEqual({ type: "percent", amount: 10, days: 7, code: null, expires_at: null });
     // Reading the flow back gives every step its id, so passing the steps back keeps each person's place.
     const read = await call(agent, "get_flow", { id });
     const ids = (steps: { id?: string; yes?: unknown[]; no?: unknown[] }[]): (string | undefined)[] =>

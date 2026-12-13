@@ -818,7 +818,11 @@ test("the owner connects Zernio, posts to a channel, and approves an agent's pos
 
     // A message comes in, and the owner answers it
     await page.goto("/social/inbox");
-    await page.getByRole("button", { name: "Check now" }).click();
+    // On a slow machine the page is drawn before it listens, and a click that comes too early goes unnoticed.
+    await expect(async () => {
+      await page.getByRole("button", { name: "Check now" }).click({ timeout: 1000 });
+      await expect(page.getByRole("link", { name: /Bo Reader/ })).toBeVisible({ timeout: 10_000 });
+    }).toPass({ timeout: 60_000 });
     await page.getByRole("link", { name: /Bo Reader/ }).click();
     await page.getByLabel("Your answer").fill("Yes, we do.");
     await shot("social-inbox");

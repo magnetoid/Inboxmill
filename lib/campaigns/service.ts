@@ -154,28 +154,42 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
     const words = [m.subject, m.previewText ?? "", m.text, m.html, JSON.stringify(m.blocks), m.abTest?.subjectB ?? "", m.abTest?.previewTextB ?? "", JSON.stringify(m.abTest?.blocksB ?? "")].join(" ");
     if (!m.coupon?.each && (m.coupon || /\{\{\s*coupon\b|"type":"coupon"|"ends":"coupon"/.test(words))) throw new Error(SCHEDULED_NO_COUPON);
   }
-  // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
-  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, allowed))).returning();
+  // A scheduled email goes out as it looks now, so the blog posts of a block put in since are read before anything is saved.
+  if (c.status === "scheduled" && (set.blocks || set.abTest || set.mode)) {
+    const read = await postsOf(toCampaign({ ...c, ...set } as typeof campaigns.$inferSelect));
+    if ("error" in read) throw new Error(read.error);
+    if (read.posts) set.posts = read.posts;
+  }
+  // The status is checked again in the update itself, so an edit cannot slip in beside a send request, nor a blog that was not read beside a schedule.
+  const now = set.blocks ? [c.status] : allowed;
+  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, now))).returning();
   if (!row) throw new Error(allowed.includes("scheduled") ? WAITING : DRAFT_ONLY);
-  // A scheduled email goes out as it looks now, so the blog posts of a block put in since are kept too.
-  if (row.status === "scheduled" && set.blocks) return (await keepPosts(toCampaign(row))).campaign;
   return toCampaign(row);
 }
 
-/** Keeps the blog posts a campaign shows, so what was seen is what goes out. Says why not when a blog cannot be read. */
-export async function keepPosts(c: Campaign): Promise<{ campaign: Campaign; error?: string }> {
+/** The blog posts a campaign shows: those kept already, unless it is a draft, and the newest of any other blog. Null without blogs. */
+async function postsOf(c: Campaign): Promise<{ posts: Record<string, FeedPost[]> | null } | { error: string }> {
   const feeds = c.mode === "blocks" && c.channel === "email" ? feedsIn([...c.blocks, ...(blocksOfB(c) ?? [])]) : [];
-  if (!feeds.length) return { campaign: c };
+  if (!feeds.length) return { posts: null };
   const had = c.status === "draft" ? {} : (c.posts ?? {});
   const posts: Record<string, FeedPost[]> = {};
   for (const feed of feeds) {
     if (had[feed]) posts[feed] = had[feed];
     else {
       const r = await readFeed(feed);
-      if (!r.ok) return { campaign: c, error: NO_POSTS };
+      if (!r.ok) return { error: NO_POSTS };
       posts[feed] = r.posts;
     }
   }
+  return { posts };
+}
+
+/** Keeps the blog posts a campaign shows, so what was seen is what goes out. Says why not when a blog cannot be read. */
+export async function keepPosts(c: Campaign): Promise<{ campaign: Campaign; error?: string }> {
+  const read = await postsOf(c);
+  if ("error" in read) return { campaign: c, error: read.error };
+  const posts = read.posts;
+  if (!posts) return { campaign: c };
   const [row] = await db.update(campaigns).set({ posts }).where(and(eq(campaigns.id, c.id), eq(campaigns.status, c.status))).returning();
   return { campaign: row ? toCampaign(row) : { ...c, posts } };
 }

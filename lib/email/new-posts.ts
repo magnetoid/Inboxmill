@@ -57,10 +57,12 @@ export async function makePostDrafts(): Promise<number> {
     const fresh = feed.posts.filter((p) => !now.seen.includes(p.id));
     if (!fresh.length) return 0;
     const [tpl] = now.templateId ? await tx.select().from(templates).where(eq(templates.id, now.templateId)) : [];
-    const turn = fresh.slice(0, MOST_AT_ONCE).reverse();
+    // The oldest first; the others have their turn in the next rounds.
+    const turn = fresh.slice(-MOST_AT_ONCE).reverse();
     for (const p of turn) await tx.insert(campaigns).values({ name: p.title.slice(0, 200), subject: p.title.slice(0, 300), previewText: p.summary.slice(0, 150), blocks: emailOf(p, (tpl?.blocks as Block[]) ?? [], label), styles: tpl?.styles ?? null });
+    const had = feed.posts.filter((p) => now.seen.includes(p.id) || turn.includes(p)).map((p) => p.id);
     // A post can leave the feed and come back, so more is remembered than the feed holds.
-    await tx.update(settings).set({ value: { ...now, seen: [...feed.posts.map((p) => p.id), ...now.seen.filter((id) => !feed.posts.some((p) => p.id === id))].slice(0, 200) } }).where(eq(settings.key, KEY));
+    await tx.update(settings).set({ value: { ...now, seen: [...had, ...now.seen.filter((id) => !had.includes(id))].slice(0, 200) } }).where(eq(settings.key, KEY));
     return turn.length;
   });
 }
