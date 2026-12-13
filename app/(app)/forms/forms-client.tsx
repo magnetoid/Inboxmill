@@ -27,8 +27,8 @@ export function Dialog({ label, title, onClose, wide, children }: { label: strin
   }, [onClose]);
   const t = useT();
   return (
-    <div className="fixed inset-0 z-20 grid place-items-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={label} onClick={(e) => e.stopPropagation()} className={`w-full ${wide ? "max-w-2xl" : "max-w-lg"} space-y-4 rounded-2xl bg-surface p-6 shadow-xl`}>
+    <div className="fade-in fixed inset-0 z-20 grid place-items-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={label} onClick={(e) => e.stopPropagation()} className={`w-full ${wide ? "max-w-2xl" : "max-w-lg"} pop-in space-y-4 rounded-2xl bg-surface p-6 shadow-xl`}>
         <div className="flex items-center justify-between">
           <h2 className="font-display text-xl font-semibold">{title}</h2>
           <button type="button" aria-label={t("Close")} onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-mist">
