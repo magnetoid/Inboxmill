@@ -40,9 +40,10 @@ export async function askForCode(raw: string): Promise<Result> {
   return { ok: true };
 }
 
-async function sendCode(email: string, code: string): Promise<void> {
+/** False when it is worth trying again. */
+async function sendCode(email: string, code: string): Promise<boolean> {
   const active = await getActiveProvider();
-  if (!active) return;
+  if (!active) return true;
   const t = await customerT();
   const shop = active.fromName;
   const ignore = t("If this was not you, ignore this email. Nobody gets in without the code.");
@@ -55,7 +56,8 @@ async function sendCode(email: string, code: string): Promise<void> {
     `<p style="margin:0;font-size:13px;line-height:1.5;color:#5a6478">${escapeHtml(ignore)}</p></div></body></html>`;
   const text = `${t("Your code for {shop}", { shop })}: ${code}\n${t("Type it on the page you came from. It works for {n} minutes.", { n: CODE_MINUTES })}\n\n${ignore}`;
   const r = await active.provider.send({ to: email, subject: t("{code} is your code for {shop}", { code, shop }), html, text, headers: {} });
-  if (!r.ok) console.error("[hub] the email with a code was not accepted");
+  if (!r.ok) console.error("[hub] the email with a code was not accepted", r.error);
+  return r.ok || r.permanent;
 }
 
 /** The worker's part: makes and sends the codes that were asked for. Returns how many went out. */
@@ -70,8 +72,13 @@ export async function deliverCodes(max = 50): Promise<number> {
     const code = c && mayGetOrderEmail(c.status, blocked?.reason) ? String(randomInt(1_000_000)).padStart(6, "0") : null;
     const mine = await db.update(hubCodes).set({ sentAt: new Date(), code: code && hash(row.id, code) }).where(and(eq(hubCodes.id, row.id), isNull(hubCodes.sentAt))).returning({ id: hubCodes.id });
     if (!mine.length || !code) continue;
-    await sendCode(row.email, code).catch((e) => console.error("[hub] could not send a code", e instanceof Error ? e.message : e));
-    sent++;
+    const settled = await sendCode(row.email, code).catch((e) => {
+      console.error("[hub] could not send a code", e instanceof Error ? e.message : e);
+      return true;
+    });
+    // Back in the line: the next round makes a new code, for as long as the person may still be waiting.
+    if (!settled) await db.update(hubCodes).set({ sentAt: null, code: null }).where(and(eq(hubCodes.id, row.id), isNull(hubCodes.usedAt)));
+    else sent++;
   }
   return sent;
 }

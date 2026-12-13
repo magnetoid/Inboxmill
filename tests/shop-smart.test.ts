@@ -230,6 +230,19 @@ describe("shop-smart emails", () => {
       expect(await enterTimedFlows()).toBe(0);
     });
 
+    it("a rule for how often counts each person apart", async () => {
+      const formId = await stockForm();
+      await live({ type: "back_in_stock" }, BLOCKS);
+      await db.execute(sql`update flows set rules = '{"again":{"mode":"days","days":30}}'`);
+      for (const email of ["a@example.com", "b@example.com"]) {
+        await storeProduct(wooProduct(2, { stock_status: "outofstock" }));
+        await subscribe({ formId, email, product: { id: "2" } });
+        await storeProduct(wooProduct(2, { stock_status: "instock" }));
+        expect(await enterTimedFlows()).toBe(1);
+        await db.update(flowRuns).set({ status: "done" });
+      }
+    });
+
     it("takes a request up together with its flow run, so a crash in between cannot block the person's other requests", async () => {
       const formId = await stockForm();
       await live({ type: "back_in_stock" }, BLOCKS);

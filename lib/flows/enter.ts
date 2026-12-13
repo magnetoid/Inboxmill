@@ -13,10 +13,11 @@ export const HAPPENED = "!";
  * rules say nothing. Times the rules kept them out do not count. That nobody is in it twice at once is looked at elsewhere.
  */
 export const mayEnter = (contact: SQL, usual: SQL | "once" | "always") => {
-  const before = sql`select 1 from flow_runs a where a.flow_id = f.id and a.contact_id = ${contact} and a.status <> 'skipped'`;
+  // `contact` names a table of the query around this one, so the name in here must be one nobody uses there.
+  const before = sql`select 1 from flow_runs been where been.flow_id = f.id and been.contact_id = ${contact} and been.status <> 'skipped'`;
   return sql`(case coalesce(f.rules -> 'again' ->> 'mode', ${usual})
     when 'always' then true
-    when 'days' then not exists (${before} and a.entered_at > now() - make_interval(days => (f.rules -> 'again' ->> 'days')::int))
+    when 'days' then not exists (${before} and been.entered_at > now() - make_interval(days => (f.rules -> 'again' ->> 'days')::int))
     else not exists (${before}) end)`;
 };
 /** The entry key for a start that has no occasion of its own. With rules, a person may come more than once, so each time gets a key. */
