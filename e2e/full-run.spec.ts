@@ -2069,7 +2069,8 @@ test("a customer reviews what they bought, the owner publishes and answers it, a
   await sql.connect();
   const [bought] = (await sql.query("select o.id, o.contact_id from orders o join contacts c on c.id = o.contact_id where c.email = 'visitor@example.com' and o.status = 'completed' limit 1")).rows as { id: string; contact_id: string }[];
   await sql.end();
-  process.env.APP_SECRET = E2E.env.APP_SECRET;
+  // The signed address is made here, so this process needs the same settings as the app.
+  Object.assign(process.env, E2E.env);
   const address = reviewUrl(E2E.env.APP_URL, bought.id, bought.contact_id);
 
   const shop = createServer((req, res) => {
