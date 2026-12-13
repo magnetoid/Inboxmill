@@ -82,6 +82,13 @@ export function SavedFilterEditor({ initial, fields, trigger, janus = false }: {
   const [pending, start] = useTransition();
   const router = useRouter();
 
+  // What was typed last time is not what this filter is now.
+  const show = () => {
+    setName(initial?.name ?? "");
+    setFilter(initial?.filter ?? emptyFilter());
+    setError(null);
+    setOpen(true);
+  };
   const save = () =>
     start(async () => {
       const r = await saveFilter({ id: initial?.id, name, filter });
@@ -93,11 +100,11 @@ export function SavedFilterEditor({ initial, fields, trigger, janus = false }: {
   return (
     <>
       {trigger === "new" ? (
-        <Button onClick={() => setOpen(true)}>
+        <Button onClick={show}>
           <Plus size={15} /> {t("New filter")}
         </Button>
       ) : (
-        <button onClick={() => setOpen(true)} className="text-[13px] font-semibold text-blue hover:underline">
+        <button onClick={show} className="text-[13px] font-semibold text-blue hover:underline">
           {t("Edit")}
         </button>
       )}
