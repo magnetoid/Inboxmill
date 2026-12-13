@@ -39,7 +39,7 @@ function Order({ o, t }: { o: HubOrder; t: T }) {
       </div>
       <p className="num text-sm text-muted">
         {o.date} · {o.total}
-        {o.refund && ` · ${t("{amount} given back", { amount: o.refund })}`}
+        {o.refund && <> · {t("{amount} given back", { amount: o.refund })}</>}
       </p>
       <ul className="mt-3 space-y-2">
         {o.lines.map((l, i) => (
@@ -82,8 +82,8 @@ function Wished({ w, t }: { w: Wish; t: T }) {
       </div>
       <form action={removeWishAction}>
         <input type="hidden" name="product" value={w.id} />
-        <button aria-label={t("Remove {product}", { product: w.name })} className="rounded-lg px-3 py-2 text-sm text-muted hover:bg-mist hover:text-ink">
-          {t("Remove")}
+        <button aria-label={t("Take {product} off the list", { product: w.name })} className="rounded-lg px-3 py-2 text-sm text-muted hover:bg-mist hover:text-ink">
+          {t("Take off")}
         </button>
       </form>
     </li>
@@ -126,7 +126,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <h1 className="font-display text-3xl font-semibold">{sure && person.firstName ? t("Hello, {name}", { name: person.firstName }) : t("Your page")}</h1>
           <form action={signOutAction} className="mt-2 text-sm text-muted">
             {sure ? person.email : hiddenEmail(person.email)} ·{" "}
-            <button className={link}>{t("Sign out")}</button>
+            <button className={link}>{t("Sign out of this page")}</button>
           </form>
         </header>
 

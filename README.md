@@ -67,7 +67,7 @@ Contacts, tags, custom fields and CSV import. Filter on what people did and how 
 <td valign="top">
 
 ### Shop connection
-WooCommerce, Shopify, Vendure, Medusa or Payload: products and orders, kept up to date. See what each contact bought and what each campaign earned. Customers review what they bought, you decide what is published, and your product pages and emails show it.
+WooCommerce, Shopify, Vendure, Medusa or Payload: products and orders, kept up to date. See what each contact bought and what each campaign earned. Customers review what they bought, you decide what is published, and your product pages and emails show it. They see their orders and wish list on a page of their own, without a password.
 
 </td>
 <td valign="top">
@@ -217,6 +217,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 | [Flows](docs/flows.md) | Triggers, steps and branches, turning on and pausing |
 | [SMS, WhatsApp and browser notifications](docs/channels.md) | Twilio, consent per channel, quiet hours, web push |
 | [Product reviews](docs/reviews.md) | Asking for reviews, deciding on them, stars on your shop, reviews in emails |
+| [Customer page and wish lists](docs/customer-page.md) | Orders and wish list without a password, the heart on your product pages, emails that follow |
 | [Forms and tracking on your site](docs/website.md) | The script tag, forms, cookies and consent, reverse proxies |
 | [Social posts](docs/social.md) | Zernio, channels, calendar, inbox, boosts |
 | [Ad audiences](docs/ads.md) | Saved filters sent to Meta and Google Ads as hashed emails, kept in step nightly |

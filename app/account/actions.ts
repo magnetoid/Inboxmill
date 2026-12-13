@@ -21,7 +21,7 @@ export async function signInAction(before: SignInState, form: FormData): Promise
   const typed = String(form.get("email") ?? "").trim().slice(0, 320);
   const email = typed || (await person())?.email || "";
   const again = String(form.get("do")) === "ask";
-  if (!allowCaller(again ? "hub-code" : "hub-check", caller, again ? 6 : 12)) return { ...before, email: typed, error: t("Too many tries. Wait a minute and try again.") };
+  if (!allowCaller(again ? "hub-code" : "hub-check", caller, again ? 6 : 12)) return { ...before, email: typed, error: t("Please wait a minute before you try again.") };
   if (again) {
     const r = await askForCode(email);
     return r.ok ? { step: "code", email: typed } : { step: "ask", email: typed, error: t(r.error) };

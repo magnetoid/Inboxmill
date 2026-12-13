@@ -193,6 +193,7 @@
   "This email belongs to a flow. Only the owner can change it, in Flows.": "Ovaj imejl pripada toku. Samo vlasnik može da ga menja, u Tokovima.",
   "This email belongs to a flow. Remove its step in the flow instead.": "Ovaj imejl pripada toku. Umesto toga ukloni njegov korak u toku.",
   "This email is {n, number} KB. Gmail cuts emails off at 102 KB, and the unsubscribe link with it.": "Ovaj imejl ima {n, number} KB. Gmail seče imejlove na 102 KB, a sa njima i link za odjavu.",
+  "This email links to the customer page, which is off, so the link leads nowhere. Turn the page on in Settings under Customer page, or take the link out.": "Ovaj imejl vodi na stranicu kupca, koja je isključena, pa link ne vodi nikuda. Uključi stranicu u Podešavanjima, pod „Stranica kupca“, ili izbaci link.",
   "This email shows {tag}, but has no discount code. Add one under Setup, or take {tag} out.": "Ovaj imejl prikazuje {tag}, ali nema kod za popust. Dodaj ga pod Podešavanjem kampanje ili ukloni {tag}.",
   "This email uses personal fields: {fields}": "Ovaj imejl koristi lična polja: {fields}",
   "This is an email campaign.": "Ovo je imejl kampanja.",

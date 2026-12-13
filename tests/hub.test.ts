@@ -256,7 +256,7 @@ describe("the page", () => {
     await ordered(1, ana.email, [1]);
     await ordered(2, ana.email, [1], new Date(), { status: "failed" });
     expect((await open(ana.id, "code")).orders!.map((o) => o.number)).toEqual(["1001"]);
-    expect([orderSays("processing", "none"), orderSays("completed", "shipped"), orderSays("processing", "delivered"), orderSays("cancelled", "shipped"), orderSays("on-hold", null), orderSays("wc-own", null)]).toEqual(["We are preparing it", "On its way", "Delivered", "Cancelled", "Waiting for payment", ""]);
+    expect([orderSays("processing", "none"), orderSays("completed", "shipped"), orderSays("processing", "delivered"), orderSays("cancelled", "shipped"), orderSays("on-hold", null), orderSays("wc-own", null)]).toEqual(["We are preparing it", "On its way", "Delivered", "Order cancelled", "Waiting for payment", ""]);
   });
   it("shows the price before, what sold out, and not what the shop withdrew", async () => {
     await product(1, { price: "20.00" });

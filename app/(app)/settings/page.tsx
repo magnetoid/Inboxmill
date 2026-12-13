@@ -27,6 +27,9 @@ import { quietCount, sunset } from "@/lib/contacts/quiet";
 import { MeasuringPanel } from "./measuring-panel";
 import { getPostDrafts } from "@/lib/email/new-posts";
 import { listTemplates } from "@/lib/email/templates";
+import { HubPanel } from "./hub-panel";
+import { getHubSettings } from "@/lib/hub/settings";
+import { mostWished, wishCounts } from "@/lib/hub/wishlist";
 import { BlogPanel } from "./blog-panel";
 import { QuietPanel } from "./quiet-panel";
 import { SendingPanel } from "./sending-panel";
@@ -161,6 +164,7 @@ export default async function Settings() {
   const webhooks: WebhookRow[] = (await listEndpoints()).map((w) => ({ id: w.id, url: w.url, events: w.events, status: w.status, lastSuccessAt: w.lastSuccessAt?.toISOString() ?? null, lastFailureAt: w.lastFailureAt?.toISOString() ?? null, lastError: w.lastError }));
   const requests = (await listRequests()).filter((r) => r.status === "pending").map((r) => ({ id: r.id, kind: KIND_LABEL[r.kind], summary: r.summary, keyName: r.keyName, warning: r.warning, error: r.error, at: r.createdAt.toISOString() }));
   const base = await baseUrl();
+  const [hub, wished, lists] = await Promise.all([getHubSettings(), mostWished(5), wishCounts()]);
   const hookUrls = Object.fromEntries(await Promise.all(HOOK_KINDS.map(async (k) => [k, await mailHookUrl(k)] as const)));
   const zones = [...new Set(["UTC", timeZone, ...Intl.supportedValuesOf("timeZone")])];
   const active = keys.filter((k) => !k.revoked).length;
@@ -213,6 +217,10 @@ export default async function Settings() {
           </p>
           <InstallButton label={t("Set up site tracking")} appUrl={base} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
         </div>
+      </Panel>
+
+      <Panel id="customers" title={t("Customer page")} aside={hub.on ? <Badge tone="leaf">{t("On")}</Badge> : <Badge tone="grey">{t("Off")}</Badge>} className="mb-5" flush>
+        <HubPanel view={{ on: hub.on, url: `${base}/account`, mail: !!row, site: sites.length > 0, lists: lists.lists, wished: wished.map((w) => ({ name: w.name, people: w.people })) }} />
       </Panel>
 
       <Panel id="text" title={t("Text messages and notifications")} aside={text ? <Badge tone="leaf">{t("Twilio connected")}</Badge> : <Badge tone="grey">{t("Twilio not connected")}</Badge>} className="mb-5" flush>

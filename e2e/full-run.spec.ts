@@ -9,6 +9,7 @@ import { startFakeWoo, wooOrder, wooProduct, WOO_KEY, WOO_SECRET } from "../test
 import { makeContactsCsv } from "../scripts/make-contacts-csv";
 import { Client as Db } from "pg";
 import sharp from "sharp";
+import { signToken } from "../lib/crypto";
 import { reviewUrl } from "../lib/reviews/link";
 import { E2E } from "../playwright.config";
 
@@ -2188,6 +2189,130 @@ test("a customer reviews what they bought, the owner publishes and answers it, a
     await expect(email.locator('a[href*="stars=5"]').first()).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/a5-email.png`, fullPage: true });
   } finally {
+    shop.close();
+  }
+});
+
+test("a customer keeps a wish list in the shop and opens their own page with a link and then a code", async ({ page, browser }) => {
+  const shots = process.env.E2E_SHOTS;
+  test.setTimeout(5 * 60_000);
+  const shop = createServer((req, res) => {
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(
+      `<!doctype html><html><head><title>Sencha</title><script type="application/ld+json">${JSON.stringify({ "@type": "Product", sku: "tea-1", name: "Sencha", offers: { "@type": "Offer", price: "12.50" } })}</script></head>` +
+        `<body style="font-family:Georgia,serif;margin:40px"><h1>Sencha</h1><div id="main" data-inboxmill-wish></div><p><span id="same" data-inboxmill-wish="icon" data-product="tea-1"></span></p><div id="unknown" data-inboxmill-wish data-product="no-such-thing"></div><script async src="${E2E.env.APP_URL}/s.js"></script></body></html>`,
+    );
+  });
+  await new Promise<void>((r) => shop.listen(0, "127.0.0.1", r));
+  const host = `127.0.0.1:${(shop.address() as AddressInfo).port}`;
+  // Signed addresses are made here, so this process needs the same settings as the app.
+  Object.assign(process.env, E2E.env);
+  const sql = new Db({ connectionString: E2E.env.DATABASE_URL });
+  await sql.connect();
+  await sql.query("insert into sites (host) values ($1) on conflict do nothing", [host]);
+  const [person] = (await sql.query("select id from contacts where email = 'visitor@example.com'")).rows as { id: string }[];
+  const signed = (k: "a" | "v") => signToken({ k, s: person.id, l: Date.now().toString(36) });
+  try {
+    await page.goto("/account");
+    await expect(page.getByText("This page is not available.")).toBeVisible();
+
+    // The owner turns it on
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Change the customer page" }).click();
+    const setup = page.getByRole("dialog", { name: "Customer page" });
+    await expect(setup.getByLabel("The wish list button, for your product page")).toHaveValue("<div data-inboxmill-wish></div>");
+    await setup.getByLabel("Customers can open their page").check();
+    if (shots) await page.screenshot({ path: `${shots}/a9-settings.png` });
+    await setup.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(setup).toHaveCount(0);
+    await expect(page.locator("#customers").getByText(/^Customers see their orders/)).toBeVisible();
+
+    // A visitor who did not agree to cookies: the list stays in their browser
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const visitor = await ctx.newPage();
+    const errors: string[] = [];
+    visitor.on("pageerror", (e) => errors.push(e.message));
+    const add = visitor.locator("#main").getByRole("button", { name: "Add to wish list" });
+    const added = visitor.locator("#main").getByRole("button", { name: "On your wish list" });
+    // The app looks at its list of sites every half a minute.
+    await expect(async () => {
+      await visitor.goto(`http://${host}/`);
+      await expect(add).toBeVisible({ timeout: 3000 });
+    }).toPass({ timeout: 60_000 });
+    await add.click();
+    await expect(added).toBeVisible();
+    await expect(visitor.locator("#same").getByRole("button", { name: "On your wish list" })).toBeVisible();
+    await expect(visitor.locator("#unknown > *")).toHaveCount(0);
+    if (shots) await visitor.screenshot({ path: `${shots}/a9-heart.png` });
+    await visitor.reload();
+    await expect(added).toBeVisible();
+    const kept = async () => (await sql.query("select contact_id from wishlist_items")).rows as { contact_id: string | null }[];
+    expect(await kept()).toEqual([]);
+    expect((await ctx.cookies()).filter((c) => c.name === "im_v")).toEqual([]);
+    // They agree: now the shop knows
+    await visitor.evaluate(() => (window as unknown as { inboxmill: { push(c: unknown[]): void } }).inboxmill.push(["consent", true]));
+    await expect.poll(kept).toEqual([{ contact_id: null }]);
+    await added.click();
+    await expect(add).toBeVisible();
+    await expect.poll(kept).toEqual([]);
+    expect(errors).toEqual([]);
+    await ctx.close();
+
+    // A known customer, from a link in an email
+    const known = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const customer = await known.newPage();
+    await customer.goto(`http://${host}/?_im=${signed("v")}`);
+    await customer.evaluate(() => (window as unknown as { inboxmill: { push(c: unknown[]): void } }).inboxmill.push(["consent", true]));
+    await expect.poll(async () => (await sql.query("select 1 from visitors v join site_events e on e.visitor_id = v.id where v.contact_id = $1 and e.url like $2", [person.id, `http://${host}%`])).rows.length).toBeGreaterThan(0);
+    await customer.locator("#main").getByRole("button", { name: "Add to wish list" }).click();
+    await expect.poll(kept).toEqual([{ contact_id: person.id }]);
+
+    await customer.goto("/a/nonsense");
+    await expect(customer.getByText(/^That link is no longer valid/)).toBeVisible();
+    await customer.goto(`/a/${signed("a")}`);
+    await customer.waitForURL(/\/account$/);
+    const wishes = customer.getByRole("region", { name: "Your wish list" });
+    const orders = customer.getByRole("region", { name: "Your orders" });
+    await expect(wishes.getByRole("link", { name: "Sencha" })).toBeVisible();
+    await expect(customer.getByText("vi…@example.com").first()).toBeVisible();
+    await expect(customer.getByText("visitor@example.com")).toHaveCount(0);
+    await expect(orders.getByText(/^Order /)).toHaveCount(0);
+    if (shots) await customer.screenshot({ path: `${shots}/a9-link.png`, fullPage: true });
+
+    // Their orders need a code
+    const before = smtp.messages.length;
+    await orders.getByRole("button", { name: "Send a code to vi…@example.com" }).click();
+    const digits = orders.getByLabel("The six digits from the email");
+    await expect(digits).toBeVisible();
+    await expect.poll(() => smtp.messages.slice(before).filter((m) => / is your code for /.test(m.subject)).length, { timeout: 60_000 }).toBe(1);
+    const mail = smtp.messages.slice(before).find((m) => / is your code for /.test(m.subject))!;
+    expect(mail.to).toBe("visitor@example.com");
+    const code = mail.subject.slice(0, 6);
+    await digits.fill(code === "111111" ? "222222" : "111111");
+    await orders.getByRole("button", { name: "Open my page" }).click();
+    await expect(orders.getByText(/^That code is wrong/)).toBeVisible();
+    if (shots) await customer.screenshot({ path: `${shots}/a9-code.png`, fullPage: true });
+    await digits.fill(code);
+    await orders.getByRole("button", { name: "Open my page" }).click();
+    await expect(orders.getByText(/^Order /).first()).toBeVisible();
+    await expect(customer.getByText("visitor@example.com")).toBeVisible();
+    if (shots) await customer.screenshot({ path: `${shots}/a9-page.png`, fullPage: true });
+
+    await wishes.getByRole("button", { name: "Take Sencha off the list" }).click();
+    await expect(wishes.getByText(/^Nothing here yet/)).toBeVisible();
+    expect(await kept()).toEqual([]);
+    await customer.getByRole("button", { name: "Sign out of this page" }).click();
+    await expect(customer.getByRole("heading", { name: "See your orders and wish list" })).toBeVisible();
+    expect((await known.cookies()).filter((c) => c.name === "im_hub")).toEqual([]);
+    if (shots) await customer.screenshot({ path: `${shots}/a9-signin.png`, fullPage: true });
+    await known.close();
+  } finally {
+    await sql.end();
     shop.close();
   }
 });

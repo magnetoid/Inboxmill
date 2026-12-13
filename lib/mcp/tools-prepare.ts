@@ -49,7 +49,7 @@ const BLOCK_SHAPES =
   '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://..." }, { "type": "divider" }, ' +
   '{ "type": "spacer", "size": "s" | "m" | "l" }, { "type": "product", "name": "...", "price": "...", "image": "https://...", "href": "https://...", "label": "Shop now" }, ' +
   '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]] } (two or three columns, no columns inside), ' +
-  '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "wishlist" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out; subject is the product a back-in-stock or price-drop flow is about; left out for someone with nothing to show), ' +
+  '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "wishlist" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out; subject is the product a flow is about; left out for someone with nothing to show), ' +
   '{ "type": "order", "pictures": true } (what they bought and the total: the order a flow is about, or their last one), ' +
   '{ "type": "ask_review", "pictures": true } (the products of that order not reviewed yet, with stars to click), ' +
   '{ "type": "reviews", "reviews": ["<id from list_reviews>"], "pictures": true } (up to 6 published reviews), ' +

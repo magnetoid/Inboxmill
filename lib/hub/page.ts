@@ -18,7 +18,7 @@ export type HubPage = { /** Null until they prove with a code that the inbox is 
 
 /** Where an order is, in words a customer uses. Empty when the shop uses a word of its own that we do not know. */
 export function orderSays(status: string, stage: string | null): string {
-  if (status === "cancelled") return m("Cancelled");
+  if (status === "cancelled") return m("Order cancelled");
   if (status === "refunded") return m("Money given back");
   if (stage === "delivered") return m("Delivered");
   if (stage === "shipped") return m("On its way");

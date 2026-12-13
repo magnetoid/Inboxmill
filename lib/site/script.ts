@@ -862,6 +862,139 @@ const BODY = String.raw`
     } catch (e) {}
   }
 
+  // ---- wish list ----
+  // Fills data-inboxmill-wish with a button for the product of the page, or the one data-product names. With consent the list is
+  // kept on the server, else only in this browser until consent comes: pressing a heart is not a yes to being remembered.
+  var WISH_CSS =
+    ":host{display:inline-block}" +
+    "button{display:inline-flex;align-items:center;gap:.5em;margin:0;padding:.55em .9em;font:inherit;line-height:1.2;color:inherit;background:none;border:1px solid rgba(128,128,128,.5);border-radius:8px;cursor:pointer}" +
+    "button.i{padding:.55em;border-color:transparent;border-radius:50%}" +
+    "button:hover{border-color:currentColor}" +
+    "button:focus-visible{outline:3px solid currentColor;outline-offset:2px}" +
+    "svg{display:block;width:1.25em;height:1.25em;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}" +
+    "button.on svg{fill:#d6336c;stroke:#d6336c}";
+  var wishes = {};
+  var hearts = [];
+  function localWishes(list) {
+    if (list) return store("im_w", JSON.stringify(list));
+    try {
+      var l = JSON.parse(store("im_w") || "[]");
+      return Array.isArray(l) ? l.slice(0, 200) : [];
+    } catch (e) {
+      return [];
+    }
+  }
+  function setWishes(list) {
+    wishes = {};
+    for (var i = 0; i < list.length; i++) wishes[list[i]] = true;
+    for (var j = 0; j < hearts.length; j++) hearts[j]();
+  }
+  function callWishes(body) {
+    body.url = location.href;
+    body.v = visitor() || undefined;
+    return fetch(BASE + "/wishlist", { method: "POST", body: JSON.stringify(body), mode: "cors", credentials: "omit" }).then(function (r) {
+      return r.json();
+    });
+  }
+  // What was chosen before consent goes to the server once there is consent. "ask": read the list even with nothing to hand over.
+  function handOver(ask) {
+    var held = visitor() ? localWishes() : [];
+    if (!held.length && !(ask && visitor())) return Promise.resolve();
+    return callWishes({ add: held }).then(function (got) {
+      if (!got || !got.items) return;
+      if (held.length) localWishes([]);
+      setWishes(got.items);
+    });
+  }
+  function drawWish(spot, id) {
+    spot.textContent = "";
+    var host = el("span");
+    var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
+    var style = el("style");
+    style.textContent = WISH_CSS;
+    root.appendChild(style);
+    var icon = spot.getAttribute("data-inboxmill-wish") === "icon";
+    var b = el("button");
+    b.type = "button";
+    var NS = "http://www.w3.org/2000/svg";
+    var svg = doc.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    var path = doc.createElementNS(NS, "path");
+    path.setAttribute("d", "M12 20.5S3.5 15.6 3.5 9.3A4.8 4.8 0 0 1 12 6.2a4.8 4.8 0 0 1 8.5 3.1c0 6.3-8.5 11.2-8.5 11.2z");
+    svg.appendChild(path);
+    b.appendChild(svg);
+    var text = el("span");
+    if (!icon) b.appendChild(text);
+    var paint = function () {
+      var on = !!wishes[id];
+      var say = w(on ? "On your wish list" : "Add to wish list");
+      b.className = (icon ? "i" : "") + (on ? " on" : "");
+      text.textContent = say;
+      if (icon) {
+        b.title = say;
+        b.setAttribute("aria-label", say);
+      }
+    };
+    var setOne = function (on) {
+      if (on) wishes[id] = true;
+      else delete wishes[id];
+      for (var i = 0; i < hearts.length; i++) hearts[i]();
+    };
+    b.onclick = function () {
+      var on = !wishes[id];
+      setOne(on);
+      if (!visitor()) return localWishes(Object.keys(wishes));
+      callWishes(on ? { add: [id] } : { remove: [id] })
+        .then(function (got) {
+          if (!got || !got.items) throw new Error("no");
+          setWishes(got.items);
+        })
+        .catch(function () {
+          setOne(!on);
+        });
+    };
+    paint();
+    hearts.push(paint);
+    root.appendChild(b);
+    spot.appendChild(host);
+  }
+  function placeWishes() {
+    try {
+      var spots = doc.querySelectorAll("[data-inboxmill-wish]");
+      var fresh = [];
+      for (var i = 0; i < spots.length && i < 200; i++) {
+        var named = spots[i].getAttribute("data-product");
+        var p = named ? (/^https?:/i.test(named) ? { url: named } : { id: named }) : shownAt === location.pathname && shownProduct ? { id: shownProduct.id, name: shownProduct.name, url: shownProduct.url } : { url: location.href };
+        var key = JSON.stringify(p);
+        if (spots[i].getAttribute("data-inboxmill-done") === key) continue;
+        spots[i].setAttribute("data-inboxmill-done", key);
+        spots[i].textContent = "";
+        fresh.push({ spot: spots[i], product: p, key: key });
+      }
+      if (!fresh.length) return;
+      var part = function (some) {
+        callWishes({
+          ask: some.map(function (x) {
+            return x.product;
+          })
+        })
+          .then(function (got) {
+            if (!got || !got.on) return;
+            setWishes(got.items || localWishes());
+            for (var i = 0; i < some.length; i++) if (got.known[i] && some[i].spot.getAttribute("data-inboxmill-done") === some[i].key) drawWish(some[i].spot, got.known[i]);
+          })
+          .catch(noop);
+      };
+      handOver()
+        .catch(noop)
+        .then(function () {
+          // A few at a time: the server takes only small requests.
+          for (var i = 0; i < fresh.length; i += 20) part(fresh.slice(i, i + 20));
+        });
+    } catch (e) {}
+  }
+
   // ---- notifications ----
   // The page calls this from a click, for example on a "Notify me" button. The browser then asks the visitor.
   // The shop keeps a one-line file at /inboxmill-sw.js (or the path given) on its own site.
@@ -908,6 +1041,7 @@ const BODY = String.raw`
           var held = waiting;
           waiting = [];
           for (var i = 0; i < held.length; i++) send(held[i]);
+          if (doc.querySelector("[data-inboxmill-wish]")) handOver(true).catch(noop);
         } else {
           waiting = [];
           vid = null;
@@ -918,9 +1052,11 @@ const BODY = String.raw`
         pageView();
         findProduct();
         placeReviews();
+        placeWishes();
       } else if (what === "product") {
         sendProduct(c[1]);
         placeReviews();
+        placeWishes();
       }
       else if (what === "cart") sendCart(c[1]);
       else if (what === "uncart") sendUncart(c[1]);
@@ -940,6 +1076,7 @@ const BODY = String.raw`
     pageView();
     findProduct();
     placeReviews();
+    placeWishes();
     watchCart();
     loadForms();
   }
@@ -968,6 +1105,8 @@ export const SCRIPT_WORDS = [
   m("Your spin: {prize}"),
   m("Use this code at the checkout. Copy it now: it is not shown again."),
   m("Enter a valid email address."),
+  m("Add to wish list"),
+  m("On your wish list"),
 ];
 
 /** The translations of the built-in words in the reader's language. Only those that differ from the English, so English sends none. */
