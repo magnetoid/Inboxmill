@@ -2,6 +2,7 @@ import { desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, flows, savedFilters } from "@/db/schema";
 import { m } from "@/lib/i18n/translate";
+import { recordSize } from "./growth";
 import { countRecipients, parseFilter, segmentIds, type Filter } from "./filter";
 
 export type SavedFilter = { id: string; name: string; filter: Filter };
@@ -37,12 +38,14 @@ async function leadsTo(filter: Filter): Promise<Set<string>> {
 export async function upsertSavedFilter(input: { id?: string; name: string; filter: Filter }): Promise<string> {
   if (!input.id) {
     const [r] = await db.insert(savedFilters).values({ name: input.name, filter: input.filter, countedSince: new Date() }).returning({ id: savedFilters.id });
+    await recordSize(r.id, input.filter);
     return r.id;
   }
   if ((await leadsTo(input.filter)).has(input.id)) throw new FilterError(m("This filter leads back to itself through a segment in it. Take that segment out."));
   // Other conditions are other people: their number is not compared with the one from before.
   const changed = sql`case when ${savedFilters.filter} = ${JSON.stringify(input.filter)}::jsonb then ${savedFilters.countedSince} else now() end`;
   await db.update(savedFilters).set({ name: input.name, filter: input.filter, countedSince: changed }).where(eq(savedFilters.id, input.id));
+  await recordSize(input.id, input.filter);
   return input.id;
 }
 

@@ -23,6 +23,9 @@ import { zernioConnection } from "@/lib/social/zernio";
 import { publishRound, workWaiting } from "@/lib/social/publish";
 import { pruneWebhookEvents } from "@/lib/connectors/store";
 import { computePredictions } from "@/lib/predictions/compute";
+import { recordMoves } from "@/lib/predictions/moves";
+import { countEngagement, engagementCounted } from "@/lib/contacts/engagement";
+import { recordSizes } from "@/lib/contacts/growth";
 import { deliverRound, deliveriesDue, pruneDeliveries, recoverDeliveries } from "@/lib/events/deliver";
 import { pruneCustomEvents } from "@/lib/events/custom";
 import { sweepQuiet, wakePeople } from "@/lib/contacts/quiet";
@@ -136,6 +139,8 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   if (now.getUTCMinutes() % 15 === 4) await wakePeople().catch((e) => console.error("[contacts] waking quiet people failed", e instanceof Error ? e.message : e));
   // Predictions follow the orders: a few minutes after each regular shop check.
   if (now.getUTCMinutes() % 15 === 5) await computePredictions().catch((e) => console.error("[predictions] failed", e instanceof Error ? e.message : e));
+  // Scores are counted each night. The first time they do not wait for it: until then no filter on them finds anyone.
+  if (now.getUTCMinutes() % 15 === 6 && !(await engagementCounted())) await countEngagement().catch((e) => console.error("[contacts] counting engagement failed", e instanceof Error ? e.message : e));
   // Once a night is plenty for tidying: the first round after 03:00 UTC, so a busy or restarted worker does not skip a night.
   const today = now.toISOString().slice(0, 10);
   if (now.getUTCHours() >= 3 && (await readSetting<{ day: string }>("nightly"))?.day !== today) {
@@ -143,6 +148,10 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
     // Ad audiences first, so a failed tidy-up below cannot skip a night of them.
     await queueNightlySyncs().catch((e) => console.error("[ads] nightly syncs failed", e instanceof Error ? e.message : e));
     await sweepQuiet().catch((e) => console.error("[contacts] looking for people who stopped reading failed", e instanceof Error ? e.message : e));
+    // Scores and moves first: the sizes of segments depend on them.
+    await countEngagement().catch((e) => console.error("[contacts] counting engagement failed", e instanceof Error ? e.message : e));
+    await recordMoves(now).catch((e) => console.error("[predictions] looking who moved failed", e instanceof Error ? e.message : e));
+    await recordSizes(now).catch((e) => console.error("[segments] counting sizes failed", e instanceof Error ? e.message : e));
     await pruneActions();
     await pruneSiteEvents();
     await prunePending();
