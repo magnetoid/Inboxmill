@@ -2,7 +2,7 @@ import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle
 import { linkOrders } from "@/lib/shop/link";
 import { enterFlows } from "@/lib/flows/enter";
 import { db } from "@/db";
-import { contacts, contactTags, customEvents, tags } from "@/db/schema";
+import { contacts, contactTags, customEvents, reviews, tags } from "@/db/schema";
 import { emitContact, type EventType } from "@/lib/events/emit";
 import { filterToSql, type Filter } from "./filter";
 import { addSuppression, getSuppression, isSuppressed, removeSuppression } from "./suppression";
@@ -145,6 +145,8 @@ export async function setStatus(contactId: string, status: ContactStatus, opts: 
 
 /** Deletes the contact. Its suppression entry stays, so re-adding the address keeps it unmailable. */
 export async function deleteContact(contactId: string) {
+  // What they wrote about products stays, without their name.
+  await db.update(reviews).set({ author: "" }).where(eq(reviews.contactId, contactId));
   await db.delete(contacts).where(eq(contacts.id, contactId));
 }
 

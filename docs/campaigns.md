@@ -11,6 +11,7 @@ Campaigns → **New campaign**. Give it a name and choose **Email**, **SMS** or 
 Drag a block into the email, or click it to add it at the end. Some blocks do more than show words:
 
 - **Saved blocks.** Choose a block and press **Save this block**. It is then under **Saved blocks** in every email. Change a copy and press **Save to all drafts**: every draft and template that shows the old version gets the new one. A copy you changed in one email stays as it is, and so does everything sent, scheduled or waiting for approval.
+- **Ask for a review** and **Reviews.** Five stars under each product of their order, and published reviews you choose. → [Product reviews](reviews.md)
 - **Countdown.** Counts to a date, to a number of hours after each person's email goes out, or to the end of their discount code. The picture is drawn when the email is opened. Some mail apps keep a picture and show an older time; with pictures off, people read when it ends.
 - **Discount code.** The code from **Setup** in a box, with when it ends.
 - **Blog posts.** Give the address of your blog. A draft shows the newest posts. When you send, schedule or an agent asks to send, the posts of that moment are kept, so what you saw is what goes out. A flow's email shows the newest posts of the day, and goes out without them when the blog does not answer.

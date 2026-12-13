@@ -2,13 +2,15 @@ import { Body, Button, Column, Container, Head, Heading, Hr, Html, Img, Link, Pr
 import { render } from "@react-email/render";
 import type { ReactNode } from "react";
 import { isHttpUrl, type Block } from "./blocks";
-import type { FilledOrder } from "./personal";
+import type { FilledAsk, FilledOrder } from "./personal";
+import type { FilledReviews } from "@/lib/reviews/email";
 import { sanitizeBlockHtml, styleRich } from "./sanitize";
 import { SOCIAL_NAMES } from "./social-names";
 import { FONTS, resolveTheme, type Brand, type Theme, type ThemePatch } from "./theme";
 import { countdownUrl } from "@/lib/countdown/link";
 import { formatFor } from "@/lib/format";
 import type { Locale } from "@/lib/i18n/locales";
+import { stars } from "@/lib/reviews/types";
 import { m, makeT, type T } from "@/lib/i18n/translate";
 import { CATALOGS } from "@/messages";
 
@@ -33,6 +35,7 @@ function inline(text: string, accent: string): ReactNode[] {
   return out;
 }
 
+const STAR = "#e8a317";
 /** Where a discount code goes. */
 const CODE = "{{coupon}}";
 const spacer = { s: 12, m: 24, l: 48 };
@@ -114,6 +117,42 @@ function BlockView({ b, t, width, words, place }: Shown) {
             </tr>
           </tbody>
         </table>
+      );
+    }
+    case "ask_review": {
+      const items = (b as FilledAsk).items;
+      if (!items?.length) return null; // filled in before this (lib/email/personal.ts)
+      // The page is each person's own: the address is put in with the other personal fields, after links are counted.
+      const page = (product: string) => `{{review_url}}?p=${encodeURIComponent(product)}`;
+      return (
+        <>
+          {items.map((i) => (
+            <Section key={i.product} style={{ margin: "0 0 24px", textAlign: align ?? "center" }}>
+              {b.pictures && i.image && <Link href={page(i.product)}><Img src={i.image} alt="" width="140" style={{ width: 140, maxWidth: "100%", height: "auto", borderRadius: r, display: "block", margin: align === "left" ? "0 0 8px" : align === "right" ? "0 0 8px auto" : "0 auto 8px" }} /></Link>}
+              <Text style={{ fontSize: 16, lineHeight: "24px", fontWeight: 600, margin: "0 0 2px" }}><Link href={page(i.product)} style={{ color: ink, textDecoration: "none" }}>{i.name}</Link></Text>
+              <Text style={{ fontSize: 34, lineHeight: "42px", margin: 0 }}>
+                {[1, 2, 3, 4, 5].map((n) => <Link key={n} href={`${page(i.product)}&stars=${n}`} title={words(m("{n, plural, one {# star} other {# stars}}"), { n })} style={{ color: STAR, textDecoration: "none", padding: "0 4px" }}>★</Link>)}
+              </Text>
+            </Section>
+          ))}
+        </>
+      );
+    }
+    case "reviews": {
+      const items = (b as FilledReviews).items;
+      if (!items?.length) return null; // filled in before this (lib/reviews/email.ts)
+      return (
+        <>
+          {items.map((i) => (
+            <Section key={i.id} style={{ margin: "0 0 24px", textAlign: align ?? "center" }}>
+              {b.pictures && i.image && <Img src={i.image} alt="" width="140" style={{ width: 140, maxWidth: "100%", height: "auto", borderRadius: r, display: "block", margin: align === "left" ? "0 0 8px" : align === "right" ? "0 0 8px auto" : "0 auto 8px" }} />}
+              <Text title={words(m("{n} of 5 stars"), { n: i.rating })} style={{ color: STAR, fontSize: 22, lineHeight: "28px", margin: "0 0 4px" }}>{stars(i.rating)}</Text>
+              {i.title && <Text style={{ color: ink, fontSize: 16, lineHeight: "24px", fontWeight: 600, margin: "0 0 4px" }}>{i.title}</Text>}
+              {i.text && <Text style={{ color: ink, fontSize: 16, lineHeight: "24px", margin: "0 0 6px" }}>{i.text.split("\n").flatMap((l, n) => (n ? [<br key={n} />, l] : [l]))}</Text>}
+              <Text style={{ color: ink, fontSize: 14, lineHeight: "20px", margin: 0 }}>{i.author ? `${i.author}, ` : ""}{i.url ? <Link href={i.url} style={{ color: t.accent }}>{i.product}</Link> : i.product}</Text>
+            </Section>
+          ))}
+        </>
       );
     }
     case "coupon":
@@ -200,6 +239,7 @@ export function htmlToText(html: string): string {
     .replace(/<a\s[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, label: string) => {
       const l = label.replace(/<[^>]+>/g, "").trim();
       if (!/^https?:/i.test(href)) return l;
+      if (l === "★") return ""; // one of five stars to click: the name above them has the same address
       return l && l !== href ? `${l} (${href})` : href;
     })
     .replace(/<br\s*\/?>/gi, "\n")

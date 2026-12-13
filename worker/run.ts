@@ -18,6 +18,7 @@ import { advanceFlows, enterTimedFlows, enterWinback } from "@/lib/flows/engine"
 import { readSetting, writeSetting } from "@/lib/channels/settings";
 import { recoverApprovals } from "@/lib/social/posts";
 import { followBoosts, recoverBoosts } from "@/lib/social/boosts";
+import { recoverReviewReplies } from "@/lib/reviews/service";
 import { pollInbox, recoverReplies } from "@/lib/social/inbox";
 import { readMetrics } from "@/lib/social/metrics";
 import { zernioConnection } from "@/lib/social/zernio";
@@ -117,6 +118,7 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   // Social posts that are due or under way. A job of its own: the networks can be slow.
   await recoverApprovals();
   await recoverReplies();
+  await recoverReviewReplies();
   await recoverBoosts();
   await recoverAudienceApprovals();
   // Comments, messages and boosts every ten minutes, numbers once an hour.

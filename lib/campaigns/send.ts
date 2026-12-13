@@ -12,7 +12,8 @@ import { sendText, STOPPED } from "@/lib/channels/twilio";
 import { mayGetOrderEmail, withdrawByPhone } from "@/lib/channels/consent";
 import { applyMerge, couponEnds, fillProductLink, usesProduct } from "@/lib/email/merge";
 import { feedsIn } from "@/lib/email/feed";
-import { usesOrder } from "@/lib/email/order";
+import { reviewsIn } from "@/lib/reviews/email";
+import { asksForReview, usesOrder } from "@/lib/email/order";
 import { blocksFor, isPersonal } from "@/lib/email/personal";
 import { productFinder, type Who } from "@/lib/shop/personal";
 import { codeFor, ensureCoupon } from "./coupons";
@@ -449,8 +450,8 @@ async function sendLoop(
     return v === "b" && testing(c) ? { subject: c.abTest.subjectB, previewText: c.abTest.previewTextB.trim() ? c.abTest.previewTextB : c.previewText, blocks: otherBlocks ?? c.blocks } : { subject: c.subject, previewText: c.previewText, blocks: c.blocks };
   };
   const personal = c.mode === "blocks" && isPersonal([...c.blocks, ...(otherBlocks ?? [])]);
-  /** A flow's email shows the newest blog posts, whose addresses nobody knew when the flow was turned on. */
-  const live = !!c.flowId && c.mode === "blocks" && feedsIn(c.blocks).length > 0;
+  /** A flow's email shows the newest blog posts and reviews as they are now, whose addresses nobody knew when the flow was turned on. */
+  const live = !!c.flowId && c.mode === "blocks" && (feedsIn(c.blocks).length > 0 || reviewsIn(c.blocks).length > 0);
   // The words Inboxmill adds to each email (the footer, prices) are in the customer language, read once for the run.
   const [locale, footer, zone] = [await customerLocale(), await customerT(), await quietZone()];
   const finder = productFinder(new Date(), locale);
@@ -530,6 +531,10 @@ async function sendLoop(
         let order = row.entry_key.startsWith("order:") ? await finder.order(who) : null;
         if (row.entry_key.startsWith("order:") && !order) {
           await db.update(sends).set({ status: "skipped", error: m("The shop removed the order.") }).where(mine);
+          continue;
+        }
+        if (order && !order.toReview.length && asksForReview(v.subject, c.mode === "html" ? c.html : JSON.stringify(v.blocks))) {
+          await db.update(sends).set({ status: "skipped", error: m("There is nothing in this order left to review.") }).where(mine);
           continue;
         }
         // Only now that they do get it: a code of their own starts to run when it is made.

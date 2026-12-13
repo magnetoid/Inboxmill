@@ -12,7 +12,7 @@ const url = z
   .max(2000)
   .refine((u) => /^https?:\/\/[^\s]+$/i.test(u), m("Use a link that starts with http:// or https://."));
 /** Where a click goes: a web address, or the product the email is about. */
-const linkUrl = z.string().trim().max(2000).refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || isPersonalLink(u), "Use a link that starts with http:// or https://, or {{product_url}} or {{tracking_url}}.");
+const linkUrl = z.string().trim().max(2000).refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || isPersonalLink(u), "Use a link that starts with http:// or https://, or {{product_url}}, {{tracking_url}} or {{review_url}}.");
 const maybeLink = linkUrl.optional().or(z.literal("").transform(() => undefined));
 const maybeUrl = url.optional().or(z.literal("").transform(() => undefined));
 /** Cleaned HTML. Cleaning can make it longer, so the length is checked again after it: what is stored can always be read back. */
@@ -66,6 +66,10 @@ const leaves = [
   z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), only, max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), ...common }),
   /** The person's order: what they bought and the total. Filled in when the email is sent. */
   z.object({ id, type: z.literal("order"), pictures: z.boolean().default(true), ...common }),
+  /** The products of their order they have not reviewed, each with five stars to click. Filled in when the email is sent. */
+  z.object({ id, type: z.literal("ask_review"), pictures: z.boolean().default(true), ...common }),
+  /** Reviews the owner chose. Shown as they are when the email is made, and only while published. See lib/reviews/email.ts. */
+  z.object({ id, type: z.literal("reviews"), reviews: z.array(z.uuid()).max(6), pictures: z.boolean().default(true), ...common }),
   /** The newest posts of a blog, read from its feed. See lib/email/feed.ts. */
   z.object({ id, type: z.literal("posts"), feed: url, max: z.number().int().min(1).max(6).default(3), pictures: z.boolean().default(true), label: z.string().max(100).default("Read more"), ...common }),
   /** The discount code in a box, with when it ends. */

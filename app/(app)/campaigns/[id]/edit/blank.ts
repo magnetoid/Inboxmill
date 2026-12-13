@@ -1,5 +1,5 @@
 import { isPersonalLink } from "@/lib/email/merge";
-import { Code, Columns2, Heading, Image as ImageIcon, Minus, MoveVertical, RectangleHorizontal, Share2, Newspaper, ReceiptText, ShoppingBag, Sparkles, TicketPercent, Timer, Type } from "lucide-react";
+import { Code, Columns2, Heading, Image as ImageIcon, MessageSquareQuote, Minus, MoveVertical, RectangleHorizontal, Share2, Newspaper, ReceiptText, ShoppingBag, Sparkles, Star, TicketPercent, Timer, Type } from "lucide-react";
 import type { Block, Leaf, ProductSource } from "@/lib/email/blocks";
 import type { Template } from "@/lib/email/templates";
 import { m, type T } from "@/lib/i18n/translate";
@@ -19,6 +19,8 @@ export const blank: Record<Block["type"], (t: T) => Block> = {
   coupon: (t) => ({ id: newId(), type: "coupon", text: t("Your discount code") }),
   // In three days, at a whole hour.
   countdown: () => ({ id: newId(), type: "countdown", ends: "date", at: new Date(Math.ceil(Date.now() / 3600_000) * 3600_000 + 3 * 86_400_000).toISOString(), hours: 48 }),
+  ask_review: () => ({ id: newId(), type: "ask_review", pictures: true }),
+  reviews: () => ({ id: newId(), type: "reviews", reviews: [], pictures: true }),
   posts: (t) => ({ id: newId(), type: "posts", feed: "", max: 3, pictures: true, label: t("Read more") }),
   social: () => ({ id: newId(), type: "social", links: [] }),
   divider: () => ({ id: newId(), type: "divider" }),
@@ -36,6 +38,8 @@ export const blockMeta: Record<Block["type"], [string, typeof Type]> = {
   order: [m("Their order"), ReceiptText],
   coupon: [m("Discount code"), TicketPercent],
   countdown: [m("Countdown"), Timer],
+  ask_review: [m("Ask for a review"), Star],
+  reviews: [m("Reviews"), MessageSquareQuote],
   posts: [m("Blog posts"), Newspaper],
   social: [m("Social links"), Share2],
   divider: [m("Divider"), Minus],
@@ -66,6 +70,8 @@ export function missing(b: Block): string | null {
       return !b.name.trim() ? m("Choose a product.") : !isLink(b.href) ? m("Give the product a link that starts with https://.") : b.image && !isUrl(b.image) ? m("The picture's address must start with https://.") : null;
     case "social":
       return b.links.every((l) => isUrl(l.url)) ? null : m("Give every network a link that starts with https://.");
+    case "reviews":
+      return b.reviews.length ? null : m("Choose the reviews to show.");
     case "countdown":
       return b.ends === "date" && !b.at ? m("Choose when the countdown ends.") : null;
     case "posts":

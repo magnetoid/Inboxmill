@@ -83,6 +83,7 @@ Settings → **Webhooks** → **Add a webhook**. Give an `https://` address on t
 | `contact.complained` | Someone reported an email as spam |
 | `form.submitted` | Someone signed up through one of your forms. `must_confirm` says whether they still have to confirm by email |
 | `campaign.sent` | A campaign finished sending, with how many went out and how many failed |
+| `review.written` | Someone wrote or changed a [review](reviews.md) of a product, with the stars, the words and whether it waits for you |
 | `event.tracked` | An event came in through the API |
 | `flow.step` | Someone reached a **Webhook** step of a flow. Goes only to the address that step names, whatever events that address has ticked. `data` has the contact with fields and tags, the flow, the step, and the order or event the flow is about |
 

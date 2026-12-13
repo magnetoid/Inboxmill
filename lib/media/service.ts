@@ -51,7 +51,7 @@ const cleanName = (raw: string, ext: string) => {
 export const mediaUrl = (m: Pick<Media, "id" | "filename">, base: string) => `${base}/m/${m.id}/${m.filename}`;
 export const toView = (base: string) => (m: Media): MediaView => ({ id: m.id, kind: m.kind, filename: m.filename, mime: m.mime, size: m.size, width: m.width, height: m.height, alt: m.alt, url: mediaUrl(m, base) });
 
-export async function saveUpload(input: { filename: string; type: string; body: ReadableStream<Uint8Array> }): Promise<{ ok: true; media: Media } | { ok: false; error: string }> {
+export async function saveUpload(input: { filename: string; type: string; body: ReadableStream<Uint8Array>; /** A customer's picture does not show in the library. */ origin?: "owner" | "review" }): Promise<{ ok: true; media: Media } | { ok: false; error: string }> {
   const claimed = TYPES[input.type];
   if (!claimed) return { ok: false, error: NOT_ACCEPTED };
   const id = randomUUID();
@@ -87,7 +87,7 @@ export async function saveUpload(input: { filename: string; type: string; body: 
     }
     const [row] = await db
       .insert(media)
-      .values({ id, kind: claimed.kind, filename: cleanName(input.filename, claimed.ext), mime: real, size, width: dims?.width, height: dims?.height, storageKey: key })
+      .values({ id, kind: claimed.kind, filename: cleanName(input.filename, claimed.ext), mime: real, size, width: dims?.width, height: dims?.height, storageKey: key, origin: input.origin ?? "owner" })
       .returning();
     return { ok: true, media: row };
   } catch (e) {
@@ -113,7 +113,7 @@ export async function listMedia(opts: { query?: string; kind?: string; limit?: n
   return db
     .select()
     .from(media)
-    .where(sql`${opts.kind ? eq(media.kind, opts.kind) : sql`true`} and ${like ? or(ilike(media.filename, like), ilike(media.alt, like)) : sql`true`}`)
+    .where(sql`${media.origin} = 'owner' and ${opts.kind ? eq(media.kind, opts.kind) : sql`true`} and ${like ? or(ilike(media.filename, like), ilike(media.alt, like)) : sql`true`}`)
     .orderBy(desc(media.createdAt))
     .limit(opts.limit ?? 60)
     .offset(opts.offset ?? 0);

@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { declineAllFrom } from "@/lib/approvals";
 import { boostsOfRevokedKey } from "@/lib/social/boosts";
 import { audiencesOfRevokedKey } from "@/lib/ads/service";
+import { reviewRepliesOfRevokedKey } from "@/lib/reviews/service";
 import { repliesOfRevokedKey } from "@/lib/social/inbox";
 import { draftsOfRevokedKey } from "@/lib/social/posts";
 import { agentKeys, campaigns, connectionRequests } from "@/db/schema";
@@ -45,6 +46,7 @@ export async function revokeKey(id: string): Promise<void> {
     await tx.update(agentKeys).set({ revokedAt: new Date() }).where(and(eq(agentKeys.id, id), isNull(agentKeys.revokedAt)));
     await draftsOfRevokedKey(id, tx);
     await repliesOfRevokedKey(id, tx);
+    await reviewRepliesOfRevokedKey(id, tx);
     await boostsOfRevokedKey(id, tx);
     await audiencesOfRevokedKey(id, tx);
     await declineAllFrom(id, tx);

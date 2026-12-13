@@ -4,7 +4,8 @@ import { useEffect, useState, useTransition } from "react";
 import { field, quiet } from "@/app/(app)/forms/styles";
 import type { Block } from "@/lib/email/blocks";
 import { OWN_SOURCES } from "@/lib/email/sources";
-import { findBlogAction, productCategoriesAction } from "../../actions";
+import { stars } from "@/lib/reviews/types";
+import { findBlogAction, productCategoriesAction, reviewsToShowAction, type ReviewChoice } from "../../actions";
 import { useT } from "@/components/i18n";
 
 const label = "block text-[13px] font-medium";
@@ -121,6 +122,67 @@ export function PostsFields({ b, onChange }: { b: Of<"posts">; onChange: (b: Blo
         <input className={inp} value={b.label} maxLength={100} onChange={(e) => onChange({ ...b, label: e.target.value })} />
       </label>
       <p className="text-xs text-muted">{t("A draft shows the newest posts. When you send or schedule it, the posts you see then are the ones that go out.")}</p>
+    </>
+  );
+}
+
+const MOST_REVIEWS = 6;
+/** Which published reviews the email shows. */
+export function ReviewsFields({ b, onChange }: { b: Of<"reviews">; onChange: (b: Block) => void }) {
+  const t = useT();
+  const [list, setList] = useState<ReviewChoice[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const chosen = b.reviews.join(" ");
+  useEffect(() => {
+    let stale = false;
+    reviewsToShowAction(chosen ? chosen.split(" ") : []).then((l) => !stale && setList(l), () => !stale && setFailed(true));
+    return () => {
+      stale = true;
+    };
+    // Read once: the boxes do not move while the owner ticks them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [b.id]);
+  // One that was turned down, changed or deleted since it was chosen.
+  const gone = list ? b.reviews.filter((id) => !list.some((r) => r.id === id)) : [];
+  return (
+    <>
+      {failed ? (
+        <p role="alert" className="text-[13px] text-stamp">{t("The reviews could not be read. Reload the page.")}</p>
+      ) : !list ? (
+        <p className="text-xs text-muted">{t("Loading")}</p>
+      ) : list.length === 0 ? (
+        <p className="text-xs text-muted">{t("No published reviews yet. Publish one under Reviews, and it can be shown here.")}</p>
+      ) : (
+        <fieldset>
+          <legend className="text-[13px] font-medium">{t("Choose up to {n}", { n: MOST_REVIEWS })}</legend>
+          <ul className="mt-1 max-h-72 divide-y divide-line overflow-y-auto rounded-xl border border-line">
+            {list.map((r) => {
+              const on = b.reviews.includes(r.id);
+              return (
+                <li key={r.id}>
+                  <label className="flex cursor-pointer items-start gap-2 px-3 py-2 hover:bg-mist/50">
+                    <input type="checkbox" checked={on} disabled={!on && b.reviews.length >= MOST_REVIEWS} onChange={() => onChange({ ...b, reviews: on ? b.reviews.filter((x) => x !== r.id) : [...b.reviews, r.id] })} className="mt-1 h-4 w-4 accent-blue" />
+                    <span className="min-w-0 text-xs">
+                      <span className="block truncate font-medium"><span aria-hidden className="text-[#b57a00]">{stars(r.rating)}</span><span className="sr-only">{t("{n} of 5 stars", { n: r.rating })}</span> {r.product}</span>
+                      <span className="line-clamp-2 text-muted">{r.words || t("No text")}</span>
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </fieldset>
+      )}
+      {gone.length > 0 && (
+        <p className="text-[13px] text-stamp">
+          {t("{n, plural, one {# chosen review is} other {# chosen reviews are}} no longer published, so the email leaves them out.", { n: gone.length })}{" "}
+          <button type="button" className="font-medium underline" onClick={() => onChange({ ...b, reviews: b.reviews.filter((id) => !gone.includes(id)) })}>{t("Take them out")}</button>
+        </p>
+      )}
+      <label className="flex items-center gap-2 text-[13px] font-medium">
+        <input type="checkbox" checked={b.pictures} onChange={(e) => onChange({ ...b, pictures: e.target.checked })} className="h-4 w-4 accent-blue" />
+        {t("Show pictures")}
+      </label>
     </>
   );
 }

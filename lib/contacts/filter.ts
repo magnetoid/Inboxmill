@@ -61,6 +61,7 @@ function didSql(c: Extract<Condition, { type: "did" }>): SQL {
     };
     return times(sql`(select count(*) from orders o where o.contact_id = ${contacts.id} and ${COUNTED_ORDER}${all(test)} ${since(sql`o.placed_at`, c.days)})`);
   }
+  if (c.what === "review") return times(sql`(select count(*) from reviews rv where rv.contact_id = ${contacts.id}${all((w) => fits(w.property === "rating" ? sql`rv.rating::text` : sql`rv.product_name`, w))} ${since(sql`rv.written_at`, c.days)})`);
   if (c.what === "email_sent" || c.what === "email_open" || c.what === "email_click") {
     const test = (w: Where) => fits(w.property === "campaign" ? sql`(select name from campaigns where id = s.campaign_id)` : sql`(select url from links where id = e.link_id)`, w);
     if (c.what === "email_sent") return times(sql`(select count(*) from sends s where s.contact_id = ${contacts.id} and s.status = 'sent' and s.phone is null${all(test)} ${since(sql`s.sent_at`, c.days)})`);
