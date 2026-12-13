@@ -6,7 +6,7 @@ import { filterToSql } from "@/lib/contacts/filter";
 import { describeFilter, type Filter } from "@/lib/contacts/filter-types";
 import type { ProductFinder, Shown, Who } from "@/lib/shop/personal";
 import { onlyTracking, SAMPLE_ORDER, type OrderShown } from "./order";
-import { isHttpUrl, type Block, type Leaf, type ProductSource } from "./blocks";
+import { isHttpUrl, OWN_SOURCES, type Block, type Leaf, type ProductSource } from "./blocks";
 import { everyBlock } from "./tree";
 import { m, makeT, type T } from "@/lib/i18n/translate";
 
@@ -25,12 +25,23 @@ export const SOURCE_WORDS: Record<ProductSource, string> = {
   newest: m("new products they do not have yet"),
 };
 const ENGLISH = makeT("en", {});
+/** What a products block leaves out, in words. Only the category is a name; prices are in the shop's currency. */
+function describeOnly(b: Products, t: T): string[] {
+  const o = b.only;
+  if (!o || OWN_SOURCES.includes(b.source)) return [];
+  return [
+    ...(o.category ? [t("Only products from “{category}”.", { category: o.category })] : []),
+    ...(o.min !== undefined ? [t("Only products from {price} up.", { price: o.min })] : []),
+    ...(o.max !== undefined ? [t("Only products up to {price}.", { price: o.max })] : []),
+    ...(o.sale ? [t("Only products whose price went down.")] : []),
+  ];
+}
 /** An order block with the order in it. Only lib/email/render.tsx reads it; it is never stored. */
 export type FilledOrder = Extract<Leaf, { type: "order" }> & { order?: OrderShown };
 /** What the preview cannot show, in words, for whoever approves the email. In English unless given the reader's `t`. */
 export function describePersonal(blocks: Block[], t: T = ENGLISH): string[] {
   return everyBlock(blocks).flatMap((b) => [
-    ...(b.type === "products" ? [t("Up to {n, plural, one {# product} other {# products}}, different for each person: {source}.", { n: b.max, source: t(SOURCE_WORDS[b.source]) })] : []),
+    ...(b.type === "products" ? [t("Up to {n, plural, one {# product} other {# products}}, different for each person: {source}.", { n: b.max, source: t(SOURCE_WORDS[b.source]) }), ...describeOnly(b, t)] : []),
     ...(b.type === "order" ? [t("The items and the total of each person's own order.")] : []),
     ...(b.type === "countdown" && b.ends === "hours" ? [t("A countdown of {n, plural, one {# hour} other {# hours}}, from the moment each person's email goes out.", { n: b.hours })] : []),
     ...(b.type === "countdown" && b.ends === "coupon" ? [t("A countdown to the end of each person's own discount code.")] : []),
@@ -96,7 +107,7 @@ export async function blocksFor(blocks: Block[], who: Who, finder: ProductFinder
       return known.get(key)!;
     },
     async (b) => {
-      const found = await finder.find(b.source, who, b.max, used);
+      const found = await finder.find(b.source, who, b.max, used, b.only);
       for (const p of found) used.add(p.id);
       return found;
     },
@@ -114,8 +125,9 @@ export async function sampleBlocks(blocks: Block[], finder: ProductFinder): Prom
     async () => true,
     async (b) => {
       const n = b.source === "subject" ? 1 : b.max;
-      let found = await finder.sample(n, used);
-      if (!found.length) found = used.size ? await finder.sample(n) : Array.from({ length: n }, (_, i) => STAND_IN(i));
+      const only = OWN_SOURCES.includes(b.source) ? undefined : b.only;
+      let found = await finder.sample(n, used, only);
+      if (!found.length) found = used.size ? await finder.sample(n, undefined, only) : only ? [] : Array.from({ length: n }, (_, i) => STAND_IN(i));
       for (const p of found) used.add(p.id);
       return found;
     },

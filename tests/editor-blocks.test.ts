@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { campaigns, couponCodes, sends } from "@/db/schema";
+import { campaigns, couponCodes, orders, products, sends } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
 import { startFakeSmtp } from "./helpers/smtp";
@@ -10,7 +10,9 @@ import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { sameBlock } from "@/lib/email/tree";
 import { changeSavedBlock, createSavedBlock, deleteSavedBlock, listSavedBlocks, renameSavedBlock } from "@/lib/email/saved-blocks";
 import { listTemplates, saveTemplate } from "@/lib/email/templates";
-import { createCampaign, getCampaign, updateCampaign } from "@/lib/campaigns/service";
+import { describePersonal } from "@/lib/email/personal";
+import { productFinder } from "@/lib/shop/personal";
+import { campaignHtml, createCampaign, getCampaign, updateCampaign } from "@/lib/campaigns/service";
 import { stopBoss } from "@/lib/queue";
 import { saveProvider } from "@/lib/providers";
 import { cancelCampaign, runCampaign, startCampaign } from "@/lib/campaigns/send";
@@ -206,5 +208,43 @@ describe("a code for each person", () => {
     await expect(updateCampaign(c.id, { coupon: { type: "percent", amount: 10, days: 3 } })).rejects.toThrow();
     await cancelCampaign(c.id);
     await updateCampaign(c.id, { coupon: null });
+  });
+});
+
+describe("which products a block may show", () => {
+  beforeEach(resetDb);
+  const names = (l: { name: string }[]) => l.map((p) => p.name).sort();
+  it("by category, price and sale, for every source that picks, and in previews", async () => {
+    const add = (externalId: string, name: string, priceCents: number | null, categories: string[] | null, more: object = {}) => db.insert(products).values({ externalId, name, priceCents, categories, url: `https://shop.example/${externalId}`, inStock: true, ...more });
+    await add("1", "Green tea", 500, ["Tea"]);
+    await add("2", "Black tea", 1500, ["Tea", "Gifts"], { priceBeforeCents: 2000, priceDroppedAt: new Date() });
+    await add("3", "Teapot", 4000, ["Pots", "Gifts"]);
+    await add("4", "Sold-out tea", 900, ["Tea"], { inStock: false });
+    await add("5", "Mystery", null, null);
+    const who = { contactId: (await makeContact({ email: "a@example.com" })).id, entryKey: "" };
+    await db.insert(orders).values({ externalId: "o1", number: "1", email: "z@example.com", status: "completed", totalCents: 1, currency: "EUR", placedAt: new Date(), items: [{ productId: "3", name: "Teapot", quantity: 9, totalCents: 1 }, { productId: "1", name: "Green tea", quantity: 1, totalCents: 1 }] });
+    const finder = productFinder();
+    const find = async (only: object, source: "newest" | "best_sellers" | "for_you" = "newest") => names(await finder.find(source, who, 9, new Set(), only));
+    expect(await find({})).toEqual(["Black tea", "Green tea", "Mystery", "Teapot"]);
+    expect(await find({ category: "Tea" })).toEqual(["Black tea", "Green tea"]);
+    expect(await find({ category: "tea" })).toEqual(["Black tea", "Green tea"]);
+    expect(await find({ min: 10, max: 20 })).toEqual(["Black tea"]);
+    expect(await find({ max: 5 })).toEqual(["Green tea"]);
+    expect(await find({ sale: true })).toEqual(["Black tea"]);
+    expect(await find({ category: "Gifts", min: 20 })).toEqual(["Teapot"]);
+    expect(await find({ category: "Tea" }, "best_sellers")).toEqual(["Green tea"]);
+    expect(await find({ category: "Tea" }, "for_you")).toEqual(["Black tea", "Green tea"]);
+    expect(names(await finder.sample(9, new Set(), { category: "Pots" }))).toEqual(["Teapot"]);
+
+    const c = await updateCampaign((await createCampaign("Tea")).id, { blocks: parseBlocks([{ id: "p", type: "products", source: "newest", max: 9, only: { category: "Pots" } }]) });
+    const html = await campaignHtml(c);
+    expect(html).toContain("Teapot");
+    expect(html).not.toContain("Green tea");
+    expect(describePersonal(c.blocks).join()).toMatch(/Pots/);
+  });
+  it("refuses what makes no sense", () => {
+    const block = (only: object) => () => parseBlocks([{ id: "p", type: "products", source: "newest", only }]);
+    for (const bad of [{ min: -1 }, { min: 10, max: 5 }, { colour: "red" }]) expect(block(bad)).toThrow();
+    expect(block({ category: "", min: 5 })()[0]).toMatchObject({ only: { min: 5 } });
   });
 });

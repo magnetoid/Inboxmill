@@ -42,6 +42,16 @@ const common = { style, showTo, saved: z.uuid().optional() };
 export const PRODUCT_SOURCES = ["cart", "subject", "for_you", "viewed", "best_sellers", "newest"] as const;
 export type ProductSource = (typeof PRODUCT_SOURCES)[number];
 
+/** Which of the shop's products a block may pick from. Prices are in the shop's currency. `sale`: only those whose price went down. */
+const only = z
+  .object({ category: z.string().trim().max(200).transform((c) => c || undefined).optional(), min: z.number().min(0).max(10_000_000).optional(), max: z.number().min(0).max(10_000_000).optional(), sale: z.literal(true).optional() })
+  .strict()
+  .refine((o) => o.min === undefined || o.max === undefined || o.min <= o.max, m("The highest price is below the lowest."))
+  .optional();
+export type OnlyProducts = NonNullable<z.infer<typeof only>>;
+/** These sources are about the person's own products, so nothing is left out of them. */
+export const OWN_SOURCES: readonly ProductSource[] = ["cart", "subject"];
+
 const leaves = [
   z.object({ id, type: z.literal("heading"), text: z.string().max(300), align: align.default("left"), ...common }),
   /** `html` is what the visual editor writes. Without it, `text` is used. */
@@ -54,7 +64,7 @@ const leaves = [
   z.object({ id, type: z.literal("social"), links: z.array(z.object({ network: z.enum(Object.keys(SOCIAL_NAMES) as [keyof typeof SOCIAL_NAMES]), url })).max(8), ...common }),
   z.object({ id, type: z.literal("html"), html: clean(100_000, sanitizeBlockHtml), ...common }),
   /** Products from the shop, chosen for each person when the email is sent. See lib/email/personal.ts. */
-  z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), ...common }),
+  z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), only, max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), ...common }),
   /** The person's order: what they bought and the total. Filled in when the email is sent. */
   z.object({ id, type: z.literal("order"), pictures: z.boolean().default(true), ...common }),
   /** The newest posts of a blog, read from its feed. See lib/email/feed.ts. */

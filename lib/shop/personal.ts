@@ -1,7 +1,7 @@
 // Which products one person should see: their cart, what they looked at, and what people like them buy.
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
-import type { ProductSource } from "@/lib/email/blocks";
+import type { OnlyProducts, ProductSource } from "@/lib/email/blocks";
 import type { OrderShown } from "@/lib/email/order";
 import { formatFor } from "@/lib/format";
 import { money } from "@/lib/money";
@@ -24,6 +24,20 @@ const at = (now: Date) => sql`${now.toISOString()}::timestamptz`;
 const days = (n: number) => sql`make_interval(days => ${n})`;
 /** Something a person can buy today. */
 const sellable = sql`p.status = 'publish' and p.url is not null and p.in_stock is distinct from false`;
+
+/** Of the kind the owner asked for. */
+const fits = (o: OnlyProducts = {}) =>
+  sql.join(
+    [
+      sellable,
+      ...(o.category ? [sql`exists (select 1 from jsonb_array_elements_text(p.categories) k where lower(k) = lower(${o.category}))`] : []),
+      ...(o.min !== undefined ? [sql`p.price_cents >= ${Math.round(o.min * 100)}`] : []),
+      ...(o.max !== undefined ? [sql`p.price_cents <= ${Math.round(o.max * 100)}`] : []),
+      ...(o.sale ? [sql`p.price_before_cents > p.price_cents`] : []),
+    ],
+    sql` and `,
+  );
+const keyOf = (o: OnlyProducts = {}) => JSON.stringify([o.category?.toLowerCase(), o.min, o.max, o.sale]);
 
 export const bare = (u: SQL) => sql`rtrim(split_part(split_part(${u}, '#', 1), '?', 1), '/')`;
 /**
@@ -84,15 +98,15 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
     return made;
   };
 
-  const bestSellers = () =>
+  const bestSellers = (o?: OnlyProducts) =>
     once(
-      "best",
+      `best ${keyOf(o)}`,
       sql`select ${COLUMNS} from products p
           join (select i ->> 'productId' as pid, sum((i ->> 'quantity')::int) as sold from orders o, jsonb_array_elements(o.items) i
                 where o.status in (${counted}) and o.placed_at > ${at(now)} - ${days(BEST_DAYS)} group by 1) s on s.pid = p.external_id
-          where ${sellable} order by s.sold desc, p.name limit 100`,
+          where ${fits(o)} order by s.sold desc, p.name limit 100`,
     );
-  const newest = () => once("new", sql`select ${COLUMNS} from products p where ${sellable} order by p.created_at desc, length(p.external_id) desc, p.external_id desc limit 100`);
+  const newest = (o?: OnlyProducts) => once(`new ${keyOf(o)}`, sql`select ${COLUMNS} from products p where ${fits(o)} order by p.created_at desc, length(p.external_id) desc, p.external_id desc limit 100`);
 
   const bought = async (contactId: string): Promise<Set<string>> => {
     const r = await db.execute<{ pid: string }>(sql`select distinct i ->> 'productId' as pid from orders o, jsonb_array_elements(o.items) i where o.contact_id = ${contactId} and o.status in (${counted})`);
@@ -108,17 +122,17 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
         where ${sellable}
         order by p.id, e.created_at desc)
       select id, external_id, name, price_cents, image, url from seen where kind = 'add_to_cart' order by at desc limit 20`);
-  const viewed = (contactId: string) =>
+  const viewed = (contactId: string, o?: OnlyProducts) =>
     show(sql`
       with seen as (
         select distinct on (p.id) ${COLUMNS}, e.created_at as at
         from ${latestEvents(contactId, sql`'product_view'`, sql`${at(now)} - ${days(VIEWED_DAYS)}`, now)} e
         join lateral ${productOf(sql`e.product`)} p on true
-        where ${sellable}
+        where ${fits(o)}
         order by p.id, e.created_at desc)
       select id, external_id, name, price_cents, image, url from seen order by at desc limit 20`);
   /** Bought by the same people as what this person bought, looked at or put in the cart. */
-  const paired = (contactId: string) =>
+  const paired = (contactId: string, o?: OnlyProducts) =>
     show(sql`
       with mine as (
         select i ->> 'productId' as pid from orders o, jsonb_array_elements(o.items) i
@@ -127,7 +141,7 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
         select p.external_id from ${latestEvents(contactId, sql`'product_view', 'add_to_cart'`, sql`${at(now)} - ${days(VIEWED_DAYS)}`, now)} e join lateral ${productOf(sql`e.product`)} p on true)
       select ${COLUMNS} from products p
       join (select other, sum(people) as score from product_pairs where product in (select pid from mine) group by other) s on s.other = p.external_id
-      where ${sellable} order by s.score desc, p.name limit 100`);
+      where ${fits(o)} order by s.score desc, p.name limit 100`);
 
   /** The product a flow is about. Outside such a flow: the first in the cart, else the last one looked at. */
   async function subject(who: Who): Promise<Shown | null> {
@@ -180,7 +194,7 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
     subject,
     order,
     /** Up to `max` products for one person, leaving out the ones in `skip` (already in this email). */
-    async find(source: ProductSource, who: Who, max: number, skip: ReadonlySet<string> = new Set()): Promise<Shown[]> {
+    async find(source: ProductSource, who: Who, max: number, skip: ReadonlySet<string> = new Set(), only?: OnlyProducts): Promise<Shown[]> {
       const out: Shown[] = [];
       const have = new Set(skip);
       const take = (list: Shown[], not?: Set<string>) => {
@@ -197,18 +211,18 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
         return p ? [p] : [];
       }
       if (source === "cart") take(await cart(who.contactId));
-      else if (source === "viewed") take(await viewed(who.contactId));
+      else if (source === "viewed") take(await viewed(who.contactId, only));
       else {
         const mine = await bought(who.contactId);
-        if (source === "for_you") take(await paired(who.contactId), mine);
-        if (source !== "newest") take(await bestSellers(), mine);
-        if (source !== "best_sellers") take(await newest(), mine);
+        if (source === "for_you") take(await paired(who.contactId, only), mine);
+        if (source !== "newest") take(await bestSellers(only), mine);
+        if (source !== "best_sellers") take(await newest(only), mine);
       }
       return out;
     },
     /** Real products for previews and tests, where there is no person. */
-    async sample(max: number, skip: ReadonlySet<string> = new Set()): Promise<Shown[]> {
-      const all = [...(await bestSellers()), ...(await newest())].filter((p, i, l) => !skip.has(p.id) && l.findIndex((x) => x.id === p.id) === i);
+    async sample(max: number, skip: ReadonlySet<string> = new Set(), only?: OnlyProducts): Promise<Shown[]> {
+      const all = [...(await bestSellers(only)), ...(await newest(only))].filter((p, i, l) => !skip.has(p.id) && l.findIndex((x) => x.id === p.id) === i);
       return all.slice(0, max);
     },
   };
