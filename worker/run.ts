@@ -7,6 +7,7 @@ import { makePostDrafts } from "@/lib/email/new-posts";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
 import { pruneActions } from "@/lib/mcp/activity";
 import { pruneSiteEvents } from "@/lib/site/events";
+import { deliverCodes, pruneCodes } from "@/lib/hub/codes";
 import { deliverConfirms, prunePending } from "@/lib/site/subscribe";
 import { getShop } from "@/lib/shop/connection";
 import { syncShop } from "@/lib/shop/sync";
@@ -54,6 +55,7 @@ export const handlers: Handlers = {
   },
   [JOBS.webhookDeliver]: async () => void (await deliverRound()),
   [JOBS.adsSync]: async (d) => void (await syncAudience(d.id)),
+  [JOBS.hubCode]: async () => void (await deliverCodes()),
   [JOBS.recover]: async () => minuteRound(),
 };
 
@@ -129,6 +131,7 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   if (await deliveriesDue(now)) await enqueue(JOBS.webhookDeliver, {}, { singletonKey: "round" }).catch(() => {});
   // Confirmation emails that were held back, or whose job was lost.
   await deliverConfirms();
+  await deliverCodes();
   // Whatever a webhook missed is picked up every 15 minutes.
   if (now.getUTCMinutes() % 15 === 0 && (await getShop())) await enqueue(JOBS.shopSync, {}).catch(() => {});
   // Workspace domains waiting for their DNS record, every ten minutes. Kept in the control database, so only the main workspace's round looks.
@@ -160,6 +163,7 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
     await pruneActions();
     await pruneSiteEvents();
     await prunePending();
+    await pruneCodes();
     await pruneWebhookEvents();
     await pruneDeliveries();
     await pruneCustomEvents();

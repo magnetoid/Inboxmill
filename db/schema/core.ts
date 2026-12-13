@@ -534,6 +534,10 @@ export const products = pgTable("products", {
   status: text("status").notNull().default("publish"),
   /** Null when the shop does not say. */
   inStock: boolean("in_stock"),
+  /** How many are left, over all variants. Null when the shop does not count them or does not say. */
+  stock: integer("stock"),
+  /** When that number last changed. */
+  stockAt: ts("stock_at"),
   /** Names of the shop's categories or collections it is in. Null when the shop did not say. */
   categories: jsonb("categories").$type<string[]>(),
   /** When it last came back after being sold out. */

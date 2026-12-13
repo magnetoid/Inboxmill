@@ -18,7 +18,7 @@ const KNOWN_DAYS = 90;
 
 /** Stores one product, whichever shop it came from. */
 export async function saveProduct(p: ShopProduct): Promise<void> {
-  const row = { name: p.name, sku: p.sku, priceCents: p.priceCents, url: p.url, image: p.image, status: p.status, ...(p.categories ? { categories: p.categories } : {}), updatedAt: new Date() };
+  const row = { name: p.name, sku: p.sku, priceCents: p.priceCents, url: p.url, image: p.image, status: p.status, ...(p.categories ? { categories: p.categories } : {}), ...(p.stock !== undefined ? { stock: p.stock } : {}), updatedAt: new Date() };
   const inStock = p.inStock ?? null;
   await db
     .insert(products)
@@ -31,6 +31,7 @@ export async function saveProduct(p: ShopProduct): Promise<void> {
         ...row,
         inStock: sql`coalesce(excluded.in_stock, ${products.inStock})`,
         restockedAt: sql`case when ${products.inStock} = false and excluded.in_stock then now() else ${products.restockedAt} end`,
+        ...(p.stock !== undefined ? { stockAt: sql`case when excluded.stock is distinct from ${products.stock} then now() else ${products.stockAt} end` } : {}),
         priceBeforeCents: sql`case when excluded.price_cents < ${products.priceCents} and ${products.priceDroppedAt} > now() - interval '2 days' then greatest(${products.priceBeforeCents}, ${products.priceCents}) when excluded.price_cents < ${products.priceCents} then ${products.priceCents} when excluded.price_cents = ${products.priceCents} then ${products.priceBeforeCents} end`,
         priceDroppedAt: sql`case when excluded.price_cents < ${products.priceCents} then now() when excluded.price_cents = ${products.priceCents} then ${products.priceDroppedAt} end`,
       },

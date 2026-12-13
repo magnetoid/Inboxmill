@@ -70,6 +70,8 @@ export async function identify(visitorId: string, contactId: string): Promise<vo
   await db.transaction(async (tx) => {
     await tx.insert(visitors).values({ id: visitorId, contactId }).onConflictDoUpdate({ target: visitors.id, set: { contactId, lastSeenAt: new Date() } });
     await tx.update(siteEvents).set({ contactId }).where(and(eq(siteEvents.visitorId, visitorId), isNull(siteEvents.contactId)));
+    await tx.execute(sql`insert into wishlist_items (product_id, contact_id, created_at) select product_id, ${contactId}::uuid, created_at from wishlist_items where visitor_id = ${visitorId} on conflict (contact_id, product_id) do nothing`);
+    await tx.execute(sql`delete from wishlist_items where visitor_id = ${visitorId}`);
   });
 }
 

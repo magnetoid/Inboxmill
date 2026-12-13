@@ -3,6 +3,7 @@ export * from "./core";
 export * from "./connections";
 export * from "./media";
 export * from "./reviews";
+export * from "./hub";
 export * from "./social";
 export * from "./social-inbox";
 export * from "./templates";
