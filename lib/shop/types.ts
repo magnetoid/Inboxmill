@@ -9,7 +9,7 @@ export const isPlatform = (v: unknown): v is ShopPlatform => typeof v === "strin
 /** What the owner pasted. `key` is the WooCommerce consumer key, the Shopify client ID, or the collection of a Payload key; the others have none. */
 export type ShopKeys = { url: string; key: string; secret: string; storefront?: string };
 
-export type ShopProduct = { externalId: string; name: string; sku: string | null; priceCents: number | null; url: string | null; image: string | null; status: string; /** Left out when the shop does not say. */ inStock?: boolean; /** Names of the categories or collections it is in. Left out when the shop does not say. */ categories?: string[] };
+export type ShopProduct = { externalId: string; name: string; sku: string | null; priceCents: number | null; url: string | null; image: string | null; status: string; /** Left out when the shop does not say. */ inStock?: boolean; /** How many are left over all variants. Null when the shop does not count them; left out when it does not say. */ stock?: number | null; /** Names of the categories or collections it is in. Left out when the shop does not say. */ categories?: string[] };
 /**
  * Statuses are WooCommerce's words, whatever the shop: "processing" and "completed" are paid for and count,
  * "pending", "on-hold", "cancelled", "refunded", "failed" do not, and "trash" removes the order.
@@ -133,6 +133,8 @@ export const idOf = (v: unknown): string | null => {
   const last = s.startsWith("gid://") ? s.slice(s.lastIndexOf("/") + 1) : s;
   return /^[A-Za-z0-9_-]{1,64}$/.test(last) ? last : null;
 };
+/** A number in stock, or null when there is none to speak of: not counted, or sold on when it runs out. */
+export const left = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.min(1_000_000, Math.floor(v))) : null);
 /** One second before a change time, in the same ISO form. */
 export const secondBefore = (iso: string): string => {
   const t = new Date(iso).getTime();

@@ -15,6 +15,7 @@ export const EVENT_TYPES = {
   "form.submitted": m("Someone signed up through one of your forms (they may still have to confirm)."),
   "campaign.sent": m("A campaign finished sending."),
   "review.written": m("Someone wrote or changed a review of a product."),
+  "wishlist.added": m("A contact put a product on their wish list."),
   "event.tracked": m("An event about a contact came in through the API."),
   "flow.step": m("Someone reached a webhook step of a flow. Goes only to the address that step names."),
 } as const;

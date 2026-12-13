@@ -2,7 +2,7 @@
 // Amounts are in the currency's smallest unit. Changes arrive with the regular copy.
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { categoriesOf, cents, idOf, nameOf, placeOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, webAddress, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { categoriesOf, cents, idOf, left, nameOf, placeOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, webAddress, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const UNKNOWN_KEY = m("Payload does not know this API key. Check the key, and the collection it belongs to.");
@@ -108,6 +108,7 @@ function productOf(r: Row, k: ShopKeys, currency: string): ShopProduct | null {
     image: picture(k, rows(r.gallery).find((g) => row(g.image))?.image) ?? picture(k, r.image) ?? picture(k, row(r.meta)?.image),
     status: status === "published" ? "publish" : String(status).slice(0, 40),
     inStock: stock.length ? stock.some((n) => n > 0) : undefined,
+    stock: stock.length ? left(stock.reduce((n, x) => n + Math.max(0, x), 0)) : null,
     categories: categoriesOf(r.categories, (c) => c.title ?? c.name),
   };
 }

@@ -4,7 +4,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { categoriesOf, cents, idOf, nameOf, placeOf, quantity, secondBefore, CodeTaken, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
+import { categoriesOf, cents, idOf, left, nameOf, placeOf, quantity, secondBefore, CodeTaken, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const VERSION = () => process.env.SHOPIFY_API_VERSION || "2026-10";
@@ -99,7 +99,7 @@ function productFromGraph(n: GNode, k: ShopKeys): ShopProduct | null {
   if (!id) return null;
   const v = ((n.variants as { nodes?: GNode[] } | null)?.nodes ?? [])[0];
   const image = (n.featuredMedia as { preview?: { image?: { url?: unknown } } } | null)?.preview?.image?.url;
-  return { externalId: id, name: text(n.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: webUrl(n.onlineStoreUrl) ?? page(k, n.handle), image: webUrl(image), status: productStatus(n.status), categories: categoriesOf((n.collections as { nodes?: unknown } | null)?.nodes, (c) => c.title), ...(typeof n.hasOutOfStockVariants === "boolean" ? { inStock: n.tracksInventory === false || !n.hasOutOfStockVariants || Number(n.totalInventory) > 0 || v?.inventoryPolicy === "CONTINUE" } : {}) };
+  return { externalId: id, name: text(n.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: webUrl(n.onlineStoreUrl) ?? page(k, n.handle), image: webUrl(image), status: productStatus(n.status), categories: categoriesOf((n.collections as { nodes?: unknown } | null)?.nodes, (c) => c.title), ...(typeof n.hasOutOfStockVariants === "boolean" ? { inStock: n.tracksInventory === false || !n.hasOutOfStockVariants || Number(n.totalInventory) > 0 || v?.inventoryPolicy === "CONTINUE" } : {}), ...(typeof n.tracksInventory === "boolean" ? { stock: n.tracksInventory && v?.inventoryPolicy !== "CONTINUE" ? left(n.totalInventory) : null } : {}) };
 }
 const GONE = new Set(["CANCELED", "CANCELLED", "LABEL_VOIDED", "FAILURE"]);
 /** Delivered means every parcel is, and nothing is left to send. */
@@ -137,7 +137,7 @@ function productFromRest(r: Record<string, unknown>, k: ShopKeys): ShopProduct |
   const variants = Array.isArray(r.variants) ? (r.variants as GNode[]) : [];
   const v = variants[0];
   const image = (r.image as { src?: unknown } | null)?.src ?? (Array.isArray(r.images) ? (r.images as { src?: unknown }[])[0]?.src : undefined);
-  return { externalId: id, name: text(r.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: page(k, r.handle), image: webUrl(image), status: productStatus(r.status), ...(variants.length && variants.every((x) => "inventory_quantity" in x) ? { inStock: variants.some(variantLeft) } : {}) };
+  return { externalId: id, name: text(r.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: page(k, r.handle), image: webUrl(image), status: productStatus(r.status), ...(variants.length && variants.every((x) => "inventory_quantity" in x) ? { inStock: variants.some(variantLeft), stock: variants.every((x) => x.inventory_management && x.inventory_policy !== "continue") ? left(variants.reduce((n, x) => n + Math.max(0, Number(x.inventory_quantity) || 0), 0)) : null } : {}) };
 }
 function orderFromRest(r: Record<string, unknown>): ShopOrder | null {
   const id = restId(r);

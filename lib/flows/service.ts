@@ -58,6 +58,8 @@ const triggerSchema = z.union([
   z.object({ type: z.literal("event"), name: z.string().trim().min(1).max(100) }).strict(),
   z.object({ type: z.literal("back_in_stock") }).strict(),
   z.object({ type: z.literal("price_drop"), percent: z.number().int().min(1).max(90) }).strict(),
+  z.object({ type: z.literal("wishlist"), days: z.number().int().min(1).max(90) }).strict(),
+  z.object({ type: z.literal("wishlist_low"), left: z.number().int().min(1).max(1000) }).strict(),
 ]);
 const aboutSchema = z.union([
   z.object({ what: z.literal("value"), min: z.number().min(0).max(1_000_000_000) }).strict(),

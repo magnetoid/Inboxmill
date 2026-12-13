@@ -23,7 +23,7 @@ describe("ready-made flows", () => {
   afterAll(stopBoss);
 
   it("makes every one as a draft, with written emails", async () => {
-    expect(READY_FLOWS).toHaveLength(13);
+    expect(READY_FLOWS).toHaveLength(15);
     for (const r of READY_FLOWS) {
       const f = await makeReadyFlow(r.id);
       expect(f, r.id).toMatchObject({ status: "draft", trigger: r.trigger, transactional: false });

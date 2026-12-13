@@ -13,6 +13,7 @@ import { mayGetOrderEmail, withdrawByPhone } from "@/lib/channels/consent";
 import { applyMerge, couponEnds, fillProductLink, usesProduct } from "@/lib/email/merge";
 import { feedsIn } from "@/lib/email/feed";
 import { reviewsIn } from "@/lib/reviews/email";
+import { accountFor } from "@/lib/hub/session";
 import { asksForReview, usesOrder } from "@/lib/email/order";
 import { blocksFor, isPersonal } from "@/lib/email/personal";
 import { productFinder, type Who } from "@/lib/shop/personal";
@@ -521,7 +522,7 @@ async function sendLoop(
       const v = version(row.variant);
       let email: ReturnType<typeof prepareForRecipient>;
       try {
-        const about = /^(stock|price|refill):/.test(row.entry_key);
+        const about = /^(stock|price|refill|wish|wishlow):/.test(row.entry_key);
         let product = about ? await finder.subject(who) : null;
         if (about && !product) {
           // "It is back" or "it costs less", about something that sold out or was withdrawn since.
@@ -551,7 +552,7 @@ async function sendLoop(
           t: footer,
           subject: v.subject,
           html,
-          contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: code.code, couponExpires: code.expiresAt && couponEnds(code.expiresAt, locale, zone), product, order },
+          contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: code.code, couponExpires: code.expiresAt && couponEnds(code.expiresAt, locale, zone), product, order, account: await accountFor(row.contact_id!, v.subject, html) },
           transactional,
           sendId: row.id,
           linkIds,
@@ -709,7 +710,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
       let body: string;
       try {
         const code = await codeFor(c, { contactId: row.contact_id!, entryKey: row.entry_key });
-        body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: code.code, couponExpires: code.expiresAt && couponEnds(code.expiresAt, locale, zone), product: aboutProduct ? await finder.subject({ contactId: row.contact_id!, entryKey: row.entry_key }) : null, order: usesOrder(c.text) ? await finder.order({ contactId: row.contact_id!, entryKey: row.entry_key }) : null }, "none");
+        body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: code.code, couponExpires: code.expiresAt && couponEnds(code.expiresAt, locale, zone), product: aboutProduct ? await finder.subject({ contactId: row.contact_id!, entryKey: row.entry_key }) : null, order: usesOrder(c.text) ? await finder.order({ contactId: row.contact_id!, entryKey: row.entry_key }) : null, account: await accountFor(row.contact_id!, c.text) }, "none");
       } catch (e) {
         await unmade(row, e);
         if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) {

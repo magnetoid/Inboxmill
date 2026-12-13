@@ -2,7 +2,7 @@
 
 <img src="screenshots/flow-editor.png" alt="A welcome flow with an email step and an SMS step" width="820" />
 
-The quickest start is Flows → **Ready-made flows**: thirteen flows with their emails already written, in your customers' language. Welcome, cart, browsing, order confirmation, on its way, thank you, "How do you like it?", what goes with it, running out, win-back, a goodbye to people who stopped reading, birthday and best customers. Picking one makes a draft: read it, change the words, then turn it on.
+The quickest start is Flows → **Ready-made flows**: fifteen flows with their emails already written, in your customers' language. Welcome, cart, browsing, two for wish lists, order confirmation, on its way, thank you, "How do you like it?", what goes with it, running out, win-back, a goodbye to people who stopped reading, birthday and best customers. Picking one makes a draft: read it, change the words, then turn it on.
 
 To build your own: Flows → **New flow**. Give it a name and choose what starts it:
 
@@ -14,6 +14,7 @@ To build your own: Flows → **New flow**. Give it a name and choose what starts
 - **Someone has not ordered for a while**: checked once a night.
 - **Someone leaves items in their cart**: their last add-to-cart is that many hours old (1 to 72), and no paid order came after it. Needs the [site script](website.md) on the shop. Checked every 15 minutes.
 - **Someone looks at a product and does not buy**: their last product view is that many hours old, and they put nothing in the cart and ordered nothing since. At most once a day per person.
+- **Something waits on a wish list**, or **is almost sold out**: needs the [wish list button](customer-page.md). Checked every 15 minutes.
 - **A date comes round each year**: a date in a contact field, written `YYYY-MM-DD` or `MM-DD` (a birthday, a renewal), or the day they signed up. Can start up to 30 days before. Dates are read in UTC.
 - **A custom event happens**: an event your own app sends to the [API](api.md), such as "Started trial".
 
@@ -29,7 +30,7 @@ An order confirmation or "your parcel is on its way" is something every customer
 
 Such a flow cannot hold product picks, discount codes or a request for a [review](reviews.md), and nobody can be held back from it. What counts as a message about an order is decided by the law in your country, so Inboxmill asks you to confirm it, and only you can tick it, not an agent.
 
-In the email, the **Their order** block shows what was bought and the total. Personal fields: `{{order_number}}`, `{{order_total}}`, `{{order_date}}`, `{{order_refund}}`, `{{tracking_number}}`, `{{carrier}}` and `{{tracking_url}}`. `{{review_url}}` is the page where they [review](reviews.md) that order. A button that links to `{{tracking_url}}` is left out when the shop gave no tracking link.
+In the email, the **Their order** block shows what was bought and the total. Personal fields: `{{order_number}}`, `{{order_total}}`, `{{order_date}}`, `{{order_refund}}`, `{{tracking_number}}`, `{{carrier}}` and `{{tracking_url}}`. `{{review_url}}` is the page where they [review](reviews.md) that order, and `{{account_url}}` the person's [own page](customer-page.md). A button that links to `{{tracking_url}}` is left out when the shop gave no tracking link.
 
 ## Steps
 

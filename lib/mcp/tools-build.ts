@@ -37,13 +37,15 @@ const triggerArg = z
     z.object({ type: z.literal("event"), name: z.string().trim().min(1).max(100) }),
     z.object({ type: z.literal("back_in_stock") }),
     z.object({ type: z.literal("price_drop"), percent: z.number().int().min(1).max(90) }),
+    z.object({ type: z.literal("wishlist"), days: z.number().int().min(1).max(90) }),
+    z.object({ type: z.literal("wishlist_low"), left: z.number().int().min(1).max(1000) }),
   ])
   .describe(
     'What starts the flow: {"type":"subscribed"}, {"type":"tag_added","tag":"vip"}, {"type":"order_placed"}, {"type":"no_order","days":60}, ' +
       '{"type":"cart_abandoned","hours":2} (items left in the cart; needs the site script), {"type":"browse_abandoned","hours":4} (looked at a product, did not buy), ' +
       '{"type":"date","field":"birthday","days_before":0} (every year on a date in a contact field, YYYY-MM-DD or MM-DD; field "created_at" is the signup anniversary), ' +
       'or {"type":"event","name":"Started trial"} (a custom event sent to the API), ' +
-      '{"type":"back_in_stock"} (people who asked through a "stock" form), {"type":"price_drop","percent":10} (a product they looked at got that much cheaper), {"type":"order_shipped"}, {"type":"order_delivered"}, {"type":"order_refunded"}, {"type":"order_cancelled"} (once for each order), ' +
+      '{"type":"back_in_stock"} (people who asked through a "stock" form), {"type":"price_drop","percent":10} (a product they looked at or wished for got that much cheaper), {"type":"wishlist","days":3} (something has been on their wish list that long and they did not buy it), {"type":"wishlist_low","left":3} (that many or fewer are left of something on their wish list; the shop must count its stock), {"type":"order_shipped"}, {"type":"order_delivered"}, {"type":"order_refunded"}, {"type":"order_cancelled"} (once for each order), ' +
       '{"type":"replenish","days_before":3} (a product they bought is about to run out; list_refill_products shows which products this works for). {"type":"order_placed","every":true} starts for every order, without "every" once per person. All but the first four may bring a person in again for each new cart, day, year, event or product.',
   );
 /** The trigger as the flow service takes it. */

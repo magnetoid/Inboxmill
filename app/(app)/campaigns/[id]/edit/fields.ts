@@ -20,6 +20,7 @@ const NAMES: Record<string, [string, string?]> = {
   tracking_url: [m("Tracking link")],
   carrier: [m("Delivery company")],
   review_url: [m("Link to review the order")],
+  account_url: [m("Link to the customer page")],
   unsubscribe_url: [m("Unsubscribe link")],
 };
 /** Everything that can be put in, the owner's own fields after the name and address. */

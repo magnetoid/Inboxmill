@@ -8,19 +8,23 @@ import type { ProductFinder, Shown, Who } from "@/lib/shop/personal";
 import { orderLink, SAMPLE_ORDER, type OrderShown, type ToReview } from "./order";
 import { isHttpUrl, OWN_SOURCES, type Block, type Leaf, type ProductSource } from "./blocks";
 import { everyBlock } from "./tree";
+import { getHubSettings } from "@/lib/hub/settings";
 import { m, makeT, type T } from "@/lib/i18n/translate";
 
 type Products = Extract<Leaf, { type: "products" }>;
 
 
+/** A button that only leads to the customer page: it goes while that page is off. */
+const toAccount = (href: string) => /^\{\{\s*account_url\s*\}\}$/.test(href.trim());
 /** Whether this email differs between people in more than its words. */
-export const isPersonal = (blocks: Block[]) => everyBlock(blocks).some((b) => b.type === "products" || b.type === "order" || b.type === "ask_review" || (b.type === "countdown" && b.ends !== "date") || (b.type === "button" && orderLink(b.href)) || b.showTo);
+export const isPersonal = (blocks: Block[]) => everyBlock(blocks).some((b) => b.type === "products" || b.type === "order" || b.type === "ask_review" || (b.type === "countdown" && b.ends !== "date") || (b.type === "button" && (orderLink(b.href) || toAccount(b.href))) || b.showTo);
 
 export const SOURCE_WORDS: Record<ProductSource, string> = {
   cart: m("what they left in their cart"),
   subject: m("the product the flow is about"),
   for_you: m("picks for them, from what they bought and looked at"),
   viewed: m("what they looked at lately"),
+  wishlist: m("what is on their wish list"),
   best_sellers: m("best sellers they do not have yet"),
   newest: m("new products they do not have yet"),
 };
@@ -68,7 +72,7 @@ function layOut(list: Shown[], b: Products, inColumn: boolean): Block[] {
 /** What countdowns count to: from `now` on, or until the person's own code ends. */
 export type Times = { now?: Date; codeEnds?: Date | null };
 
-async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, products: (b: Products) => Promise<Shown[]>, order: () => Promise<OrderShown | null>, times: Times): Promise<Block[]> {
+async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, products: (b: Products) => Promise<Shown[]>, order: () => Promise<OrderShown | null>, times: Times, account: () => Promise<boolean> = async () => true): Promise<Block[]> {
   const list = async (from: Block[], inColumn: boolean): Promise<Block[]> => {
     const out: Block[] = [];
     for (const b of from) {
@@ -87,6 +91,7 @@ async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, pro
         const items = (await order())?.toReview;
         if (items?.length) out.push({ ...plain, items } as FilledAsk);
       } else if (plain.type === "button" && orderLink(plain.href) && !(await order())?.[orderLink(plain.href)!]) continue;
+      else if (plain.type === "button" && toAccount(plain.href) && !(await account())) continue;
       else if (plain.type === "columns") {
         const columns: Leaf[][] = [];
         for (const c of plain.columns) columns.push((await list(c, true)) as Leaf[]);
@@ -119,6 +124,7 @@ export async function blocksFor(blocks: Block[], who: Who, finder: ProductFinder
     },
     () => finder.order(who),
     times,
+    async () => (await getHubSettings()).on,
   );
 }
 

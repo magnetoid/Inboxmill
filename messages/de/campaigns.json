@@ -193,6 +193,7 @@
   "This email belongs to a flow. Only the owner can change it, in Flows.": "Diese E-Mail gehört zu einem Ablauf. Nur der Inhaber kann sie ändern, unter Abläufe.",
   "This email belongs to a flow. Remove its step in the flow instead.": "Diese E-Mail gehört zu einem Ablauf. Entferne stattdessen ihren Schritt im Ablauf.",
   "This email is {n, number} KB. Gmail cuts emails off at 102 KB, and the unsubscribe link with it.": "Diese E-Mail hat {n, number} KB. Gmail schneidet E-Mails bei 102 KB ab, und den Abmeldelink gleich mit.",
+  "This email links to the customer page, which is off, so the link leads nowhere. Turn the page on in Settings under Customer page, or take the link out.": "Diese E-Mail verlinkt die Kundenseite, die ausgeschaltet ist. Der Link führt also ins Leere. Schalte die Seite in den Einstellungen unter „Kundenseite“ ein oder nimm den Link heraus.",
   "This email shows {tag}, but has no discount code. Add one under Setup, or take {tag} out.": "Diese E-Mail zeigt {tag}, hat aber keinen Rabattcode. Füge unter Einrichtung einen hinzu oder nimm {tag} heraus.",
   "This email uses personal fields: {fields}": "Diese E-Mail verwendet persönliche Felder: {fields}",
   "This is an email campaign.": "Das ist eine E-Mail-Kampagne.",

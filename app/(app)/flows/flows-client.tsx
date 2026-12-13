@@ -24,7 +24,9 @@ const KINDS: { type: Trigger["type"]; label: string; hint: string }[] = [
   { type: "date", label: m("A date comes round each year"), hint: m("A birthday or any date in a contact field (YYYY-MM-DD or MM-DD), or the day they signed up. Checked through the day, in UTC.") },
   { type: "event", label: m("A custom event happens"), hint: m("An event your own app sends to the API, for example “Started trial”.") },
   { type: "back_in_stock", label: m("A product is back in stock"), hint: m("For people who asked through a “Back in stock” form on your product page. Works with WooCommerce and Shopify. Checked every 15 minutes.") },
-  { type: "price_drop", label: m("A product gets cheaper"), hint: m("For people who looked at it in the 30 days before and have not bought it. Needs the site script. At most once in three days for each person.") },
+  { type: "price_drop", label: m("A product gets cheaper"), hint: m("For people who looked at it in the 30 days before, or have it on their wish list, and have not bought it. Needs the site script. At most once in three days for each person.") },
+  { type: "wishlist", label: m("Something waits on a wish list"), hint: m("For people who put a product on their wish list and have not bought it. Needs the wish list button from Settings, under Customer page. Checked every 15 minutes.") },
+  { type: "wishlist_low", label: m("Something on a wish list is almost sold out"), hint: m("Works with shops that say how many are left: WooCommerce when it counts stock, Shopify and Payload. Once for each product, and at most once in three days for each person.") },
 ];
 const REPEATS: Partial<Record<Trigger["type"], string>> = {
   cart_abandoned: m("A person can come back in for each new cart, but is never in the flow twice at once."),
@@ -33,6 +35,8 @@ const REPEATS: Partial<Record<Trigger["type"], string>> = {
   event: m("A person can come back in for each time the event happens, but is never in the flow twice at once."),
   back_in_stock: m("A person can come back in for each product they ask about, but is never in the flow twice at once."),
   price_drop: m("A person can come back in for another price drop, but is never in the flow twice at once."),
+  wishlist: m("A person can come back in for something they add later, but is never in the flow twice at once."),
+  wishlist_low: m("A person can come back in for another product, but is never in the flow twice at once."),
   replenish: m("A person can come back in for each purchase, but is never in the flow twice at once."),
 };
 const EACH_ORDER = m("A person goes through it once for each order, even when two orders overlap.");
@@ -59,6 +63,10 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
                   ? { type, percent: 10 }
                   : type === "replenish"
                     ? { type, daysBefore: 3 }
+                    : type === "wishlist"
+                      ? { type, days: 3 }
+                      : type === "wishlist_low"
+                        ? { type, left: 3 }
                 : ({ type } as Trigger),
     );
   return (
@@ -137,6 +145,18 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
         <label className="block text-[13px] font-medium">
           {t("At least this much cheaper, in percent")}
           <input type="number" min={1} max={90} className={`${field} num mt-1`} value={value.percent} onChange={(e) => onChange({ type: "price_drop", percent: Number(e.target.value) })} required />
+        </label>
+      )}
+      {value.type === "wishlist" && (
+        <label className="block text-[13px] font-medium">
+          {t("Days on the list without an order")}
+          <input type="number" min={1} max={90} className={`${field} num mt-1`} value={value.days} onChange={(e) => onChange({ type: "wishlist", days: Number(e.target.value) })} required />
+        </label>
+      )}
+      {value.type === "wishlist_low" && (
+        <label className="block text-[13px] font-medium">
+          {t("This many left, or fewer")}
+          <input type="number" min={1} max={1000} className={`${field} num mt-1`} value={value.left} onChange={(e) => onChange({ type: "wishlist_low", left: Number(e.target.value) })} required />
         </label>
       )}
       <p className="text-xs text-muted">

@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { categoriesOf, cents, nameOf, placeOf, quantity, CodeTaken, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { categoriesOf, cents, left, nameOf, placeOf, quantity, CodeTaken, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 export { ShopError, TOO_SLOW, type ShopKeys };
@@ -53,7 +53,7 @@ export function wooProductOf(raw: unknown): ShopProduct | null {
   if (!p.success) return null;
   const r = p.data as Record<string, unknown>;
   const images = Array.isArray(r.images) ? (r.images as { src?: unknown }[]) : [];
-  return { externalId: p.data.id, name: p.data.name.trim().slice(0, 300) || `Product ${p.data.id}`, sku: text(r.sku, 200), priceCents: cents(r.price), url: webUrl(r.permalink), image: webUrl(images[0]?.src), status: text(r.status, 40) ?? "publish", categories: categoriesOf(r.categories), ...(typeof r.stock_status === "string" ? { inStock: r.stock_status !== "outofstock" } : {}) };
+  return { externalId: p.data.id, name: p.data.name.trim().slice(0, 300) || `Product ${p.data.id}`, sku: text(r.sku, 200), priceCents: cents(r.price), url: webUrl(r.permalink), image: webUrl(images[0]?.src), status: text(r.status, 40) ?? "publish", categories: categoriesOf(r.categories), ...(typeof r.stock_status === "string" ? { inStock: r.stock_status !== "outofstock" } : {}), ...("stock_quantity" in r ? { stock: r.backorders_allowed === true ? null : left(r.stock_quantity) } : {}) };
 }
 
 type Row = Record<string, unknown>;
@@ -93,7 +93,7 @@ export const wooIdOf = (raw: unknown): string | null => {
 };
 
 const FIELDS = {
-  products: "id,name,sku,price,permalink,images,status,stock_status,categories,date_modified_gmt",
+  products: "id,name,sku,price,permalink,images,status,stock_status,stock_quantity,backorders_allowed,categories,date_modified_gmt",
   orders: "id,number,status,currency,total,date_created_gmt,date_created,date_modified_gmt,billing,shipping,line_items,refunds,meta_data",
 };
 const TOPICS = ["order.created", "order.updated", "order.deleted", "product.created", "product.updated", "product.deleted"] as const;
