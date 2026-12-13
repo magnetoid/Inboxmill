@@ -2,7 +2,7 @@
 import { m, type T } from "@/lib/i18n/translate";
 
 export type Finding = {
-  id: "address" | "preview" | "alt" | "size" | "test" | "warmup";
+  id: "address" | "preview" | "alt" | "size" | "test" | "warmup" | "countdown";
   /** stop: it cannot be sent like this. look: it can, but the owner may want to change it. */
   level: "stop" | "look";
   n?: number;
@@ -20,6 +20,8 @@ export function findingText(t: T, f: Finding): string {
       return t("{n, plural, one {# picture has} other {# pictures have}} no description. Many people see an email without pictures first.", { n: f.n ?? 0 });
     case "size":
       return t("This email is {n, number} KB. Gmail cuts emails off at 102 KB, and the unsubscribe link with it.", { n: f.n ?? 0 });
+    case "countdown":
+      return t("A countdown in this email has ended already. People would see zeros.");
     case "test":
       return t("You have not sent a test of this email yet.");
     case "warmup":

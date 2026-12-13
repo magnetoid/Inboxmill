@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { testSends } from "@/db/schema";
 import { getBrand } from "@/lib/email/brand";
 import type { Block } from "@/lib/email/blocks";
+import { everyBlock } from "@/lib/email/tree";
 import { extractLinks } from "@/lib/email/tracking";
 import { probeUrl } from "@/lib/net/safe-post";
 import { countCampaignRecipients } from "./audience";
@@ -41,6 +42,9 @@ export async function preflight(c: Campaign): Promise<Finding[]> {
   if (bare) out.push({ id: "alt", level: "look", n: bare });
   const bytes = Math.max(...html.map((h) => Buffer.byteLength(h)));
   if (bytes > MOST_BYTES) out.push({ id: "size", level: "look", n: Math.round(bytes / 1024) });
+  // A countdown that is over by the time the email goes out.
+  const goes = Math.max(Date.now(), (c.requestedSendAt ?? c.scheduledAt)?.getTime() ?? 0);
+  if (versions.some((v) => v.mode === "blocks" && everyBlock(v.blocks).some((b) => b.type === "countdown" && b.ends === "date" && !!b.at && Date.parse(b.at) <= goes))) out.push({ id: "countdown", level: "look" });
   if (!tested.length) out.push({ id: "test", level: "look" });
   if (!c.flowId && !(await warmupToday())) {
     const people = await countCampaignRecipients(c);

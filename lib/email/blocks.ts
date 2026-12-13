@@ -57,6 +57,10 @@ const leaves = [
   z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), ...common }),
   /** The person's order: what they bought and the total. Filled in when the email is sent. */
   z.object({ id, type: z.literal("order"), pictures: z.boolean().default(true), ...common }),
+  /** Time left until a moment, a number of hours after each person's email is made, or the end of the person's own code. */
+  z
+    .object({ id, type: z.literal("countdown"), ends: z.enum(["date", "hours", "coupon"]).default("date"), at: z.iso.datetime({ offset: true }).optional(), hours: z.number().int().min(1).max(720).default(48), ...common })
+    .refine((b) => b.ends !== "date" || !!b.at, m("Choose when the countdown ends.")),
 ] as const;
 const leaf = z.discriminatedUnion("type", leaves);
 const block = z.discriminatedUnion("type", [...leaves, z.object({ id, type: z.literal("columns"), columns: z.array(z.array(leaf).max(20)).min(2).max(3), ...common })]);

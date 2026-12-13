@@ -17,7 +17,7 @@ import { normalizeEmail } from "@/lib/contacts/service";
 import { topicExists } from "@/lib/contacts/topics";
 import { isChannel, type Channel } from "./audience";
 import { normalizePhone } from "@/lib/channels/consent";
-import { textCredentials } from "@/lib/channels/settings";
+import { quietZone, textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
 import { applyMerge, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
 import { SAMPLE_ORDER } from "@/lib/email/order";
@@ -229,7 +229,7 @@ export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" 
   if (c.mode === "html") return withFooter(c.html, (await getBrand()).footer);
   const locale = opts.locale ?? (await customerLocale());
   const blocks = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder(new Date(), locale));
-  return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand(), locale });
+  return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand(), locale, base: await baseUrl(), zone: await quietZone() });
 }
 
 /** Sends one copy to `to` with sample personal fields, and one of each version of an A/B test. Only that it was sent is kept. */

@@ -7,13 +7,14 @@ import { describeFilter, type Filter } from "@/lib/contacts/filter-types";
 import type { ProductFinder, Shown, Who } from "@/lib/shop/personal";
 import { onlyTracking, SAMPLE_ORDER, type OrderShown } from "./order";
 import { isHttpUrl, type Block, type Leaf, type ProductSource } from "./blocks";
+import { everyBlock } from "./tree";
 import { m, makeT, type T } from "@/lib/i18n/translate";
 
 type Products = Extract<Leaf, { type: "products" }>;
-const every = (blocks: Block[]): Block[] => blocks.flatMap((b) => (b.type === "columns" ? [b, ...b.columns.flat()] : [b]));
+
 
 /** Whether this email differs between people in more than its words. */
-export const isPersonal = (blocks: Block[]) => every(blocks).some((b) => b.type === "products" || b.type === "order" || (b.type === "button" && onlyTracking(b.href)) || b.showTo);
+export const isPersonal = (blocks: Block[]) => everyBlock(blocks).some((b) => b.type === "products" || b.type === "order" || (b.type === "countdown" && b.ends !== "date") || (b.type === "button" && onlyTracking(b.href)) || b.showTo);
 
 export const SOURCE_WORDS: Record<ProductSource, string> = {
   cart: m("what they left in their cart"),
@@ -28,9 +29,11 @@ const ENGLISH = makeT("en", {});
 export type FilledOrder = Extract<Leaf, { type: "order" }> & { order?: OrderShown };
 /** What the preview cannot show, in words, for whoever approves the email. In English unless given the reader's `t`. */
 export function describePersonal(blocks: Block[], t: T = ENGLISH): string[] {
-  return every(blocks).flatMap((b) => [
+  return everyBlock(blocks).flatMap((b) => [
     ...(b.type === "products" ? [t("Up to {n, plural, one {# product} other {# products}}, different for each person: {source}.", { n: b.max, source: t(SOURCE_WORDS[b.source]) })] : []),
     ...(b.type === "order" ? [t("The items and the total of each person's own order.")] : []),
+    ...(b.type === "countdown" && b.ends === "hours" ? [t("A countdown of {n, plural, one {# hour} other {# hours}}, from the moment each person's email goes out.", { n: b.hours })] : []),
+    ...(b.type === "countdown" && b.ends === "coupon" ? [t("A countdown to the end of each person's own discount code.")] : []),
     ...(b.showTo ? [t("One {type} block goes only to “{name}”. {filter}.", { type: b.type, name: b.showTo.name, filter: describeFilter(b.showTo.filter, t) })] : []),
   ]);
 }
@@ -48,7 +51,10 @@ function layOut(list: Shown[], b: Products, inColumn: boolean): Block[] {
   return rows;
 }
 
-async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, products: (b: Products) => Promise<Shown[]>, order: () => Promise<OrderShown | null>): Promise<Block[]> {
+/** What countdowns count to: from `now` on, or until the person's own code ends. */
+export type Times = { now?: Date; codeEnds?: Date | null };
+
+async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, products: (b: Products) => Promise<Shown[]>, order: () => Promise<OrderShown | null>, times: Times): Promise<Block[]> {
   const list = async (from: Block[], inColumn: boolean): Promise<Block[]> => {
     const out: Block[] = [];
     for (const b of from) {
@@ -59,6 +65,10 @@ async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, pro
       else if (plain.type === "order") {
         const o = await order();
         if (o) out.push({ ...plain, order: o } as FilledOrder);
+      } else if (plain.type === "countdown") {
+        const at = plain.ends === "hours" ? new Date((times.now ?? new Date()).getTime() + plain.hours * 3600_000) : plain.ends === "coupon" ? times.codeEnds : null;
+        if (plain.ends === "date") out.push(plain);
+        else if (at) out.push({ ...plain, ends: "date", at: at.toISOString() });
       } else if (plain.type === "button" && onlyTracking(plain.href) && !(await order())?.trackingUrl) continue;
       else if (plain.type === "columns") {
         const columns: Leaf[][] = [];
@@ -75,7 +85,7 @@ async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, pro
 const matches = async (filter: Filter, contactId: string) => (await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.id, contactId), await filterToSql(filter)))).length > 0;
 
 /** The blocks as one person gets them. */
-export async function blocksFor(blocks: Block[], who: Who, finder: ProductFinder): Promise<Block[]> {
+export async function blocksFor(blocks: Block[], who: Who, finder: ProductFinder, times: Times = {}): Promise<Block[]> {
   const used = new Set<string>();
   const known = new Map<string, boolean>();
   return build(
@@ -91,6 +101,7 @@ export async function blocksFor(blocks: Block[], who: Who, finder: ProductFinder
       return found;
     },
     () => finder.order(who),
+    times,
   );
 }
 
@@ -109,8 +120,9 @@ export async function sampleBlocks(blocks: Block[], finder: ProductFinder): Prom
       return found;
     },
     async () => SAMPLE_ORDER,
+    { codeEnds: new Date(Date.now() + 3 * 86_400_000) },
   );
 }
 
 /** Every part, without the products that are only known per person. For finding the links everyone may get. */
-export const sharedBlocks = (blocks: Block[]): Promise<Block[]> => build(blocks, async () => true, async () => [], async () => null);
+export const sharedBlocks = (blocks: Block[]): Promise<Block[]> => build(blocks, async () => true, async () => [], async () => null, {});

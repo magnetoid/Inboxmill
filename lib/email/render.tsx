@@ -6,6 +6,8 @@ import type { FilledOrder } from "./personal";
 import { sanitizeBlockHtml, styleRich } from "./sanitize";
 import { SOCIAL_NAMES } from "./social-names";
 import { FONTS, resolveTheme, type Brand, type Theme, type ThemePatch } from "./theme";
+import { countdownUrl } from "@/lib/countdown/link";
+import { formatFor } from "@/lib/format";
 import type { Locale } from "@/lib/i18n/locales";
 import { m, makeT, type T } from "@/lib/i18n/translate";
 import { CATALOGS } from "@/messages";
@@ -35,8 +37,12 @@ const spacer = { s: 12, m: 24, l: 48 };
 const INSIDE = 552;
 const GAP = 12;
 
+/** Where pictures we draw are, and how the reader writes dates. */
+type Place = { base: string; zone: string; locale: Locale };
+type Shown = { b: Block; t: Theme; width: number; words: T; place: Place };
+
 /** `width` is the room this block has, in pixels. */
-function BlockView({ b, t, width, words }: { b: Block; t: Theme; width: number; words: T }) {
+function BlockView({ b, t, width, words, place }: Shown) {
   const ink = b.style?.color ?? t.ink;
   const r = t.corners === "square" ? 0 : 8;
   const align = b.style?.align;
@@ -108,6 +114,18 @@ function BlockView({ b, t, width, words }: { b: Block; t: Theme; width: number; 
         </table>
       );
     }
+    case "countdown": {
+      if (b.ends !== "date" || !b.at) return null; // made into a date before this (lib/email/personal.ts)
+      const at = new Date(b.at);
+      const when = formatFor(place.locale).dateWith(at, { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: place.zone });
+      const w = Math.min(width, 320);
+      const side = align === "left" ? {} : align === "right" ? { marginLeft: "auto" } : { margin: "0 auto" };
+      return (
+        <Section style={{ margin: "0 0 16px" }}>
+          <Img src={countdownUrl(place.base, { at, background: b.style?.background ?? t.surface, ink, locale: place.locale })} alt={words("Ends {when}", { when })} width={String(w)} style={{ width: w, maxWidth: "100%", height: "auto", display: "block", color: ink, fontSize: 15, ...side }} />
+        </Section>
+      );
+    }
     case "html":
       return <div dangerouslySetInnerHTML={{ __html: sanitizeBlockHtml(b.html) }} />;
     case "columns": {
@@ -117,7 +135,7 @@ function BlockView({ b, t, width, words }: { b: Block; t: Theme; width: number; 
           <Row>
             {b.columns.map((c, i) => (
               <Column key={i} className="im-col" style={{ width: `${(100 / n).toFixed(2)}%`, verticalAlign: "top", paddingLeft: i ? GAP : 0, paddingRight: i < n - 1 ? GAP : 0 }}>
-                {c.map((x) => <Framed key={x.id} b={x} t={t} width={Math.floor(width / n) - 2 * GAP} words={words} />)}
+                {c.map((x) => <Framed key={x.id} b={x} t={t} width={Math.floor(width / n) - 2 * GAP} words={words} place={place} />)}
               </Column>
             ))}
           </Row>
@@ -132,8 +150,8 @@ const STACK_COLUMNS = "@media (max-width:480px){.im-col{display:block!important;
 
 const PAD = { s: 8, m: 16, l: 32 };
 /** A block on its own background, when it has one. */
-function Framed({ b, t, width, words }: { b: Block; t: Theme; width: number; words: T }) {
-  const view = <BlockView b={b} t={t} width={width} words={words} />;
+function Framed({ b, t, width, words, place }: Shown) {
+  const view = <BlockView b={b} t={t} width={width} words={words} place={place} />;
   const background = b.type === "button" ? undefined : b.style?.background;
   const pad = b.style?.pad ? PAD[b.style.pad] : background ? PAD.m : 0;
   if (!background && !pad) return view;
@@ -141,11 +159,12 @@ function Framed({ b, t, width, words }: { b: Block; t: Theme; width: number; wor
 }
 
 /** Renders blocks to a complete 600px-wide HTML email. `locale`: the customer language (`await customerLocale()`, once per campaign), English when left out. */
-export async function renderBlocks(blocks: Block[], opts: { previewText?: string; styles?: ThemePatch | null; brand?: Brand; locale?: Locale }): Promise<string> {
+export async function renderBlocks(blocks: Block[], opts: { previewText?: string; styles?: ThemePatch | null; brand?: Brand; locale?: Locale; /** The workspace's address, for pictures we draw. */ base?: string; /** The shop's time zone, for dates. */ zone?: string }): Promise<string> {
   const t = resolveTheme(opts.brand?.theme, opts.styles);
   const locale = opts.locale ?? "en";
   // The few words the email itself adds (the name of a "Website" link). What the owner wrote stays as it is.
   const words = makeT(locale, locale === "en" ? {} : CATALOGS[locale]);
+  const place = { base: opts.base ?? "", zone: opts.zone ?? "UTC", locale };
   return render(
     <Html lang={locale}>
       <Head>{blocks.some((b) => b.type === "columns") ? <style>{STACK_COLUMNS}</style> : null}</Head>
@@ -153,7 +172,7 @@ export async function renderBlocks(blocks: Block[], opts: { previewText?: string
       <Body style={{ background: t.background, margin: 0, padding: "24px 0", fontFamily: FONTS[t.font] }}>
         <Container style={{ maxWidth: 600, background: t.surface, borderRadius: t.corners === "square" ? 0 : 12, padding: 24 }}>
           {opts.brand?.logo ? <Img src={opts.brand.logo} alt="" height="48" style={{ height: 48, maxWidth: "100%", margin: "0 auto 24px", display: "block" }} /> : null}
-          {blocks.map((b) => <Framed key={b.id} b={b} t={t} width={INSIDE} words={words} />)}
+          {blocks.map((b) => <Framed key={b.id} b={b} t={t} width={INSIDE} words={words} place={place} />)}
         </Container>
         {opts.brand?.footer ? <Text style={{ maxWidth: 600, margin: "16px auto 0", color: "#6b7689", fontSize: 12, lineHeight: "18px", textAlign: "center", whiteSpace: "pre-line" }}>{opts.brand.footer.split("\n").flatMap((l, i) => (i ? [<br key={i} />, l] : [l]))}</Text> : null}
       </Body>
