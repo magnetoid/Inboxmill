@@ -1,5 +1,6 @@
 "use client";
 
+import { stars } from "@/lib/reviews/types";
 import { SAMPLE_COUPON } from "@/lib/email/merge";
 import { m } from "@/lib/i18n/translate";
 import { SAMPLE_ORDER } from "@/lib/email/order";
@@ -302,6 +303,25 @@ function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b:
                 {b.pictures && <ImageIcon size={16} />} <span className="flex-1">{`${l.quantity} × ${l.name}`}</span> {l.price}
               </p>
             ))}
+          </div>
+        );
+      case "ask_review":
+        return (
+          <div className="rounded-md border border-dashed border-line p-3 font-sans">
+            <p className="text-center text-[13px] font-semibold text-ink">{t("Ask for a review")}</p>
+            <p className="mb-3 text-center text-xs text-muted">{t("Filled in for each person when the email goes out. See the preview for an example.")}</p>
+            {SAMPLE_ORDER.toReview.map((l) => (
+              <p key={l.name} className="flex items-center gap-3 border-b border-line py-2 text-[13px] text-muted">
+                {b.pictures && <ImageIcon size={16} />} <span className="flex-1">{l.name}</span> <span aria-hidden className="text-[18px] text-[#e8a317]">{stars(5)}</span>
+              </p>
+            ))}
+          </div>
+        );
+      case "reviews":
+        return (
+          <div className="rounded-md border border-dashed border-line p-3 font-sans">
+            <p className="text-center text-[13px] font-semibold text-ink">{t("Reviews")}</p>
+            <p className="text-center text-xs text-muted">{b.reviews.length ? t("{n, plural, one {# review} other {# reviews}}. See the preview for how they look.", { n: b.reviews.length }) : t("Choose the reviews to show.")}</p>
           </div>
         );
       case "coupon":

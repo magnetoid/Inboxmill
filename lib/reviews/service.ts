@@ -106,9 +106,9 @@ export async function writeReview(link: { orderId: string; contactId: string }, 
   return { ok: true, status: saved.status as ReviewStatus };
 }
 
-export type ListFilter = { status?: ReviewStatus; product?: string; minStars?: number; maxStars?: number };
+export type ListFilter = { status?: ReviewStatus; product?: string; minStars?: number; maxStars?: number; /** Only those with an answer that waits for the owner. */ suggested?: boolean };
 const matching = (f: ListFilter) =>
-  and(f.status ? eq(reviews.status, f.status) : undefined, f.product ? eq(reviews.product, f.product) : undefined, f.minStars ? gte(reviews.rating, f.minStars) : undefined, f.maxStars ? lte(reviews.rating, f.maxStars) : undefined);
+  and(f.status ? eq(reviews.status, f.status) : undefined, f.product ? eq(reviews.product, f.product) : undefined, f.minStars ? gte(reviews.rating, f.minStars) : undefined, f.maxStars ? lte(reviews.rating, f.maxStars) : undefined, f.suggested ? isNotNull(reviews.suggestedReply) : undefined);
 
 /** Newest first. */
 export async function listReviews(f: ListFilter & { limit?: number; offset?: number } = {}): Promise<Review[]> {

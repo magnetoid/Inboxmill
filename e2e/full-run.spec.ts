@@ -7,6 +7,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { startFakeSmtp } from "../tests/helpers/smtp";
 import { startFakeWoo, wooOrder, wooProduct, WOO_KEY, WOO_SECRET } from "../tests/helpers/woo";
 import { makeContactsCsv } from "../scripts/make-contacts-csv";
+import { Client as Db } from "pg";
+import sharp from "sharp";
+import { reviewUrl } from "../lib/reviews/link";
 import { E2E } from "../playwright.config";
 
 const OWNER = { name: "Test Owner", email: "owner@example.com", password: "e2e-only-password-1" };
@@ -2055,5 +2058,135 @@ test("the owner keeps a block for many emails, adds a countdown, a code and blog
     await expect(page.locator("#blog").getByText(/^Inboxmill can write a draft/)).toBeVisible();
   } finally {
     blog.close();
+  }
+});
+
+test("a customer reviews what they bought, the owner publishes and answers it, and the shop's page and an email show it", async ({ page, browser }) => {
+  const shots = process.env.E2E_SHOTS;
+  test.setTimeout(6 * 60_000);
+  // The address from their email. Asking by email is tested in tests/reviews.test.ts.
+  const sql = new Db({ connectionString: E2E.env.DATABASE_URL });
+  await sql.connect();
+  const [bought] = (await sql.query("select o.id, o.contact_id from orders o join contacts c on c.id = o.contact_id where c.email = 'visitor@example.com' and o.status = 'completed' limit 1")).rows as { id: string; contact_id: string }[];
+  await sql.end();
+  process.env.APP_SECRET = E2E.env.APP_SECRET;
+  const address = reviewUrl(E2E.env.APP_URL, bought.id, bought.contact_id);
+
+  const shop = createServer((req, res) => {
+    const rated = req.url?.startsWith("/rated");
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(
+      `<!doctype html><html><head><title>Sencha - Tea Shop</title><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [{ "@type": "Product", "@id": "https://tea.example/#sencha", sku: "tea-1", name: "Sencha", offers: { "@type": "Offer", price: "12.50" }, ...(rated ? { aggregateRating: { "@type": "AggregateRating", ratingValue: 5, reviewCount: 9 } } : {}) }] })}</script></head>` +
+        `<body style="font-family:Georgia,serif;margin:40px"><h1>Sencha</h1><div data-inboxmill-stars></div><p>A green tea.</p><h2>What people say</h2><div data-inboxmill-reviews></div><div id="other" data-inboxmill-stars data-product="tea-2"></div><script async src="${E2E.env.APP_URL}/s.js"></script></body></html>`,
+    );
+  });
+  await new Promise<void>((r) => shop.listen(0, "127.0.0.1", r));
+  const shopUrl = `http://127.0.0.1:${(shop.address() as AddressInfo).port}`;
+  try {
+    // The customer, from the fourth star in the email
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const customer = await ctx.newPage();
+    await customer.goto(`${address}x`);
+    await expect(customer.getByText("This link is no longer valid.")).toBeVisible();
+    await customer.goto(`${address}?p=1&stars=4`);
+    const tea = customer.getByRole("listitem", { name: "Sencha" });
+    await expect(tea.getByRole("radio", { name: /^4 stars/ })).toBeChecked();
+    await tea.getByLabel("In a few words").fill("Fresh and green");
+    await tea.getByLabel("What is good, and what is not?").fill("I drink it every morning. <script>alert(1)</script>");
+    const picture = await sharp({ create: { width: 800, height: 600, channels: 3, background: "#4a7c59" } }).jpeg().toBuffer();
+    await tea.locator('input[type="file"]').setInputFiles({ name: "cup.jpg", mimeType: "image/jpeg", buffer: picture });
+    await expect(tea.getByRole("button", { name: "Take this picture away" })).toBeVisible();
+    await tea.getByLabel("Name to show").fill("Ana P.");
+    if (shots) await customer.screenshot({ path: `${shots}/a5-write.png`, fullPage: true });
+    await tea.getByRole("button", { name: "Send review" }).click();
+    await expect(tea.getByText("Thank you. We have your review and will read it soon.")).toBeVisible();
+
+    // Nothing shows on the shop's page before the owner decides
+    await customer.goto(shopUrl);
+    await customer.waitForResponse((r) => r.url().includes("/api/site/reviews")).catch(() => {});
+    await expect(customer.getByText("Fresh and green")).toHaveCount(0);
+
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+    await page.getByRole("link", { name: "1 product review waits for your decision" }).click();
+    await page.waitForURL(/\/reviews$/);
+    const review = page.getByRole("listitem", { name: "Review of Sencha" });
+    await expect(review.getByText("Fresh and green")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a5-waiting.png`, fullPage: true });
+    await expect(async () => {
+      if (await review.count()) await review.getByRole("button", { name: "Publish" }).click({ timeout: 2000 });
+      await expect(page.getByText("No review is waiting for you.")).toBeVisible({ timeout: 5000 });
+    }).toPass();
+    await page.getByRole("link", { name: /^Published/ }).click();
+    await review.getByRole("button", { name: "Answer", exact: true }).click();
+    await review.getByLabel("Your answer").fill("Thank you, Ana. Try it cold too.");
+    await review.getByRole("button", { name: "Save answer" }).click();
+    await expect(review.getByText("Thank you, Ana. Try it cold too.")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a5-published.png`, fullPage: true });
+
+    // The places for the shop's page, and the settings
+    await page.getByRole("button", { name: "Show on your site" }).click();
+    const places = page.getByRole("dialog", { name: "Show on your site" });
+    await expect(places.getByLabel("The reviews themselves")).toHaveValue("<div data-inboxmill-reviews></div>");
+    if (shots) await page.screenshot({ path: `${shots}/a5-site.png` });
+    await places.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Review settings" }).click();
+    const settings = page.getByRole("dialog", { name: "Review settings" });
+    await settings.getByLabel("It is published at once").check();
+    if (shots) await page.screenshot({ path: `${shots}/a5-settings.png` });
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(settings).toHaveCount(0);
+
+    // The shop's page. A browser that has not seen it yet, as answers are kept for a minute.
+    const fresh = await browser.newContext();
+    const visitor = await fresh.newPage();
+    const errors: string[] = [];
+    visitor.on("pageerror", (e) => errors.push(e.message));
+    visitor.on("dialog", (d) => errors.push(d.message()));
+    const asked: string[] = [];
+    visitor.on("request", (r) => r.url().includes("/api/site/") && asked.push(r.url()));
+    await visitor.goto(`${shopUrl}/teas/sencha?email=someone`);
+    await expect(visitor.getByText("Fresh and green")).toBeVisible();
+    await expect(visitor.getByText("I drink it every morning. <script>alert(1)</script>")).toBeVisible();
+    await expect(visitor.getByText("Thank you, Ana. Try it cold too.")).toBeVisible();
+    await expect(visitor.getByRole("button", { name: /4\.0 \(1 review\)/ })).toBeVisible();
+    await expect(visitor.locator("#other > *")).toHaveCount(0);
+    const told = JSON.parse((await visitor.locator("script[data-inboxmill-ld]").textContent())!);
+    expect(told).toMatchObject({ "@type": "Product", "@id": "https://tea.example/#sencha", name: "Sencha", aggregateRating: { ratingValue: 4, reviewCount: 1 }, review: [{ "@type": "Review", author: { name: "Ana P." }, reviewRating: { ratingValue: 4 } }] });
+    expect(asked.some((u) => u.includes("someone"))).toBe(false);
+    expect((await fresh.cookies()).filter((c) => c.name === "im_v")).toEqual([]);
+    if (shots) await visitor.screenshot({ path: `${shots}/a5-shop.png`, fullPage: true });
+    // A page that has a rating of its own keeps only that one.
+    await visitor.goto(`${shopUrl}/rated`);
+    await expect(visitor.getByText("Fresh and green")).toBeVisible();
+    await expect(visitor.locator("script[data-inboxmill-ld]")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await fresh.close();
+    await ctx.close();
+
+    // In an email
+    await page.goto("/campaigns");
+    await page.getByRole("button", { name: "New campaign" }).first().click();
+    await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill("What people say");
+    await page.getByRole("button", { name: "Create and edit" }).click();
+    await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+    await page.getByRole("textbox", { name: "Subject", exact: true }).fill("What people say");
+    await page.getByRole("button", { name: "Next: design" }).click();
+    const add = page.getByText("Add a block", { exact: true }).locator("..");
+    await add.getByRole("button", { name: "Ask for a review", exact: true }).click();
+    await add.getByRole("button", { name: "Reviews", exact: true }).click();
+    await page.getByRole("checkbox", { name: /Fresh and green/ }).check();
+    if (shots) await page.screenshot({ path: `${shots}/a5-block.png`, fullPage: true });
+    await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    const email = page.frameLocator('iframe[title="Email preview"]');
+    await expect(email.getByText("Fresh and green")).toBeVisible();
+    await expect(email.locator('a[href*="stars=5"]').first()).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a5-email.png`, fullPage: true });
+  } finally {
+    shop.close();
   }
 });

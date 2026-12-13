@@ -26,7 +26,9 @@ exactly what they saw. Agents cannot publish, turn down or delete.
 ## Asking
 
 - Block `ask_review`: the products of the person's order that they have not reviewed, each with five stars that lead to the page.
-  Left out when there is nothing to ask. An email of a flow about an order is then not sent at all (`skipped`, with the reason).
+  Left out when there is nothing to ask. An email of a flow about an order is then not sent at all
+  (`skipped`, with the reason). A flow marked “About an order” cannot ask: that also goes to people who never agreed to advertising,
+  and asking for a review counts as advertising in many countries.
 - `{{review_url}}`: the same page as a link, for buttons and texts.
 - The ready-made flow "How do you like it?" uses the block, and sends to people only once for each order.
 - A thank-you code, if the owner turns it on: shown on the page after the first review of an order, made in the shop then, works once.
@@ -41,7 +43,8 @@ never as HTML. For Google it adds a `Product` with `aggregateRating` and `review
 
 ## In emails and filters
 
-- Block `reviews`: reviews the owner picks, copied into the email, so what was approved is what goes out.
+- Block `reviews`: reviews the owner picks, kept as their ids. Their words are read when the email is made, and only while published:
+  one that was changed, turned down or deleted since then is left out. Nobody can write a review into an email by hand.
 - "Did something" gets `review` ("wrote a review") with `rating` and `product`: "wrote a review, at least 1 time, rating at most 3".
 - Webhook event `review.written`.
 

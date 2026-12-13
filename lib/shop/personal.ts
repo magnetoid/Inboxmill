@@ -8,6 +8,8 @@ import { money } from "@/lib/money";
 import type { Locale } from "@/lib/i18n/locales";
 import { getShop } from "./connection";
 import { COUNTED } from "./link";
+import { reviewUrl } from "@/lib/reviews/link";
+import { baseUrl } from "@/lib/workspace/context";
 
 export type Shown = { id: string; externalId: string; name: string; price: string; image: string | null; url: string };
 /** Whose email it is. `entryKey` is what brought them into the flow, "" outside flows. */
@@ -163,7 +165,7 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
   }
   async function readOrder(who: Who): Promise<OrderShown | null> {
     const [kind, id, what, part] = who.entryKey.split(":");
-    const { rows } = await db.execute<{ number: string; total_cents: string; refunded_cents: string | null; currency: string; placed_at: string; items: { productId: string; name: string; quantity: number; totalCents: number }[]; tracking: { number?: string; url?: string; carrier?: string } | null }>(
+    const { rows } = await db.execute<{ id: string; status: string; number: string; total_cents: string; refunded_cents: string | null; currency: string; placed_at: string; items: { productId: string; name: string; quantity: number; totalCents: number }[]; tracking: { number?: string; url?: string; carrier?: string } | null }>(
       kind === "order" && id
         ? sql`select * from orders o where o.id = ${id}::uuid and o.contact_id = ${who.contactId}`
         : sql`select * from orders o where o.contact_id = ${who.contactId} and o.status in (${counted}) order by o.placed_at desc limit 1`,
@@ -171,10 +173,11 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
     const o = rows[0];
     if (!o) return null;
     const ids = [...new Set(o.items.map((i) => i.productId).filter(Boolean))];
-    const known = ids.length ? (await db.execute<{ external_id: string; image: string | null; url: string | null }>(sql`select p.external_id, p.image, p.url from products p where p.external_id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`)).rows : [];
+    const known = ids.length ? (await db.execute<{ external_id: string; name: string; image: string | null; url: string | null; reviewed: boolean }>(sql`select p.external_id, p.name, p.image, p.url, exists (select 1 from reviews r where r.contact_id = ${who.contactId} and r.product = p.external_id) as reviewed from products p where p.external_id in (${sql.join(ids.map((i) => sql`${i}`), sql`, `)})`)).rows : [];
     const say = (c: number) => money(c, o.currency, locale);
     // A refund flow is about the money given back this time, not all of it.
     const back = what === "refunded" ? Number(part) : Number(o.refunded_cents ?? 0);
+    const toReview = (COUNTED as readonly string[]).includes(o.status) ? ids.flatMap((i) => known.filter((p) => p.external_id === i && !p.reviewed)) : [];
     return {
       number: o.number,
       total: say(Number(o.total_cents)),
@@ -183,6 +186,8 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
       trackingNumber: o.tracking?.number ?? "",
       trackingUrl: o.tracking?.url ?? "",
       carrier: o.tracking?.carrier ?? "",
+      reviewUrl: toReview.length ? reviewUrl(await baseUrl(), o.id, who.contactId) : "",
+      toReview: toReview.map((p) => ({ product: p.external_id, name: p.name, ...(p.image ? { image: p.image } : {}) })),
       lines: o.items.map((i) => {
         const p = known.find((x) => x.external_id === i.productId);
         return { name: i.name, quantity: i.quantity, price: say(i.totalCents), ...(p?.image ? { image: p.image } : {}), ...(p?.url ? { url: p.url } : {}) };

@@ -27,9 +27,9 @@ An order confirmation or "your parcel is on its way" is something every customer
 - carry no unsubscribe link, and do not count toward the message limit;
 - still never go to an address that bounced or reported spam. SMS and WhatsApp still need that person's agreement.
 
-Such a flow cannot hold product picks or discount codes, and nobody can be held back from it. What counts as a message about an order is decided by the law in your country, so Inboxmill asks you to confirm it, and only you can tick it, not an agent.
+Such a flow cannot hold product picks, discount codes or a request for a [review](reviews.md), and nobody can be held back from it. What counts as a message about an order is decided by the law in your country, so Inboxmill asks you to confirm it, and only you can tick it, not an agent.
 
-In the email, the **Their order** block shows what was bought and the total. Personal fields: `{{order_number}}`, `{{order_total}}`, `{{order_date}}`, `{{order_refund}}`, `{{tracking_number}}`, `{{carrier}}` and `{{tracking_url}}`. A button that links to `{{tracking_url}}` is left out when the shop gave no tracking link.
+In the email, the **Their order** block shows what was bought and the total. Personal fields: `{{order_number}}`, `{{order_total}}`, `{{order_date}}`, `{{order_refund}}`, `{{tracking_number}}`, `{{carrier}}` and `{{tracking_url}}`. `{{review_url}}` is the page where they [review](reviews.md) that order. A button that links to `{{tracking_url}}` is left out when the shop gave no tracking link.
 
 ## Steps
 

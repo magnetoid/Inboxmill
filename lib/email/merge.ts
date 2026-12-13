@@ -35,11 +35,11 @@ export function applyMerge(template: string, contact: MergeContact, escape: "htm
   });
 }
 
-const OWN_TAGS = new Set(["unsubscribe_url", "coupon", "coupon_expires", "product", "product_url"]);
+const OWN_TAGS = new Set(["unsubscribe_url", "coupon", "coupon_expires", "product", "product_url", "review_url"]);
 /** Whether a text shows the product it is about. */
 export const usesProduct = (...texts: string[]) => texts.some((t) => /\{\{\s*product(_url)?\s*(\|[^}]*)?\}\}/.test(t));
-/** {{product_url}} or {{tracking_url}} as a whole link address, with or without a web address to use when there is none. */
-export const isPersonalLink = (href: string) => /^\{\{\s*(?:product|tracking)_url\s*(\|\s*https?:\/\/[^\s{}"'<>]+\s*)?\}\}$/i.test(href.trim());
+/** {{product_url}}, {{tracking_url}} or {{review_url}} as a whole link address, with or without a web address to use when there is none. */
+export const isPersonalLink = (href: string) => /^\{\{\s*(?:product|tracking|review)_url\s*(\|\s*https?:\/\/[^\s{}"'<>]+\s*)?\}\}$/i.test(href.trim());
 /** Puts the product's address in place of {{product_url}}, or the one after the bar, before links are tracked. */
 export const fillProductLink = (html: string, url: string | null | undefined) => html.replace(/\{\{\s*product_url\s*(?:\|([^}]*))?\}\}/g, (_, other?: string) => (url ? escapeHtml(url) : (other ?? "").trim()));
 export const SAMPLE_PRODUCT = { name: "Sample product", url: "https://example.com/sample-product" };

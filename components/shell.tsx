@@ -20,6 +20,7 @@ import {
   ChartNoAxesCombined,
   Sparkles,
   Settings,
+  Star,
   Search,
   LogOut,
   ChevronsUpDown,
@@ -48,6 +49,7 @@ const groups = [
     label: m("Customers"),
     items: [
       { href: "/audience", label: m("Audience"), icon: Users },
+      { href: "/reviews", label: m("Reviews"), icon: Star },
       { href: "/ads", label: m("Ad audiences"), icon: Target },
       { href: "/reports", label: m("Reports"), icon: ChartNoAxesCombined },
     ],

@@ -256,12 +256,13 @@ export function StepFields({ draft, onChange, fields, tags, ready, options, can 
           {sms
             ? t.rich("<n>{count}</n> characters. One SMS holds 160; longer texts cost more.", { count: draft.text.length, n: (c) => <span className="num">{c}</span> })
             : t.rich("<n>{count}</n> characters.", { count: draft.text.length, n: (c) => <span className="num">{c}</span> })}{" "}
-          {t("Personal fields work, for example {name}, {product} with {url} for what the flow is about, and {order} with {tracking} for their order. Messages wait between 21:00 and 08:00.", {
+          {t("Personal fields work, for example {name}, {product} with {url} for what the flow is about, {order} with {tracking} for their order, and {review} for the page to review it. Messages wait between 21:00 and 08:00.", {
             name: "{{first_name|there}}",
             product: "{{product}}",
             url: "{{product_url}}",
             order: "{{order_number}}",
             tracking: "{{tracking_url}}",
+            review: "{{review_url}}",
           })}
         </p>
         {sms && <p className="text-xs text-muted">{t("Say who you are and how to stop, for example “Reply STOP to opt out”.")}</p>}

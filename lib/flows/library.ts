@@ -12,7 +12,7 @@ import { listSites } from "@/lib/site/sites";
 import { createFlow, updateFlow, type Flow, type StepInput } from "./service";
 import { PLACEHOLDER, type Trigger, type WaitUnit } from "./types";
 
-type Mail = { subject: string; preview: string; heading: string; body: string; /** Goes under the text. */ show?: "order" | { products: "cart" | "viewed" | "for_you" | "best_sellers" | "newest" | "subject"; max: number }; button?: { label: string; to: "shop" | "parcel" } };
+type Mail = { subject: string; preview: string; heading: string; body: string; /** Goes under the text. */ show?: "order" | "ask" | { products: "cart" | "viewed" | "for_you" | "best_sellers" | "newest" | "subject"; max: number }; button?: { label: string; to: "shop" | "parcel" } };
 type Part = { mail: Mail } | { wait: number; unit: WaitUnit } | { only: Filter };
 export type ReadyFlow = {
   id: string;
@@ -96,12 +96,12 @@ export const READY_FLOWS: ReadyFlow[] = [
   {
     id: "review",
     name: m("How do you like it?"),
-    about: m("Two weeks after an order is sent, asks how it went. The answer comes to your inbox."),
+    about: m("Two weeks after an order is sent, asks for a review: five stars under each product, and a page to write on. You decide what is published."),
     needs: SHOP,
     trigger: { type: "order_shipped" },
     parts: [
       { wait: 14, unit: "days" },
-      { mail: { subject: m("How do you like it?"), preview: m("Two words are enough."), heading: m("How do you like it?"), body: m("Hi {name},\n\nYour order has been with you for a while now. How is it? Reply to this email with a word or two: what is good, and what could be better."), show: "order" } },
+      { mail: { subject: m("How do you like it?"), preview: m("Two words are enough."), heading: m("How do you like it?"), body: m("Hi {name},\n\nYour order has been with you for a while now. How is it? Click the stars to tell us, and add a word or two if you like: what is good, and what could be better."), show: "ask" } },
     ],
   },
   {
@@ -178,6 +178,7 @@ function write(mail: Mail, t: T, home: string): { subject: string; previewText: 
     { id: "text", type: "text", text: say(mail.body) },
   ];
   if (mail.show === "order") blocks.push({ id: "order", type: "order", pictures: true });
+  else if (mail.show === "ask") blocks.push({ id: "ask", type: "ask_review", pictures: true });
   else if (mail.show) blocks.push({ id: "products", type: "products", source: mail.show.products, max: mail.show.max, perRow: mail.show.max > 1 ? 2 : 1, label: t("See it") });
   if (mail.button) blocks.push({ id: "button", type: "button", label: say(mail.button.label), href: mail.button.to === "parcel" ? "{{tracking_url}}" : home });
   return { subject: say(mail.subject), previewText: say(mail.preview), blocks };
