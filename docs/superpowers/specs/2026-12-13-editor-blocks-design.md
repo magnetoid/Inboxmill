@@ -75,11 +75,11 @@ Sold-out products never show, as before.
 ## Agents
 
 `list_saved_blocks` (read), `prepare_saved_block` (draft); the block shapes in `prepare_campaign` get countdown, coupon, posts, saved and `only`.
-API: `GET /saved-blocks`.
+API: `GET` and `POST /saved-blocks`.
 
 ## Migration 0043
 
-`saved_blocks`, `coupon_codes`, `campaigns.posts`. Only adds.
+`saved_blocks`, `coupon_codes`, `campaigns.posts`, `campaigns.coupon_expires_at`. Only adds.
 
 ## Tests
 

@@ -40,7 +40,7 @@ export default async function EditCampaign({ params, searchParams }: { params: P
       resendName={c.resendOf ? ((await getCampaign(c.resendOf))?.name ?? t("a deleted campaign")) : null}
       limitHours={rules.limitHours}
       savedBlocks={savedBlocks.map(({ id, name, block, emails }) => ({ id, name, block, emails }))}
-      janus={!!janus}
+      janus={janus.hasKey}
       savedFilters={saved.map((s) => ({ id: s.id, name: s.name, filter: s.filter, count: s.count }))}
       fields={fields}
       brand={brand}

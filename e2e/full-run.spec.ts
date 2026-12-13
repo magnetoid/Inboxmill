@@ -660,6 +660,20 @@ test("the owner reads the report and talks to Janus inside the app", async ({ pa
     await expect(page.getByRole("heading", { name: "Order of 20 or more" })).toBeVisible();
     await expect(page.getByText("placed an order: at least 1 time, where total is at least 20")).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/filter-growth.png`, fullPage: true });
+
+    // Subjects for an email, from its words; choosing one fills both boxes
+    await page.goto("/campaigns");
+    await page.getByRole("button", { name: "New campaign" }).first().click();
+    await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill("Ideas wanted");
+    await page.getByRole("button", { name: "Create and edit" }).click();
+    await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+    janus.script.push({ chunks: [JSON.stringify([{ subject: "Fresh leaves, {{first_name|friend}}", preview: "Three teas from this spring" }, { subject: "Spring in a cup", preview: "Picked in April" }])] });
+    await page.getByRole("button", { name: "Suggest with Janus" }).click();
+    await expect(page.getByRole("list", { name: "Ideas from Janus" }).getByRole("button")).toHaveCount(2);
+    if (shots) await page.screenshot({ path: `${shots}/a6-ideas.png`, fullPage: true });
+    await page.getByRole("button", { name: /^Spring in a cup/ }).click();
+    await expect(page.getByRole("textbox", { name: "Subject", exact: true })).toHaveValue("Spring in a cup");
+    await expect(page.getByRole("textbox", { name: /^Preview text/ })).toHaveValue("Picked in April");
   } finally {
     await janus.close();
   }
@@ -1908,4 +1922,134 @@ test("a flow tags people, waits for a click, tests two ways and shows who waits"
   await people.getByRole("button", { name: /^Take .* out of the flow$/ }).click();
   await page.getByRole("button", { name: "Take out", exact: true }).last().click();
   await expect(people.getByText("Nobody waits here now.")).toBeVisible();
+});
+
+test("the owner keeps a block for many emails, adds a countdown, a code and blog posts, and gets a draft for a new post", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  test.setTimeout(6 * 60_000);
+  const posts = ["How we pick our tea"];
+  const blog = createServer((req, res) => {
+    if (req.url === "/feed") return void res.setHeader("content-type", "application/rss+xml").end(`<rss version="2.0"><channel><title>Tea blog</title>${posts.map((x, i) => `<item><title>${x}</title><link>https://blog.example/${posts.length - i}</link><description>Words about tea</description></item>`).join("")}</channel></rss>`);
+    res.setHeader("content-type", "text/html").end('<html><head><link rel="alternate" type="application/rss+xml" href="/feed"></head><body>Blog</body></html>');
+  });
+  await new Promise<void>((r) => blog.listen(0, "127.0.0.1", r));
+  const address = `http://127.0.0.1:${(blog.address() as AddressInfo).port}`;
+  try {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+    const start = async (name: string) => {
+      await page.goto("/campaigns");
+      await page.getByRole("button", { name: "New campaign" }).first().click();
+      await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill(name);
+      await page.getByRole("button", { name: "Create and edit" }).click();
+      await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+      await page.getByRole("textbox", { name: "Subject", exact: true }).fill(name);
+      return page.url();
+    };
+    const add = page.getByText("Add a block", { exact: true }).locator("..");
+    const saved = page.getByRole("status").filter({ hasText: /^Saved$/ });
+
+    // A text with a personal field, shown as a label and kept as it was
+    const first = await start("Tea letter one");
+    await page.getByRole("button", { name: "Next: design" }).click();
+    await add.getByRole("button", { name: "Text", exact: true }).click();
+    const words = page.getByRole("textbox", { name: "Text", exact: true });
+    await words.click();
+    await words.pressSequentially("Hi ");
+    await page.getByRole("button", { name: "Insert personal field" }).click();
+    await page.getByRole("button", { name: /^First name/ }).click();
+    await words.pressSequentially(", from the Tea Shop. {{last_name}}");
+    await expect(words.getByText("First name", { exact: true })).toBeVisible();
+    await expect(words.getByText("Last name", { exact: true })).toBeVisible();
+    await expect(words).not.toContainText("{{");
+    await words.getByText("First name", { exact: true }).click();
+    await page.getByLabel("When there is none, write").fill("tea lover");
+    if (shots) await page.screenshot({ path: `${shots}/a6-chips.png`, fullPage: true });
+
+    // Kept for other emails
+    await page.getByRole("button", { name: "Save this block" }).click();
+    await page.getByLabel("Name of the saved block").fill("Greeting");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved. Find it under “Saved blocks”.")).toBeVisible();
+    await expect(saved).toBeVisible();
+
+    // A second email with the saved block, and the new blocks
+    await start("Tea letter two");
+    await page.getByLabel("Add a discount code").check();
+    await page.getByLabel(/^A code of their own for each person/).check();
+    await page.getByLabel("Valid for").selectOption("3");
+    if (shots) await page.screenshot({ path: `${shots}/a6-coupon.png`, fullPage: true });
+    await page.getByRole("button", { name: "Next: design" }).click();
+    await page.getByRole("button", { name: "Saved blocks" }).click();
+    const dialog = page.getByRole("dialog", { name: "Saved blocks" });
+    await expect(dialog.getByText(/in 1 draft or template/)).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a6-saved.png` });
+    await dialog.getByRole("button", { name: "Use Greeting" }).click();
+    await add.getByRole("button", { name: "Discount code", exact: true }).click();
+    await add.getByRole("button", { name: "Countdown", exact: true }).click();
+    await page.getByLabel("Counts down to").selectOption("coupon");
+    await page.getByLabel("Counts down to").selectOption("hours");
+    await page.getByLabel(/^Hours/).fill("24");
+    if (shots) await page.screenshot({ path: `${shots}/a6-countdown.png`, fullPage: true });
+    await add.getByRole("button", { name: "Products for each person" }).click();
+    await page.getByLabel(/^Show/).first().selectOption("newest");
+    await page.getByLabel("Price up to").fill("50");
+    if (shots) await page.screenshot({ path: `${shots}/a6-products.png`, fullPage: true });
+    await add.getByRole("button", { name: "Blog posts", exact: true }).click();
+    await page.getByLabel("Address of your blog").fill(address);
+    await page.getByRole("button", { name: "Find the posts" }).click();
+    await expect(page.getByText("Found. The newest post: How we pick our tea")).toBeVisible();
+    await expect(page.getByLabel("Address of your blog")).toHaveValue(`${address}/feed`);
+    await expect(saved).toBeVisible();
+
+    // The preview has it all, says how big it is, and can be seen dark
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    const email = page.frameLocator('iframe[title="Email preview"]');
+    await expect(email.getByText("How we pick our tea")).toBeVisible();
+    await expect(email.getByText("SAMPLE-CODE")).toBeVisible();
+    await expect(email.getByText(/^Valid until /)).toBeVisible();
+    await expect(email.getByText(/Hi Alex, from the Tea Shop/)).toBeVisible();
+    const clock = email.locator('img[src*="/t/d/"]');
+    await expect.poll(() => clock.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(640);
+    await expect(page.getByText(/KB of the 102 KB Gmail shows/)).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a6-preview.png`, fullPage: true });
+    await page.getByRole("button", { name: "Dark", exact: true }).click();
+    await expect(page.getByText(/^About how it looks in mail apps/)).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a6-dark.png`, fullPage: true });
+    await page.getByRole("button", { name: "Back to editing" }).click();
+
+    // Change the saved block here, and the first email follows
+    await page.locator('[data-block="text"]').filter({ hasText: "Tea Shop" }).click();
+    await expect(page.getByText("Saved block: Greeting")).toBeVisible();
+    const copy = page.getByRole("textbox", { name: "Text", exact: true });
+    await copy.click();
+    await page.keyboard.press("ControlOrMeta+ArrowDown");
+    await copy.pressSequentially(" See you soon.");
+    await expect(page.getByText("This copy differs from the saved one.")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a6-differs.png`, fullPage: true });
+    await page.getByRole("button", { name: "Save to all drafts" }).click();
+    await page.getByRole("button", { name: "Save to all drafts" }).last().click();
+    await expect(page.getByText("Changed in every draft that uses it.")).toBeVisible();
+    await expect(saved).toBeVisible();
+    await page.goto(`${first}?step=design`);
+    await expect(page.locator('[data-block="text"]').getByText(/See you soon\./)).toBeVisible();
+
+    // Each new post becomes a draft; those already there do not
+    await page.goto("/settings");
+    await page.locator("#blog").getByRole("button").click();
+    const setup = page.getByRole("dialog", { name: "Drafts for new blog posts" });
+    await setup.getByLabel("Address of your blog").fill(address);
+    if (shots) await page.screenshot({ path: `${shots}/a6-blog.png` });
+    await setup.getByRole("button", { name: "Save" }).click();
+    await expect(setup).toHaveCount(0);
+    await expect(page.locator("#blog").getByText(`Each new post on ${address}/feed becomes a draft`)).toBeVisible();
+    await page.locator("#blog").getByRole("button").click();
+    await setup.getByRole("button", { name: "Turn off" }).click();
+    await expect(page.locator("#blog").getByText(/^Inboxmill can write a draft/)).toBeVisible();
+  } finally {
+    blog.close();
+  }
 });

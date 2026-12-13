@@ -6,6 +6,26 @@ Campaigns → **New campaign**. Give it a name and choose **Email**, **SMS** or 
 2. **Design** (email) or **Message** (SMS and WhatsApp): the email in the block editor or your own HTML, or the text of the message.
 3. **Review and send:** a preview, a checklist with a **Change** link back to each step, a test send, then **Send now** or **Schedule**.
 
+## The block editor
+
+Drag a block into the email, or click it to add it at the end. Some blocks do more than show words:
+
+- **Saved blocks.** Choose a block and press **Save this block**. It is then under **Saved blocks** in every email. Change a copy and press **Save to all drafts**: every draft and template that shows the old version gets the new one. A copy you changed in one email stays as it is, and so does everything sent, scheduled or waiting for approval.
+- **Countdown.** Counts to a date, to a number of hours after each person's email goes out, or to the end of their discount code. The picture is drawn when the email is opened. Some mail apps keep a picture and show an older time; with pictures off, people read when it ends.
+- **Discount code.** The code from **Setup** in a box, with when it ends.
+- **Blog posts.** Give the address of your blog. A draft shows the newest posts. When you send, schedule or an agent asks to send, the posts of that moment are kept, so what you saw is what goes out. A flow's email shows the newest posts of the day, and goes out without them when the blog does not answer.
+- **Products for each person.** The kinds that pick for you (picks, best sellers, new ones, what they looked at) can keep to one category, a price range, or what went down in price.
+
+A personal field such as `{{first_name|there}}` shows as a label, **First name**. Click it to choose what to write for someone without one.
+
+On **Setup**, **Suggest with Janus** gives up to five subjects with a preview text, from the words of the email. Janus has to be [connected](janus.md).
+
+**Preview** can show the email dark, about as mail apps that turn emails dark do it, and says how big it is: Gmail cuts emails off at 102 KB.
+
+## A draft for each new blog post
+
+Settings → **New blog posts** → **Set up**. Once an hour Inboxmill looks at your blog, and each new post becomes a draft campaign, in the template you choose. It never sends one: you read it and send it yourself.
+
 ## Test sends
 
 On **Review and send**, type where the test goes: up to 5 email addresses separated by commas (your own is filled in), or one phone number for a text. Tests use the sample name Alex and are not counted in the report.
@@ -41,9 +61,10 @@ These go through your Twilio account (Settings → **Text messages and notificat
 Setup → **Add a discount code**: a percentage or a fixed amount off the whole order, valid for 1 to 90 days. Put `{{coupon}}` in the subject, text or a block where the code should show. Tests and previews show `SAMPLE-CODE`.
 
 - The code is made in your connected shop when you send or schedule the campaign, or when you approve an agent's request: not before. For a flow email it is made when you turn the flow on, and has no end date: the flow keeps sending it for months, and each customer can still use it once. If the shop refuses, nothing is sent and you see the shop's reason.
-- Everyone gets the same code, and each customer can use it once. A code per person would mean one shop call for each recipient, and hundreds of codes left in the shop.
+- Everyone gets the same code, and each customer can use it once.
+- Tick **A code of their own for each person** to give everyone a different one. Each is made in the shop as that person's email goes out, works a single time, and its days start then. `{{coupon_expires}}` shows when it ends. Sending takes a little longer, since the shop is asked once for each person, and the codes stay in your shop. If the shop stops answering, the campaign pauses and says why.
 - WooCommerce and Shopify only for now. Shopify needs the app's `write_discounts` access scope.
-- Once made, the code does not change. Copy the campaign to use another one.
+- Once made, a shared code does not change. Copy the campaign to use another one.
 - An email that shows `{{coupon}}` without a code set is not sent.
 
 ## Export contacts
