@@ -14,6 +14,8 @@ import { approveRequest } from "@/lib/campaigns/approval";
 import { POST } from "@/app/api/mcp/route";
 import { MCP_URL } from "./helpers/mcp";
 import { stopBoss } from "@/lib/queue";
+import { emptyFilter } from "@/lib/contacts/filter";
+import { upsertSavedFilter } from "@/lib/contacts/saved-filters";
 
 const LEAK = /syntax|relation|drizzle|select |postgres|stack/i;
 const OWNER = "owner@example.com";
@@ -209,6 +211,11 @@ describe("MCP prepare tools", () => {
     expect((await call(c, "update_campaign", { id, ab_test: { subject_b: "B2", wait_hours: 6 } })).data.ab_test).toMatchObject({ subject_b: "B2", wait_hours: 6, blocks_b: [{ text: "Words of B" }] });
     expect((await call(c, "preview_campaign", { id })).data.version_b).toMatchObject({ subject: "B2", text: expect.stringContaining("Words of B") });
     expect((await call(c, "update_campaign", { id, ab_test: { subject_b: "B2", blocks_b: null } })).data.ab_test.blocks_b).toBeNull();
+    // Who sees a block of version B is checked as in version A: real ids, real names.
+    const seg = (segment: string) => ({ subject_b: "B", blocks_b: [{ type: "text", text: "Hi", showTo: { name: "Some", filter: { version: 1, match: "all", conditions: [{ type: "segment", op: "in", segment, name: "Everyone" }] } } }] });
+    const saved = await upsertSavedFilter({ name: "Only Ireland", filter: emptyFilter() });
+    expect(JSON.stringify((await call(c, "update_campaign", { id, ab_test: seg(saved) })).data.ab_test.blocks_b)).toContain("Only Ireland");
+    expect(await call(c, "update_campaign", { id, ab_test: seg("99999999-9999-4999-8999-999999999999") })).toMatchObject({ ok: false, text: expect.stringMatching(/no saved filter/i) });
   });
 
   it("pauses and cancels only where that makes sense", async () => {

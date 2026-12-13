@@ -15,7 +15,7 @@ const NOW = new Date();
 const ago = (n: number) => new Date(NOW.getTime() - n * DAY).toISOString().slice(0, 19);
 const who = async (...conditions: Condition[]) => {
   const f = parseFilter({ version: 1, match: "all", conditions });
-  return (await db.select({ email: contacts.email }).from(contacts).where(filterToSql(f)).orderBy(contacts.email)).map((r) => r.email.split("@")[0]);
+  return (await db.select({ email: contacts.email }).from(contacts).where(await filterToSql(f)).orderBy(contacts.email)).map((r) => r.email.split("@")[0]);
 };
 const words = (c: Condition) => describeFilter({ version: 1, match: "all", conditions: [c] }).replace("Subscribed people who match all of: ", "");
 let n = 0;

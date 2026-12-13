@@ -10,7 +10,7 @@ import type { Rules } from "./types";
 
 const NOT_LET_IN = m("The rules of the flow did not let them in.");
 
-export const contactMatches = async (contactId: string, filter: Filter) => (await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.id, contactId), filterToSql(filter)))).length > 0;
+export const contactMatches = async (contactId: string, filter: Filter) => (await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.id, contactId), await filterToSql(filter)))).length > 0;
 
 /** Looks at someone who just came in. False when the rules keep them out: then the run is marked, and counts for nothing. */
 export async function letIn(run: { id: string; contactId: string; entryKey: string }, rules: Rules, now: Date): Promise<boolean> {

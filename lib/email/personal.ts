@@ -72,7 +72,7 @@ async function build(blocks: Block[], shown: (b: Block) => Promise<boolean>, pro
   return list(blocks, false);
 }
 
-const matches = async (filter: Filter, contactId: string) => (await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.id, contactId), filterToSql(filter)))).length > 0;
+const matches = async (filter: Filter, contactId: string) => (await db.select({ id: contacts.id }).from(contacts).where(and(eq(contacts.id, contactId), await filterToSql(filter)))).length > 0;
 
 /** The blocks as one person gets them. */
 export async function blocksFor(blocks: Block[], who: Who, finder: ProductFinder): Promise<Block[]> {

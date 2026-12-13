@@ -1,13 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { desc } from "drizzle-orm";
-import { db } from "@/db";
-import { products } from "@/db/schema";
 import { requireUser } from "@/lib/session";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
 import { countCampaignRecipients } from "@/lib/campaigns/audience";
-import { deleteSavedFilter, upsertSavedFilter } from "@/lib/contacts/saved-filters";
+import { deleteSavedFilter, FilterError, upsertSavedFilter } from "@/lib/contacts/saved-filters";
+import { filterOptions, type FilterOptions } from "@/lib/contacts/filter-refs";
+import type { Filter } from "@/lib/contacts/filter-types";
+import { filterFromWords } from "@/lib/janus/filter";
 import {
   deleteContact,
   normalizeEmail,
@@ -79,15 +79,23 @@ export async function saveFilter(input: { id?: string; name: string; filter: unk
   } catch {
     return { error: t("This filter is not valid.") };
   }
-  const id = await upsertSavedFilter({ id: input.id, name, filter });
+  let id: string;
+  try {
+    id = await upsertSavedFilter({ id: input.id, name, filter });
+  } catch (e) {
+    if (e instanceof FilterError) return { error: t(e.message) };
+    throw e;
+  }
   revalidatePath("/audience");
   return { ok: true, id };
 }
 
-export async function removeFilter(id: string) {
+export async function removeFilter(id: string): Promise<ActionResult> {
   await requireUser("edit");
-  await deleteSavedFilter(id);
+  const [r, t] = await Promise.all([deleteSavedFilter(id), getT()]);
+  if (!r.ok) return { error: t("This filter is in use: {list}. Take it out there first.", { list: r.usedBy.map((n) => `“${n}”`).join(", ") }) };
   revalidatePath("/audience");
+  return { ok: true };
 }
 
 /** How many people a filter keeps. With a campaign's topic or channel, counted the way that campaign will send. */
@@ -98,13 +106,18 @@ export async function previewCount(filter: unknown, campaign?: { topicId?: strin
   return countRecipients(filter === null ? null : parseFilter(filter));
 }
 
-/** Products for the "bought a product" condition: the 2,000 most recently changed. */
-export async function productOptions(): Promise<{ id: string; name: string }[]> {
+/** Everything a filter can name: tags, categories, forms, the owner's own events, and the 2,000 most recently changed products. */
+export async function loadFilterOptions(): Promise<FilterOptions> {
   await requireUser("view");
-  const rows = await db.select({ id: products.externalId, name: products.name }).from(products).orderBy(desc(products.updatedAt)).limit(2000);
-  return rows.sort((a, b) => a.name.localeCompare(b.name));
+  return filterOptions({ products: 2000 });
 }
 
+/** Janus turns a description into a filter for the editor. Nothing is saved. As in the chat, only the owner and admins talk to Janus. */
+export async function describeToFilter(words: string): Promise<{ ok: true; filter: Filter } | { ok: false; error: string }> {
+  await requireUser("manage");
+  const [r, t] = await Promise.all([filterFromWords(words), getT()]);
+  return r.ok ? r : { ok: false, error: t(r.error) };
+}
 
 /** The owner states what the person agreed to. A changed number clears both first, so only what is ticked now holds. */
 export async function saveChannels(input: { id: string; phone: string; sms: boolean; whatsapp: boolean }): Promise<ActionResult> {

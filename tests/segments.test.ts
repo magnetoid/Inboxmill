@@ -15,7 +15,7 @@ import { createCampaign } from "@/lib/campaigns/service";
 const ago = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 19);
 const who = async (...conditions: Condition[]) => {
   const f = parseFilter({ version: 1, match: "all", conditions });
-  return (await db.select({ email: contacts.email }).from(contacts).where(filterToSql(f)).orderBy(contacts.email)).map((r) => r.email.split("@")[0]);
+  return (await db.select({ email: contacts.email }).from(contacts).where(await filterToSql(f)).orderBy(contacts.email)).map((r) => r.email.split("@")[0]);
 };
 const words = (c: Condition) => describeFilter({ version: 1, match: "all", conditions: [c] }).replace("Subscribed people who match all of: ", "");
 

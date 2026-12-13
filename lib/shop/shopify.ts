@@ -4,7 +4,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { cents, idOf, nameOf, quantity, secondBefore, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
+import { categoriesOf, cents, idOf, nameOf, placeOf, quantity, secondBefore, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const VERSION = () => process.env.SHOPIFY_API_VERSION || "2026-10";
@@ -99,7 +99,7 @@ function productFromGraph(n: GNode, k: ShopKeys): ShopProduct | null {
   if (!id) return null;
   const v = ((n.variants as { nodes?: GNode[] } | null)?.nodes ?? [])[0];
   const image = (n.featuredMedia as { preview?: { image?: { url?: unknown } } } | null)?.preview?.image?.url;
-  return { externalId: id, name: text(n.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: webUrl(n.onlineStoreUrl) ?? page(k, n.handle), image: webUrl(image), status: productStatus(n.status), ...(typeof n.hasOutOfStockVariants === "boolean" ? { inStock: n.tracksInventory === false || !n.hasOutOfStockVariants || Number(n.totalInventory) > 0 || v?.inventoryPolicy === "CONTINUE" } : {}) };
+  return { externalId: id, name: text(n.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: cents(v?.price), url: webUrl(n.onlineStoreUrl) ?? page(k, n.handle), image: webUrl(image), status: productStatus(n.status), categories: categoriesOf((n.collections as { nodes?: unknown } | null)?.nodes, (c) => c.title), ...(typeof n.hasOutOfStockVariants === "boolean" ? { inStock: n.tracksInventory === false || !n.hasOutOfStockVariants || Number(n.totalInventory) > 0 || v?.inventoryPolicy === "CONTINUE" } : {}) };
 }
 const GONE = new Set(["CANCELED", "CANCELLED", "LABEL_VOIDED", "FAILURE"]);
 /** Delivered means every parcel is, and nothing is left to send. */
@@ -124,8 +124,9 @@ function orderFromGraph(n: GNode): ShopOrder | null {
   }));
   const parcels = Array.isArray(n.fulfillments) ? (n.fulfillments as GNode[]) : [];
   const parcel = parcels.flatMap((p) => (Array.isArray(p.trackingInfo) ? (p.trackingInfo as GNode[]) : []))[0];
+  const to = (n.shippingAddress ?? {}) as GNode;
   // The buyer's name is left out: it would need another access scope, and a missing one fails the whole question.
-  return { externalId: id, number: text(n.name, 60) ?? id, email: normalizeEmail(String(n.email ?? "")), status: statusOf(n.displayFinancialStatus, n.cancelledAt), totalCents, currency: text(total?.currencyCode, 3)?.toUpperCase() ?? "USD", placedAt, items, stage: stageOf(n.displayFulfillmentStatus, parcels.map((p) => p.displayStatus)), refundedCents: cents(money(n.totalRefundedSet)?.amount) ?? 0, tracking: trackingOf(parcel?.number, parcel?.url, parcel?.company) };
+  return { ...placeOf({ country: to.countryCodeV2, city: to.city }), externalId: id, number: text(n.name, 60) ?? id, email: normalizeEmail(String(n.email ?? "")), status: statusOf(n.displayFinancialStatus, n.cancelledAt), totalCents, currency: text(total?.currencyCode, 3)?.toUpperCase() ?? "USD", placedAt, items, stage: stageOf(n.displayFulfillmentStatus, parcels.map((p) => p.displayStatus)), refundedCents: cents(money(n.totalRefundedSet)?.amount) ?? 0, tracking: trackingOf(parcel?.number, parcel?.url, parcel?.company) };
 }
 
 /** Webhooks carry the REST shape of an order or a product. */
@@ -153,11 +154,12 @@ function orderFromRest(r: Record<string, unknown>): ShopOrder | null {
   const parcels = Array.isArray(r.fulfillments) ? (r.fulfillments as GNode[]) : [];
   const parcel = parcels.find((p) => p.tracking_number || p.tracking_url);
   const customer = (r.customer ?? {}) as GNode;
+  const place = (a: unknown) => ({ country: (a as GNode | null)?.country_code, city: (a as GNode | null)?.city });
   const back = (Array.isArray(r.refunds) ? (r.refunds as GNode[]) : [])
     .flatMap((x) => (Array.isArray(x.transactions) ? (x.transactions as GNode[]) : []))
     .filter((x) => x.kind === "refund" && x.status === "success")
     .reduce((sum, x) => sum + (cents(x.amount) ?? 0), 0);
-  return { externalId: id, number: text(r.name, 60) ?? id, email: normalizeEmail(String(r.email ?? r.contact_email ?? "")), status: statusOf(r.financial_status, r.cancelled_at), totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "USD", placedAt, items, stage: stageOf(r.fulfillment_status, parcels.map((p) => (p.status === "cancelled" ? "CANCELED" : p.shipment_status))), refundedCents: back, tracking: parcel ? trackingOf(parcel.tracking_number, parcel.tracking_url, parcel.tracking_company) : undefined, ...nameOf(customer.first_name, customer.last_name) };
+  return { ...placeOf(place(r.shipping_address), place(r.billing_address)), externalId: id, number: text(r.name, 60) ?? id, email: normalizeEmail(String(r.email ?? r.contact_email ?? "")), status: statusOf(r.financial_status, r.cancelled_at), totalCents, currency: text(r.currency, 3)?.toUpperCase() ?? "USD", placedAt, items, stage: stageOf(r.fulfillment_status, parcels.map((p) => (p.status === "cancelled" ? "CANCELED" : p.shipment_status))), refundedCents: back, tracking: parcel ? trackingOf(parcel.tracking_number, parcel.tracking_url, parcel.tracking_company) : undefined, ...nameOf(customer.first_name, customer.last_name) };
 }
 
 const LINE = "name sku quantity product { id } originalTotalSet { shopMoney { amount } }";
@@ -186,14 +188,29 @@ async function withAllLines(k: ShopKeys, n: GNode): Promise<GNode> {
 
 const QUERIES = {
   products: `query($first: Int!, $after: String, $query: String) { products(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
-    nodes { id title handle status onlineStoreUrl updatedAt tracksInventory totalInventory hasOutOfStockVariants featuredMedia { preview { image { url } } } variants(first: 1) { nodes { price sku inventoryPolicy } } }
+    nodes { id title handle status onlineStoreUrl updatedAt collections(first: 10) { nodes { title } } tracksInventory totalInventory hasOutOfStockVariants featuredMedia { preview { image { url } } } variants(first: 1) { nodes { price sku inventoryPolicy } } }
     pageInfo { hasNextPage endCursor } } }`,
   orders: `query($first: Int!, $after: String, $query: String) { orders(first: $first, after: $after, sortKey: UPDATED_AT, query: $query) {
     nodes { id name email createdAt updatedAt displayFinancialStatus cancelledAt totalPriceSet { shopMoney { amount currencyCode } }
-      displayFulfillmentStatus totalRefundedSet { shopMoney { amount } } fulfillments(first: 5) { displayStatus trackingInfo(first: 1) { number url company } }
+      displayFulfillmentStatus totalRefundedSet { shopMoney { amount } } shippingAddress { countryCodeV2 city } fulfillments(first: 5) { displayStatus trackingInfo(first: 1) { number url company } }
       lineItems(first: 25) { nodes { ${LINE} } pageInfo { hasNextPage endCursor } } }
     pageInfo { hasNextPage endCursor } } }`,
 };
+/** Shops whose app may not read buyers' addresses: their orders are copied without. Asked again after a restart. */
+const ag = globalThis as unknown as { __inboxmillShopifyNoPlace?: Set<string> };
+const noPlace = (ag.__inboxmillShopifyNoPlace ??= new Set());
+async function listPage(k: ShopKeys, kind: "products" | "orders", variables: Record<string, unknown>): Promise<Page | undefined> {
+  const without = () => gql<Record<string, Page>>(k, QUERIES[kind].replace("shippingAddress { countryCodeV2 city } ", ""), variables);
+  if (kind === "orders" && noPlace.has(k.url)) return (await without())[kind];
+  try {
+    return (await gql<Record<string, Page>>(k, QUERIES[kind], variables))[kind];
+  } catch (e) {
+    if (kind !== "orders" || !(e instanceof ShopError) || e.message !== NO_ACCESS) throw e;
+    const page = (await without())[kind];
+    noPlace.add(k.url);
+    return page;
+  }
+}
 type Page = { nodes: GNode[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
 
 export const shopify: ShopConnector = {
@@ -214,11 +231,11 @@ export const shopify: ShopConnector = {
     // Shopify pages with cursors, not numbers: walk to the page asked for. Only many changes in one second need this.
     let after: string | null = null;
     for (let skipped = 0; skipped < offset; skipped += limit) {
-      const skip: Page = (await gql<Record<string, Page>>(k, QUERIES[kind], { first: limit, after, query }))[kind];
-      if (!skip.pageInfo.hasNextPage) return [];
+      const skip: Page | undefined = await listPage(k, kind, { first: limit, after, query });
+      if (!skip?.pageInfo.hasNextPage) return [];
       after = skip.pageInfo.endCursor;
     }
-    const p: Page | undefined = (await gql<Record<string, Page>>(k, QUERIES[kind], { first: limit, after, query }))[kind];
+    const p: Page | undefined = await listPage(k, kind, { first: limit, after, query });
     if (!p || !Array.isArray(p.nodes)) throw new ShopError(NOT_SHOPIFY);
     // One order after another: Shopify limits how fast an app may ask.
     const nodes: GNode[] = [];

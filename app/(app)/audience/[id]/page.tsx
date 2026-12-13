@@ -173,6 +173,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
         {t("Added {day}", { day: f.dateWith(c.createdAt, { day: "numeric", month: "long", year: "numeric" }) })}
         {c.source ? `. ${c.source}.` : ""}
       </p>
+      {c.engagement !== null && <p className="mt-1 text-xs text-muted">{t("Engagement score {score} of 100, from emails read, visits and orders in the last 90 days.", { score: String(c.engagement) })}</p>}
     </div>
   );
 }

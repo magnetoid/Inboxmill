@@ -33,6 +33,11 @@ const rows = async () => ({
   orders: (await db.select().from(orders)).map((o) => ({ id: o.externalId, number: o.number, email: o.email, status: o.status, total: o.totalCents, currency: o.currency, items: o.items })).sort((a, b) => a.id.localeCompare(b.id)),
 });
 
+const places = async () => ({
+  orders: (await db.select().from(orders).orderBy(orders.externalId)).map((o) => [o.country, o.city]),
+  categories: (await db.select().from(products).orderBy(products.externalId)).map((p) => p.categories),
+});
+
 describe("more shops", () => {
   const stops: (() => Promise<void>)[] = [];
   beforeEach(resetDb);
@@ -110,6 +115,21 @@ describe("more shops", () => {
       expect(await getShop()).toBeNull();
       expect(await approveRequest(r.id, { kind: "user", id: "owner" })).toMatchObject({ ok: true });
       expect(await getShop()).toMatchObject({ kind: "shopify", url: s.url });
+    });
+
+    it("brings where an order went and which collections a product is in, and does without addresses it may not read", async () => {
+      const s = await shopify({
+        products: [shopifyProduct(1, { collections: { nodes: [{ title: "Green tea" }, { title: "Gifts" }] } })],
+        orders: [shopifyOrder(1, "pat@example.com", { shippingAddress: { countryCodeV2: "IE", city: "Dublin" } }), shopifyOrder(2, "pat@example.com", { shippingAddress: null })],
+      });
+      await connectShop({ platform: "shopify", url: s.url, key: SHOPIFY_ID, secret: SHOPIFY_SECRET });
+      expect(await syncShop()).toMatchObject({ ok: true, orders: 2 });
+      expect(await places()).toEqual({ orders: [["IE", "Dublin"], [null, null]], categories: [["Green tea", "Gifts"]] });
+      s.state.denyAddresses = true;
+      s.state.orders.push(shopifyOrder(3, "pat@example.com", { updatedAt: "2026-11-25T10:00:00Z" }));
+      s.state.orders[0] = { ...s.state.orders[0], updatedAt: "2026-11-25T11:00:00Z" };
+      expect(await syncShop()).toMatchObject({ ok: true, orders: 2 });
+      expect((await places()).orders).toEqual([["IE", "Dublin"], [null, null], [null, null]]); // what is known stays
     });
 
     it("takes a webhook signed with the app's client secret, in Shopify's REST shape", async () => {
@@ -218,6 +238,18 @@ describe("more shops", () => {
   });
 
   describe("Vendure", () => {
+    it("brings where an order went and which collections a product is in", async () => {
+      const v = await startFakeVendure({
+        products: [vendureProduct(1, { collections: [{ name: "Green tea" }] })],
+        orders: [vendureOrder(1, "pat@example.com", { shippingAddress: { countryCode: null, city: null }, billingAddress: { countryCode: "gb", city: "Leeds" } })],
+      });
+      stops.push(v.stop);
+      await connectShop({ platform: "vendure", url: v.url, key: "", secret: VENDURE_KEY });
+      await syncShop();
+      expect(await places()).toEqual({ orders: [["GB", "Leeds"]], categories: [["Green tea"]] });
+      expect(v.state.queries.join()).toMatch(/collections \{ name \}[\s\S]*shippingAddress \{ countryCode city \}/);
+    });
+
     it("connects with an API key, copies products and placed orders, and skips open carts", async () => {
       const v = await startFakeVendure({
         products: [vendureProduct(1), vendureProduct(2, { enabled: false, featuredAsset: null })],
@@ -242,6 +274,17 @@ describe("more shops", () => {
   });
 
   describe("Medusa", () => {
+    it("brings where an order went, and a product's categories and collection", async () => {
+      const m = await startFakeMedusa({
+        products: [medusaProduct(1, { categories: [{ name: "Tea" }], collection: { title: "Autumn" } }), medusaProduct(2)],
+        orders: [medusaOrder(1, "pat@example.com", { shipping_address: { country_code: "de", city: "Berlin" } })],
+      });
+      stops.push(m.stop);
+      await connectShop({ platform: "medusa", url: m.url, key: "", secret: MEDUSA_KEY });
+      await syncShop();
+      expect(await places()).toEqual({ orders: [["DE", "Berlin"]], categories: [["Tea", "Autumn"], null] });
+    });
+
     it("connects with a secret key, copies products and orders, and pages through many changed in the same second", async () => {
       const same = Array.from({ length: 120 }, (_, i) => medusaOrder(i + 10, "bulk@example.com", { updated_at: "2026-11-22T10:00:00.000Z" }));
       const m = await startFakeMedusa({

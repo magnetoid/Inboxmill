@@ -59,7 +59,7 @@ Write once and post to eleven networks through Zernio. Calendar, inbox for comme
 <td valign="top">
 
 ### Audience and segments
-Contacts, tags, custom fields and CSV import. Filter on orders, money spent, products bought, site visits, email activity and predictions. Send a saved filter to Meta or Google Ads as an audience, kept in step every night.
+Contacts, tags, custom fields and CSV import. Filter on what people did and how often, orders, products and categories, country, consent, engagement and predictions, or describe who you want and let Janus fill in the filter. See how each segment grows and how customers move between groups. Send a saved filter to Meta or Google Ads as an audience, kept in step every night.
 
 </td>
 </tr>

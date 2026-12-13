@@ -6,15 +6,16 @@ import { campaigns, contacts, sends } from "@/db/schema";
 import { ownerEmail } from "@/lib/team";
 import { countRecipients } from "@/lib/contacts/filter";
 import { COMPLAINED_LOCKED, getContact, INVALID_EMAIL, normalizeEmail, setStatus, setTags, updateContactDetails, upsertContact } from "@/lib/contacts/service";
-import { upsertSavedFilter, getSavedFilter } from "@/lib/contacts/saved-filters";
+import { FilterError, getSavedFilter, runningUses, upsertSavedFilter } from "@/lib/contacts/saved-filters";
 import { ALREADY_SENT, COUPON_INVALID, COUPON_MADE, FLOW_EMAIL_OWNER_ONLY, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, FLOW_TIMING, TEXT_TIMING, RESEND_ONLY_SENT, resendDraft, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
 import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
 import { parseBlocks } from "@/lib/email/blocks";
 import { personalFields } from "@/lib/email/merge";
 import { campaignWords } from "@/lib/campaigns/approval";
+import { fingerprint } from "@/lib/approvals";
 import { idArg, tool, ToolError } from "./tool";
-import { campaignOut, contactOut, filterArg, mustGetCampaign, readFilter } from "./tools-read";
+import { campaignOut, contactOut, filterArg, mustGetCampaign, namedFilter, withNames } from "./tools-read";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
 import { countLimited, sendingRules } from "@/lib/campaigns/timing";
 import { noteAgentChange } from "@/lib/flows/service";
@@ -204,14 +205,23 @@ export const prepareTools = [
   tool({
     name: "save_filter",
     title: "Save a filter",
-    description: "Saves a filter under a name. Give id to change an existing saved filter.",
+    description: "Saves a filter under a name. Give id to change an existing saved filter; one that a live or paused flow or a scheduled campaign runs on cannot be changed, only copied under a new name.",
     access: "prepare",
     input: { id: idArg("saved filter").optional(), name: name200, filter: filterArg },
     summary: (a) => `"${a.name}"`,
     async run(a) {
-      const filter = readFilter(a.filter);
-      if (a.id && !(await getSavedFilter(a.id))) throw new ToolError("No saved filter with that id.");
-      const id = await upsertSavedFilter({ id: a.id, name: a.name, filter });
+      const filter = await namedFilter(a.filter);
+      const before = a.id ? await getSavedFilter(a.id) : null;
+      if (a.id && !before) throw new ToolError("No saved filter with that id.");
+      // Changing it would change who gets messages the owner already said yes to.
+      const running = before && fingerprint(before.filter) !== fingerprint(filter) ? await runningUses(before.id) : [];
+      if (running.length) throw new ToolError(`This filter decides who gets ${running.map((n) => `"${n}"`).join(", ")}, which the owner already turned on or scheduled. Save yours as a new filter (leave out id) and let the owner choose it.`);
+      let id: string;
+      try {
+        id = await upsertSavedFilter({ id: a.id, name: a.name, filter });
+      } catch (e) {
+        throw e instanceof FilterError ? new ToolError(e.message) : e;
+      }
       return { id, name: a.name, filter, people: await countRecipients(filter) };
     },
   }),
@@ -265,8 +275,9 @@ export const prepareTools = [
     summary: (a) => `campaign ${a.id}: ${Object.keys(a).filter((k) => k !== "id" && (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
     async run(a, key) {
       const current = await mustGetCampaign(a.id);
-      const blocks = a.blocks === undefined ? undefined : readBlocks(a.blocks);
-      const filter = a.filter === undefined ? undefined : a.filter === null ? null : readFilter(a.filter);
+      const blocks = a.blocks === undefined ? undefined : await withNames(readBlocks(a.blocks));
+      const blocksB = a.ab_test?.blocks_b == null ? null : await withNames(readBlocks(a.ab_test.blocks_b));
+      const filter = a.filter === undefined ? undefined : a.filter === null ? null : await namedFilter(a.filter);
       const c = await plain(() => updateCampaign(
           a.id,
           {
@@ -288,7 +299,7 @@ export const prepareTools = [
                 ? undefined
                 : a.ab_test === null
                   ? null
-                  : { subjectB: a.ab_test.subject_b, previewTextB: a.ab_test.preview_text_b ?? "", testPercent: a.ab_test.test_percent ?? 20, waitHours: a.ab_test.wait_hours ?? 4, metric: a.ab_test.metric ?? "opens", blocksB: a.ab_test.blocks_b === undefined ? (current.abTest?.blocksB ?? null) : a.ab_test.blocks_b === null ? null : readBlocks(a.ab_test.blocks_b) },
+                  : { subjectB: a.ab_test.subject_b, previewTextB: a.ab_test.preview_text_b ?? "", testPercent: a.ab_test.test_percent ?? 20, waitHours: a.ab_test.wait_hours ?? 4, metric: a.ab_test.metric ?? "opens", blocksB: a.ab_test.blocks_b === undefined ? (current.abTest?.blocksB ?? null) : blocksB },
           },
           { allowed: ["draft"], byAgent: true },
         )).catch((e) => {

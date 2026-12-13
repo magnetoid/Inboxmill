@@ -1,0 +1,18 @@
+/** The format of a filter, for agents and for Janus. English only: people never see it. */
+export const FILTER_HELP =
+  'A filter: { "version": 1, "match": "all" | "any", "conditions": [ ... ] }. A condition is one of the following, or another filter (at most 3 deep). ' +
+  'About the person: { "type": "tag", "op": "has" | "has_not", "tag": "vip" }, ' +
+  '{ "type": "field", "field": "country", "op": "equals" | "not_equals" | "contains", "value": "IE" }, { "type": "field", "field": "country", "op": "is_set" | "is_not_set" }, ' +
+  '{ "type": "added", "op": "within" | "before", "days": 7 }, { "type": "consent", "channel": "email" | "sms" | "whatsapp" | "push", "op": "has" | "has_not" }, ' +
+  '{ "type": "signup_form", "op": "has" | "has_not", "form"?: "<form id>" } (without form: through any form), ' +
+  '{ "type": "segment", "op": "in" | "not_in", "segment": "<saved filter id>", "name": "<its name>" } (follows that saved filter as it changes). ' +
+  'About what people did ("days" means in the last N days; left out, where marked ?, it means ever): { "type": "orders", "op": "at_least" | "at_most" | "exactly", "count": 2, "days"?: 90 }, ' +
+  '{ "type": "spent", "op": "at_least" | "at_most", "amount": 100, "days"?: 365 } and { "type": "average_order", "op": "at_least" | "at_most", "amount": 40 } in the shop\'s currency, { "type": "bought", "op": "has" | "has_not", "product": "<product id from list_products>", "days"?: 30 }, ' +
+  '{ "type": "category", "op": "has" | "has_not", "category": "Green tea", "days"?: 90 } (bought from it), { "type": "place", "part": "country" | "city", "op": "is" | "is_not", "value": "RS" } (where the latest order went; a country is two letters), ' +
+  '{ "type": "visited", "op": "has" | "has_not", "days": 30 }, { "type": "viewed_product", "op": "has" | "has_not", "text": "sencha", "days": 30 }, ' +
+  '{ "type": "email", "op": "opened" | "clicked" | "not_opened", "days": 30 }, { "type": "quiet", "op": "is" | "is_not" } (people who stopped reading; campaigns leave them out unless the filter asks for them). ' +
+  'How many times, and with which details: { "type": "did", "what": "order" | "email_sent" | "email_open" | "email_click" | "page_view" | "product_view" | "add_to_cart" | "remove_from_cart" | "checkout" | "form_submit" | "custom", "name": "<your own event, only with custom>", ' +
+  '"op": "at_least" | "at_most" | "exactly", "count": 2, "days"?: 30, "where"?: [{ "property": "price", "op": "is" | "is_not" | "contains" | "at_least" | "at_most", "value": "50" }] } with at most 3 tests, all of which must fit, and values always as text. ' +
+  "Properties: order has total, product, country, city; email_sent and email_open have campaign; email_click has campaign, link; page_view, checkout and form_submit have url, title; product_view, add_to_cart and remove_from_cart have url, title, product, price; a custom event has whatever was sent with it. Site activity and custom events are kept for 180 days. " +
+  'Worked out each night: { "type": "engagement", "op": "at_least" | "at_most", "score": 40 } (0 to 100, from emails read, visits and orders of the last 90 days), { "type": "customer_group", "group": "champions" | "loyal" | "promising" | "new" | "at_risk" | "lost" } (from how recently, how often and for how much people bought), ' +
+  '{ "type": "moved_group", "to": "at_risk", "from"?: "loyal", "days": 30 }, { "type": "churn_risk", "risk": "low" | "medium" | "high" }, { "type": "next_order", "days": 14 } (expected within, or overdue), { "type": "expected_spend", "min": 100 } (next 12 months). Only paid orders count.';

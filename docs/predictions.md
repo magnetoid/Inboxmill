@@ -4,6 +4,10 @@ Predictions are plain arithmetic on each customer's paid orders in the shop's cu
 
 In a filter you can ask for people at a given risk, people expected to order within some days, and people expected to spend at least an amount in the next 12 months.
 
+**Moves between customer groups.** Each night Inboxmill notes who moved from one customer group to another. Audience → **Customer groups** shows how many came into and left each group in the last 30 days and the biggest moves. In a filter, "Moved to a customer group" finds, for example, loyal customers who became at risk this month.
+
+**Engagement score.** A number from 0 to 100 for each contact, worked out each night from emails read, visits and orders of the last 90 days. It is on the contact's page and can be used in a filter.
+
 ---
 
 [Back to the README](../README.md)

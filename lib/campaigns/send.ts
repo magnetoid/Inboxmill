@@ -144,19 +144,20 @@ async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<{ matche
     if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
   }
   const { joins, moment } = await momentFor(timed(c), start);
+  const who = await campaignRecipientsWhere(c);
   // A text goes once to each number: the contact added first stands for everyone who shares it.
   const res = isText(c)
     ? await tx.execute(
         sql`insert into sends (campaign_id, contact_id, email, phone)
             select distinct on (${contacts.phone}) ${c.id}, ${contacts.id}, ${contacts.email}, ${contacts.phone} from ${contacts}
-            where ${campaignRecipientsWhere(c)}
+            where ${who}
             order by ${contacts.phone}, ${contacts.createdAt}, ${contacts.id}
             on conflict do nothing`,
       )
     : await tx.execute(
         sql`insert into sends (campaign_id, contact_id, email, next_attempt_at)
             select ${c.id}, ${contacts.id}, ${contacts.email}, ${moment} from ${contacts} ${joins}
-            where ${campaignRecipientsWhere(c)}
+            where ${who}
             on conflict do nothing`,
       );
   const held = await holdBack(tx, c);

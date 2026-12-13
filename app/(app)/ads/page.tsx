@@ -3,7 +3,7 @@ import { Badge, PageHeader, Panel, type Tone } from "@/components/ui";
 import { adAccount, audienceHash, listAudiences, newerFilter, SMALLEST } from "@/lib/ads/service";
 import { fingerprint } from "@/lib/approvals";
 import { isPlatform, PLATFORMS } from "@/lib/ads/types";
-import { parseFilter } from "@/lib/contacts/filter";
+import { freezeFilter, parseFrozenFilter } from "@/lib/contacts/filter";
 import { describeFilter } from "@/lib/contacts/filter-types";
 import { listSavedFilters } from "@/lib/contacts/saved-filters";
 import { requireUser } from "@/lib/session";
@@ -39,13 +39,19 @@ export default async function AdAudiences() {
   const [rows, filters, meta, google] = await Promise.all([listAudiences(), listSavedFilters(), adAccount("meta"), adAccount("google")]);
   const networks = [meta && { id: "meta", label: t(PLATFORMS.meta.label), account: meta.name }, google && { id: "google", label: PLATFORMS.google.label, account: google.name }].filter(Boolean) as { id: string; label: string; account: string }[];
   const changed = await Promise.all(rows.map(newerFilter));
+  const offered = await Promise.all(
+    filters.map(async (x) => {
+      const frozen = await freezeFilter(x.filter);
+      return { id: x.id, name: x.name, people: x.count, words: describeFilter(frozen, t), hash: fingerprint(frozen) };
+    }),
+  );
   const filterName = new Map(filters.map((x) => [x.id, x.name]));
   return (
     <>
       <PageHeader
         title={t("Ad audiences")}
         lead={t("Show ads to the people who read your emails, or leave them out. A saved filter's subscribed people are sent to your ad account as hashed emails and kept in step every night.")}
-        actions={<NewAudience networks={networks} filters={filters.map((x) => ({ id: x.id, name: x.name, people: x.count, words: describeFilter(x.filter, t), hash: fingerprint(x.filter) }))} />}
+        actions={<NewAudience networks={networks} filters={offered} />}
       />
       {!networks.length && (
         <Panel>
@@ -87,7 +93,7 @@ export default async function AdAudiences() {
             const says = networkSays(a.platform, a.remote ?? null, t, f);
             const lines: [string, string][] = [
               [t("Sent to"), t("{network}, account {account}", { network: net, account: a.platform === "google" ? a.account.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3") : a.account })],
-              [t("Who"), t("Subscribed people who match: {words}", { words: describeFilter(parseFilter(a.filter), t) })],
+              [t("Who"), t("Subscribed people who match: {words}", { words: describeFilter(parseFrozenFilter(a.filter), t) })],
               [t("From the saved filter"), a.savedFilterId ? (filterName.get(a.savedFilterId) ?? t("Deleted")) : t("Deleted")],
               ...(a.status !== "awaiting_approval"
                 ? ([

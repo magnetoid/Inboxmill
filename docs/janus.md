@@ -8,6 +8,8 @@ Janus is an AI agent you run yourself. Inboxmill has a chat page for it.
 2. In Inboxmill, open **Settings**, **Agent and API access**, and create a key with "Read and prepare". Add Inboxmill to that Janus as an MCP server: the address is `https://your-inboxmill/api/mcp`, the key goes in the `Authorization: Bearer` header.
 3. In **Settings**, **Janus**, enter where Janus runs and its API key.
 
+The **New filter** dialog under Audience also asks Janus: describe who you want and it fills in the conditions for you to check. For that it gets your sentence and the names of your tags, fields, categories, products, forms, events and saved filters, but no contacts. That conversation is separate from the chat.
+
 Then open **Janus** in the menu and write to it. Your message goes from the Inboxmill server to Janus; the Janus key never reaches the browser. What you write, and what Janus reads, goes to the model your Janus is set up with.
 
 **What Janus can do in the app.** Through the agent tools below it reads everything (contacts, campaigns, flows, forms, reports, shop numbers, predictions), writes campaigns and filters, edits contacts, and builds flows and signup forms. Two things stay with you:

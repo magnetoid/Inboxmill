@@ -622,6 +622,44 @@ test("the owner reads the report and talks to Janus inside the app", async ({ pa
 
     await page.getByRole("button", { name: "New chat" }).click();
     await expect(page.getByRole("log")).not.toContainText("reached 3 people");
+
+    // Janus fills in a filter from a sentence; the owner reads it, adds to it and saves it
+    await page.goto("/audience?tab=filters");
+    await page.getByRole("button", { name: "New filter" }).click();
+    const editor = page.getByRole("dialog", { name: "Saved filter" });
+    janus.script.push({ chunks: [JSON.stringify({ version: 1, match: "all", conditions: [{ type: "did", what: "order", op: "at_least", count: 1, where: [{ property: "total", op: "at_least", value: "20" }] }] })] });
+    await editor.getByLabel("Describe who you want").fill("People with an order of 20 or more");
+    await editor.getByRole("button", { name: "Fill in the conditions" }).click();
+    await expect(editor.getByText("Done. Check the conditions below before you save.")).toBeVisible();
+    await expect(editor.getByLabel("Condition type")).toHaveValue("did");
+    await expect(editor.getByLabel("Detail value")).toHaveValue("20");
+    await expect(editor.getByText(/^1 subscribed contact matches$/)).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/filter-from-words.png` });
+    await editor.getByPlaceholder("VIP customers in Ireland").fill("Order of 20 or more");
+    await editor.getByRole("button", { name: "Save filter" }).click();
+    await expect(editor).toHaveCount(0);
+
+    // A filter inside another one, which then cannot be deleted
+    await page.getByRole("button", { name: "New filter" }).click();
+    await editor.getByPlaceholder("VIP customers in Ireland").fill("Inside another");
+    await editor.getByRole("button", { name: "Add condition" }).click();
+    await editor.getByLabel("Condition type").selectOption("segment");
+    await editor.getByLabel("Other saved filter").selectOption({ label: "Order of 20 or more" });
+    await expect(editor.getByText(/^1 subscribed contact matches$/)).toBeVisible();
+    await editor.getByRole("button", { name: "Save filter" }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(page.getByText('are in the segment "Order of 20 or more"')).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/filters-growth.png`, fullPage: true });
+    await page.getByRole("row", { name: /^Order of 20 or more/ }).getByRole("button", { name: "Edit" }).click();
+    await editor.getByRole("button", { name: "Delete filter" }).click();
+    await expect(editor.getByRole("alert")).toContainText("Inside another");
+    await editor.getByRole("button", { name: "Close" }).click();
+
+    // One filter: what it asks, and how it grows
+    await page.getByRole("link", { name: "Order of 20 or more" }).first().click();
+    await expect(page.getByRole("heading", { name: "Order of 20 or more" })).toBeVisible();
+    await expect(page.getByText("placed an order: at least 1 time, where total is at least 20")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/filter-growth.png`, fullPage: true });
   } finally {
     await janus.close();
   }

@@ -75,8 +75,9 @@ export async function hadEmailLately(contactId: string, c: { id: string; resendO
 }
 /** Of the people a campaign would reach now, how many the message limit would leave out. */
 export async function countLimited(c: Parameters<typeof campaignRecipientsWhere>[0], hours: number): Promise<number> {
+  const who = await campaignRecipientsWhere(c);
   const r = await db.execute<{ n: number }>(
-    sql`select count(*)::int as n from ${contacts} where ${campaignRecipientsWhere(c)} and exists (
+    sql`select count(*)::int as n from ${contacts} where ${who} and exists (
           select 1 from sends s join campaigns k on k.id = s.campaign_id left join flows f on f.id = k.flow_id
           where not coalesce(f.transactional, false) and s.contact_id = ${contacts.id} and s.campaign_id is distinct from ${c.resendOf ?? null}::uuid and k.channel = 'email' and s.status in ('sent', 'handing', 'unconfirmed') and coalesce(s.sent_at, s.handed_at) > now() - make_interval(hours => ${hours}))`,
   );

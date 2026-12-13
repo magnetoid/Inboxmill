@@ -38,7 +38,22 @@ Orders Inboxmill already knew before this was added start nothing for what happe
 
 ## Segments
 
-A saved filter is a segment. Under Audience → **New filter** you can combine tags and fields with: number of orders, money spent, bought (or did not buy) a product, visited the site, viewed a product, opened or clicked an email, and added in the last days. Most take "in the last N days". Use a saved filter as a campaign's audience.
+A saved filter is a segment. Under Audience → **New filter** you combine conditions about:
+
+- **The person:** fields, tags, when they were added, which channels they agreed to, the form they signed up through, and whether they are in another saved filter.
+- **Orders:** how many, money spent, average order, a product, a category, and the country or city of the latest order.
+- **What they did:** "Did something" counts orders, emails, visits, carts, checkouts, forms and your own events, with up to three details, for example "viewed a product at least 3 times in the last 14 days, where price is at least 50". There is also an engagement score from 0 to 100.
+- **What is worked out each night:** customer groups, moves between them, and [predictions](predictions.md).
+
+Groups can be nested, each matching all or any of its conditions. Most conditions take "in the last N days"; site activity and your own events are kept for 180 days.
+
+**From a sentence.** With [Janus](janus.md) connected, describe who you want and it fills in the conditions. Nothing is saved until you save it.
+
+**Growth.** The list shows how each filter changed in 30 days, and opening one shows up to 180 days. Sizes are noted once a night and start again when you change the conditions.
+
+**A filter inside another** follows it as it changes. Inboxmill does not let you delete a filter that something still uses.
+
+Countries, cities and categories come from your shop. After updating to this version the shop is read again once to fill them in. On Shopify, countries and cities need an app that may read customer addresses; without that the rest still works.
 
 ---
 
