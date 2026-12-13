@@ -138,7 +138,9 @@ export const topicOptouts = pgTable(
 );
 
 /** An A/B test of the subject line. A goes with the campaign's own subject. */
-export type CouponSettings = { type: "percent" | "fixed"; amount: number; days: number };
+export type FeedPost = { id: string; title: string; url: string; summary: string; image?: string; at?: string };
+/** `each`: every person gets a code of their own, valid for `days` from when their email goes out. Otherwise one code for everyone. */
+export type CouponSettings = { type: "percent" | "fixed"; amount: number; days: number; each?: true };
 export type AbTest = { subjectB: string; previewTextB: string; testPercent: number; waitHours: number; metric: "opens" | "clicks"; /** The whole email of B, made of blocks. Empty: B looks like A. */ blocksB?: unknown[] | null };
 
 /** A flow sends by itself when something happens. Trigger and steps are described in lib/flows/types.ts. */
@@ -205,6 +207,8 @@ export const campaigns = pgTable("campaigns", {
   coupon: jsonb("coupon").$type<CouponSettings>(),
   couponCode: text("coupon_code"),
   couponMadeAt: ts("coupon_made_at"),
+  /** The blog posts in this email, kept when it was sent, scheduled or asked for, by the feed's address. A draft shows the newest instead. */
+  posts: jsonb("posts").$type<Record<string, FeedPost[]>>(),
   /** When each person gets it: once, zone or habit (lib/campaigns/timing-types.ts). */
   sendTime: text("send_time").notNull().default("once"),
   sendHour: integer("send_hour").notNull().default(10),
@@ -784,4 +788,22 @@ export const janusMessages = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("janus_messages_session").on(t.sessionId, t.createdAt)],
+);
+
+/** Discount codes made for one person each. The row comes first and the shop second, so a code is never made and forgotten. */
+export const couponCodes = pgTable(
+  "coupon_codes",
+  {
+    id: id(),
+    campaignId: uuid("campaign_id").notNull().references(() => campaigns.id, { onDelete: "cascade" }),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    /** The occasion, for emails a person can get more than once. The same as in sends. */
+    entryKey: text("entry_key").notNull().default(""),
+    code: text("code").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    /** When the shop said it has it. */
+    madeAt: ts("made_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("coupon_codes_person").on(t.campaignId, t.contactId, t.entryKey)],
 );
