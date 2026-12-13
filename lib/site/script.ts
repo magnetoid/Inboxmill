@@ -876,6 +876,7 @@ const BODY = String.raw`
   var wishes = {};
   var hearts = [];
   var wishCall = 0;
+  var wishLine = Promise.resolve();
   function localWishes(list) {
     if (list) return store("im_w", JSON.stringify(list));
     try {
@@ -895,12 +896,19 @@ const BODY = String.raw`
     var mine = ++wishCall;
     body.url = location.href;
     body.v = visitor() || undefined;
-    return fetch(BASE + "/wishlist", { method: "POST", body: JSON.stringify(body), mode: "cors", credentials: "omit" }).then(function (r) {
-      return r.json();
-    }).then(function (got) {
-      if (got) got.late = mine !== wishCall;
-      return got;
+    // One after the other, so the server does them in the order they were pressed.
+    var call = wishLine.then(function () {
+      return fetch(BASE + "/wishlist", { method: "POST", body: JSON.stringify(body), mode: "cors", credentials: "omit", keepalive: true });
     });
+    wishLine = call.catch(noop);
+    return call
+      .then(function (r) {
+        return r.json();
+      })
+      .then(function (got) {
+        if (got) got.late = mine !== wishCall;
+        return got;
+      });
   }
   // What was chosen before consent goes to the server once there is consent. "ask": read the list even with nothing to hand over.
   function handOver(ask) {

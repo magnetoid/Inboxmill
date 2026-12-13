@@ -145,6 +145,16 @@ describe("a code by email", () => {
     expect(await askForCode(c.email)).toEqual({ ok: true });
     expect(await db.$count(hubCodes)).toBe(3);
   });
+  it("tries again when the mail server has a bad moment, with a fresh code", async () => {
+    const c = await makeContact({ email: "ana@example.com" });
+    await smtp.stop();
+    smtp = await startFakeSmtp({ failNext: 1 });
+    await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Tea Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+    await askForCode(c.email);
+    expect(await deliverCodes()).toBe(0);
+    expect(await deliverCodes()).toBe(1);
+    expect((await useCode(c.email, lastCode())).ok).toBe(true);
+  });
   it("sends nothing while the page is off", async () => {
     await makeContact({ email: "ana@example.com" });
     await saveHubSettings({ on: false });
@@ -365,6 +375,22 @@ describe("flows from the wish list", () => {
     await removeWishes({ contactId: drops.id }, [tea.id]);
     await advanceFlows(new Date(Date.now() + 2 * DAY));
     expect((await runs()).map((r) => [r[0], r[2], r[3]]).sort()).toEqual([[buys.id, "left", "Ordered."], [drops.id, "left", "Took it off the wish list."]].sort());
+  });
+  it("one person waiting in the flow does not keep the others out, nor does one who was in it, with a rule for how often", async () => {
+    await product(1, { stock_quantity: 20 });
+    const tea = await product(1, { stock_quantity: 2 });
+    const later = new Date(Date.now() + 60_000);
+    const people = [await makeContact(), await makeContact(), await makeContact()];
+    const days = await live({ type: "wishlist", days: 3 });
+    const low = await live({ type: "wishlist_low", left: 3 });
+    for (const id of [days, low]) await db.update(flows).set({ rules: { again: { mode: "days", days: 30 } } }).where(eq(flows.id, id));
+    await wished(people[0].id, tea, ago(3 * DAY + HOUR));
+    expect(await enterTimedFlows(later)).toBe(2);
+    await wished(people[1].id, tea, ago(3 * DAY + HOUR));
+    expect(await enterTimedFlows(later)).toBe(2);
+    await db.update(flowRuns).set({ status: "done" });
+    await wished(people[2].id, tea, ago(3 * DAY + HOUR));
+    expect(await enterTimedFlows(later)).toBe(2);
   });
   it("says when something is almost sold out", async () => {
     await product(1, { stock_quantity: 20 });

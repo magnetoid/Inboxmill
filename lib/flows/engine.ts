@@ -173,13 +173,13 @@ export async function enterWinback(): Promise<number> {
 const counted = sql.join(COUNTED.map((s) => sql`${s}`), sql`, `);
 /** They bought this product since then. */
 const boughtSince = (contact: SQL, product: SQL, t: SQL) => sql`exists (select 1 from orders o, jsonb_array_elements(o.items) i where o.contact_id = ${contact} and o.status in (${counted}) and i ->> 'productId' = ${product} and o.placed_at >= ${t})`;
-/** Nobody is in the same flow twice at the same time. */
-const notWaiting = (flow: SQL, contact: SQL) => sql`not exists (select 1 from flow_runs w where w.flow_id = ${flow} and w.contact_id = ${contact} and w.status = 'waiting')`;
+/** Nobody is in the same flow twice at the same time. `contact` names a table of the query around it: no short name in here, or it would mean this one. */
+const notWaiting = (flow: SQL, contact: SQL) => sql`not exists (select 1 from flow_runs waiting where waiting.flow_id = ${flow} and waiting.contact_id = ${contact} and waiting.status = 'waiting')`;
 const LOOK_BACK_DAYS = 7;
 /** A price drop is news for this long, and a person hears about one at most this often. */
 const PRICE_NEWS_DAYS = 2;
 const PRICE_REST_DAYS = 3;
-const restedSince = (contact: SQL, at: SQL) => sql`not exists (select 1 from flow_runs r where r.flow_id = f.id and r.contact_id = ${contact} and r.entered_at > ${at} - make_interval(days => ${PRICE_REST_DAYS}))`;
+const restedSince = (contact: SQL, at: SQL) => sql`not exists (select 1 from flow_runs rested where rested.flow_id = f.id and rested.contact_id = ${contact} and rested.entered_at > ${at} - make_interval(days => ${PRICE_REST_DAYS}))`;
 
 /**
  * Every 15 minutes: abandoned carts, abandoned browsing, dates, products back in stock and price drops. Each occasion has its own entry key, so a person
