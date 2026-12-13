@@ -1,6 +1,7 @@
 "use server";
 
 import { cookies, headers } from "next/headers";
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { savePreferences } from "@/lib/contacts/topics";
 import { askForCode, useCode as checkCode } from "@/lib/hub/codes";
@@ -40,12 +41,14 @@ export async function signOutAction() {
 export async function removeWishAction(form: FormData) {
   const p = await person();
   if (p) await removeWishes({ contactId: p.contactId }, [String(form.get("product") ?? "")]);
-  redirect("/account#wishes");
+  // Not a redirect: going to the page one is on, with only a "#" added, does not draw it again.
+  revalidatePath("/account");
 }
 
 /** Keeps the ticked topics. Someone already unsubscribed is not signed back up by ticking a box. */
 export async function saveTopicsAction(form: FormData) {
   const p = await person();
   if (p?.status === "subscribed") await savePreferences(p.contactId, form.getAll("topic").map(String));
+  revalidatePath("/account");
   redirect("/account?saved=1#emails");
 }

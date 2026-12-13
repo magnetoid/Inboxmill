@@ -875,6 +875,7 @@ const BODY = String.raw`
     "button.on svg{fill:#d6336c;stroke:#d6336c}";
   var wishes = {};
   var hearts = [];
+  var wishCall = 0;
   function localWishes(list) {
     if (list) return store("im_w", JSON.stringify(list));
     try {
@@ -889,11 +890,16 @@ const BODY = String.raw`
     for (var i = 0; i < list.length; i++) wishes[list[i]] = true;
     for (var j = 0; j < hearts.length; j++) hearts[j]();
   }
+  // The list in an answer counts only if nothing was asked since: two quick presses must not undo each other.
   function callWishes(body) {
+    var mine = ++wishCall;
     body.url = location.href;
     body.v = visitor() || undefined;
     return fetch(BASE + "/wishlist", { method: "POST", body: JSON.stringify(body), mode: "cors", credentials: "omit" }).then(function (r) {
       return r.json();
+    }).then(function (got) {
+      if (got) got.late = mine !== wishCall;
+      return got;
     });
   }
   // What was chosen before consent goes to the server once there is consent. "ask": read the list even with nothing to hand over.
@@ -903,7 +909,7 @@ const BODY = String.raw`
     return callWishes({ add: held }).then(function (got) {
       if (!got || !got.items) return;
       if (held.length) localWishes([]);
-      setWishes(got.items);
+      if (!got.late) setWishes(got.items);
     });
   }
   function drawWish(spot, id) {
@@ -948,7 +954,7 @@ const BODY = String.raw`
       callWishes(on ? { add: [id] } : { remove: [id] })
         .then(function (got) {
           if (!got || !got.items) throw new Error("no");
-          setWishes(got.items);
+          if (!got.late) setWishes(got.items);
         })
         .catch(function () {
           setOne(!on);
@@ -981,7 +987,8 @@ const BODY = String.raw`
         })
           .then(function (got) {
             if (!got || !got.on) return;
-            setWishes(got.items || localWishes());
+            if (!got.items) setWishes(localWishes());
+            else if (!got.late) setWishes(got.items);
             for (var i = 0; i < some.length; i++) if (got.known[i] && some[i].spot.getAttribute("data-inboxmill-done") === some[i].key) drawWish(some[i].spot, got.known[i]);
           })
           .catch(noop);

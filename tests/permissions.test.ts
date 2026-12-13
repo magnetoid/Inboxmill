@@ -141,8 +141,8 @@ describe("every server action", () => {
         const body = part.slice(part.indexOf("{\n") + 2);
         const first = body.split("\n").map((l) => l.trim()).find((l) => l && !l.startsWith("//"));
         const ok = !!first && (/requireUser\(|needsSetup|ownerExists/.test(first) || helpers.some((h) => first.includes(`${h}(`)));
-        // The sign-in pages and a subscriber's own unsubscribe page are for people without an account.
-        if (!ok && !f.startsWith("app/(auth)/") && !f.startsWith("app/u/")) unchecked.push(`${f} ${name}`);
+        // The sign-in pages, a subscriber's own unsubscribe page and the customer page are for people without an account. The customer page has its own session (tests/hub.test.ts).
+        if (!ok && !f.startsWith("app/(auth)/") && !f.startsWith("app/u/") && f !== "app/account/actions.ts") unchecked.push(`${f} ${name}`);
       }
     }
     expect(unchecked).toEqual([]);

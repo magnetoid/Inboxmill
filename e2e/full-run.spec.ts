@@ -2305,6 +2305,7 @@ test("a customer keeps a wish list in the shop and opens their own page with a l
 
     await wishes.getByRole("button", { name: "Take Sencha off the list" }).click();
     await expect(wishes.getByText(/^Nothing here yet/)).toBeVisible();
+    if (shots) await customer.screenshot({ path: `${shots}/a9-empty.png`, fullPage: true });
     expect(await kept()).toEqual([]);
     await customer.getByRole("button", { name: "Sign out of this page" }).click();
     await expect(customer.getByRole("heading", { name: "See your orders and wish list" })).toBeVisible();
