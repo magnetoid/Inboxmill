@@ -205,7 +205,7 @@ export const prepareTools = [
   tool({
     name: "save_filter",
     title: "Save a filter",
-    description: "Saves a filter under a name. Give id to change an existing saved filter; one that a live flow or a scheduled campaign runs on cannot be changed, only copied under a new name.",
+    description: "Saves a filter under a name. Give id to change an existing saved filter; one that a live or paused flow or a scheduled campaign runs on cannot be changed, only copied under a new name.",
     access: "prepare",
     input: { id: idArg("saved filter").optional(), name: name200, filter: filterArg },
     summary: (a) => `"${a.name}"`,

@@ -9,7 +9,7 @@ const MAX_DEPTH = 3;
 /** "In the last N days": a whole number, up to ten years. */
 const daysArg = z.number().int().min(1).max(3650);
 
-const idArg = z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
+const idArg = z.string().regex(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i).toLowerCase();
 const amountArg = z.number().min(0).max(1_000_000_000_000);
 const whereSchema = z
   .object({ property: z.string().trim().min(1).max(100), op: z.enum(PROPERTY_OPS), value: z.string().trim().min(1).max(300) })

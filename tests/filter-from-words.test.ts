@@ -77,6 +77,11 @@ describe("a filter from a sentence", () => {
   });
 });
 
+it("an id in capital letters is the same id", async () => {
+  const id = await upsertSavedFilter({ name: "VIP", filter: VIP });
+  expect(F({ type: "segment", op: "in", segment: id.toUpperCase(), name: "VIP" })).toEqual(F({ type: "segment", op: "in", segment: id, name: "VIP" }));
+});
+
 describe("agents and segments", () => {
   const agent = async (access: "read" | "prepare") => connect((await createKey({ name: "A", access })).secret);
 
@@ -105,6 +110,9 @@ describe("agents and segments", () => {
     const r = await call(c, "save_filter", { id, name: "VIP", filter: wider });
     expect(r).toMatchObject({ ok: false, text: expect.stringContaining("Welcome") });
     expect((await db.select().from(savedFilters))[0].filter).toEqual(VIP);
+    // Paused is no different: the owner turns it on again without reading its filters.
+    await db.update(flows).set({ status: "paused" });
+    expect(await call(c, "save_filter", { id, name: "VIP", filter: wider })).toMatchObject({ ok: false, text: expect.stringContaining("Welcome") });
     // Only its name may change.
     expect((await call(c, "save_filter", { id, name: "Best customers", filter: VIP })).ok).toBe(true);
     await db.delete(flows);

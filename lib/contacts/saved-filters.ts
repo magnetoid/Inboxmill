@@ -49,7 +49,7 @@ export async function upsertSavedFilter(input: { id?: string; name: string; filt
   return input.id;
 }
 
-export type Use = { kind: "filter" | "campaign" | "flow"; id: string; name: string; /** It sends by itself, without the owner looking again. */ running: boolean };
+export type Use = { kind: "filter" | "campaign" | "flow"; id: string; name: string; /** The owner already turned it on or asked for it to go out: it sends without another look at who gets it. */ running: boolean };
 
 /** What names this saved filter: other filters, campaigns that did not go out yet, and flows with their emails. */
 async function usesOf(id: string): Promise<Use[]> {
@@ -68,7 +68,7 @@ async function usesOf(id: string): Promise<Use[]> {
   return [
     ...inFilters.map((f) => ({ kind: "filter" as const, ...f, running: false })),
     ...inCampaigns.map((c) => ({ kind: "campaign" as const, id: c.id, name: c.name, running: c.status !== "draft" })),
-    ...inFlows.map((f) => ({ kind: "flow" as const, id: f.id, name: f.name, running: f.status === "live" })),
+    ...inFlows.map((f) => ({ kind: "flow" as const, id: f.id, name: f.name, running: f.status !== "draft" })),
   ];
 }
 
