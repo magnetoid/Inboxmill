@@ -41,7 +41,7 @@ export async function* exportContacts(filter: Filter | null, opts: { batch?: num
         tags: sql<string>`coalesce((select string_agg(t.name, '; ' order by t.name) from contact_tags ct join tags t on t.id = ct.tag_id where ct.contact_id = "contacts"."id"), '')`,
       })
       .from(contacts)
-      .where(and(filterToSql(filter), after ? gt(contacts.id, after) : undefined))
+      .where(and(await filterToSql(filter), after ? gt(contacts.id, after) : undefined))
       .orderBy(asc(contacts.id))
       .limit(batch);
     if (!rows.length) return;

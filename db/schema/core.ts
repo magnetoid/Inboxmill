@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, date, doublePrecision, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 import { createdAt, id, ts } from "./columns";
 import { connections } from "./connections";
@@ -101,6 +101,8 @@ export const contacts = pgTable("contacts", {
   confirmNonce: text("confirm_nonce"),
   /** How many confirmation emails went out since the person last confirmed. */
   confirmSends: integer("confirm_sends").notNull().default(0),
+  /** 0 to 100: how much the person read, visited and ordered lately (lib/contacts/engagement.ts). Counted each night; empty until then. */
+  engagement: integer("engagement"),
   createdAt: createdAt(),
 });
 
@@ -284,8 +286,21 @@ export const savedFilters = pgTable("saved_filters", {
   id: id(),
   name: text("name").notNull(),
   filter: jsonb("filter").$type<unknown>().notNull(),
+  /** When the filter itself last changed. Sizes from before that are of other people. */
+  countedSince: ts("counted_since"),
   createdAt: createdAt(),
 });
+
+/** How many subscribed people a saved filter had, once a day. */
+export const segmentSizes = pgTable(
+  "segment_sizes",
+  {
+    filterId: uuid("filter_id").notNull().references(() => savedFilters.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    people: integer("people").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.filterId, t.day] })],
+);
 
 /** No longer used: mail providers are in `connections`. Dropped in a later release. */
 export const providers = pgTable(
@@ -513,6 +528,8 @@ export const products = pgTable("products", {
   status: text("status").notNull().default("publish"),
   /** Null when the shop does not say. */
   inStock: boolean("in_stock"),
+  /** Names of the shop's categories or collections it is in. Null when the shop did not say. */
+  categories: jsonb("categories").$type<string[]>(),
   /** When it last came back after being sold out. */
   restockedAt: ts("restocked_at"),
   /** The price before the last drop, and when it dropped. Emptied when the price goes up again. */
@@ -569,6 +586,9 @@ export const orders = pgTable(
     /** none, shipped or delivered. Null for an order copied before this was kept: what happened to it is not news. */
     stage: text("stage"),
     refundedCents: bigint("refunded_cents", { mode: "number" }),
+    /** Where it went: two letters, upper case. Null when the shop did not say. */
+    country: text("country"),
+    city: text("city"),
     tracking: jsonb("tracking").$type<{ number?: string; url?: string; carrier?: string }>(),
     createdAt: createdAt(),
   },
@@ -603,6 +623,21 @@ export const predictions = pgTable(
     computedAt: timestamp("computed_at", { withTimezone: true }).notNull(),
   },
   (t) => [index("predictions_risk").on(t.risk), index("predictions_group").on(t.customerGroup), index("predictions_next").on(t.nextOrderAt)],
+);
+
+/** Someone who came from one customer group into another, seen once a night. The same group on both sides: the first sight of them, no move. */
+export const groupMoves = pgTable(
+  "group_moves",
+  {
+    id: id(),
+    contactId: uuid("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+    /** Null: they were no customer before. */
+    fromGroup: text("from_group"),
+    /** Null: their orders went away. */
+    toGroup: text("to_group"),
+    at: ts("at").notNull(),
+  },
+  (t) => [index("group_moves_contact").on(t.contactId, t.at), index("group_moves_at").on(t.at)],
 );
 
 /** Small settings kept as one row each: "quiet", "vapid", "janus". Secrets inside are encrypted. */

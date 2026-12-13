@@ -1,9 +1,13 @@
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { savedFilters } from "@/db/schema";
-import { countRecipients, parseFilter, type Filter } from "./filter";
+import { campaigns, flows, savedFilters } from "@/db/schema";
+import { m } from "@/lib/i18n/translate";
+import { countRecipients, parseFilter, segmentIds, type Filter } from "./filter";
 
 export type SavedFilter = { id: string; name: string; filter: Filter };
+
+/** Something about a saved filter the owner or the agent has to change, in plain words. */
+export class FilterError extends Error {}
 
 export async function listSavedFilters(): Promise<(SavedFilter & { count: number })[]> {
   const rows = await db.select().from(savedFilters).orderBy(desc(savedFilters.createdAt));
@@ -15,15 +19,77 @@ export async function getSavedFilter(id: string): Promise<SavedFilter | null> {
   return r ? { id: r.id, name: r.name, filter: parseFilter(r.filter) } : null;
 }
 
-export async function upsertSavedFilter(input: { id?: string; name: string; filter: Filter }): Promise<string> {
-  if (input.id) {
-    await db.update(savedFilters).set({ name: input.name, filter: input.filter }).where(eq(savedFilters.id, input.id));
-    return input.id;
+/** Every saved filter this one leads to, at any distance. */
+async function leadsTo(filter: Filter): Promise<Set<string>> {
+  const all = new Map((await db.select().from(savedFilters)).map((r) => [r.id, r]));
+  const seen = new Set<string>();
+  const next = segmentIds(filter);
+  while (next.length) {
+    const id = next.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const row = all.get(id);
+    if (row) next.push(...segmentIds(parseFilter(row.filter)));
   }
-  const [r] = await db.insert(savedFilters).values({ name: input.name, filter: input.filter }).returning({ id: savedFilters.id });
-  return r.id;
+  return seen;
 }
 
-export async function deleteSavedFilter(id: string) {
+export async function upsertSavedFilter(input: { id?: string; name: string; filter: Filter }): Promise<string> {
+  if (!input.id) {
+    const [r] = await db.insert(savedFilters).values({ name: input.name, filter: input.filter, countedSince: new Date() }).returning({ id: savedFilters.id });
+    return r.id;
+  }
+  if ((await leadsTo(input.filter)).has(input.id)) throw new FilterError(m("This filter leads back to itself through a segment in it. Take that segment out."));
+  // Other conditions are other people: their number is not compared with the one from before.
+  const changed = sql`case when ${savedFilters.filter} = ${JSON.stringify(input.filter)}::jsonb then ${savedFilters.countedSince} else now() end`;
+  await db.update(savedFilters).set({ name: input.name, filter: input.filter, countedSince: changed }).where(eq(savedFilters.id, input.id));
+  return input.id;
+}
+
+export type Use = { kind: "filter" | "campaign" | "flow"; id: string; name: string; /** It sends by itself, without the owner looking again. */ running: boolean };
+
+/** What names this saved filter: other filters, campaigns that did not go out yet, and flows with their emails. */
+async function usesOf(id: string): Promise<Use[]> {
+  const has = (column: unknown) => sql`${column}::text like ${`%${id}%`}`;
+  const [inFilters, inCampaigns, inFlows] = await Promise.all([
+    db.select({ id: savedFilters.id, name: savedFilters.name }).from(savedFilters).where(sql`${ne(savedFilters.id, id)} and ${has(savedFilters.filter)}`),
+    db
+      .select({ id: campaigns.id, name: campaigns.name, status: campaigns.status })
+      .from(campaigns)
+      .where(sql`${campaigns.flowId} is null and ${campaigns.status} not in ('sent', 'cancelled') and (${has(campaigns.filter)} or ${has(campaigns.blocks)} or ${has(campaigns.abTest)})`),
+    db
+      .select({ id: flows.id, name: flows.name, status: flows.status })
+      .from(flows)
+      .where(sql`${has(flows.steps)} or ${has(flows.rules)} or exists (select 1 from ${campaigns} where ${campaigns.flowId} = ${flows.id} and ${has(campaigns.blocks)})`),
+  ]);
+  return [
+    ...inFilters.map((f) => ({ kind: "filter" as const, ...f, running: false })),
+    ...inCampaigns.map((c) => ({ kind: "campaign" as const, id: c.id, name: c.name, running: c.status !== "draft" })),
+    ...inFlows.map((f) => ({ kind: "flow" as const, id: f.id, name: f.name, running: f.status !== "draft" })),
+  ];
+}
+
+/** The flows and campaigns already under way that this filter reaches, also through other filters. */
+export async function runningUses(id: string): Promise<string[]> {
+  const out = new Set<string>();
+  const seen = new Set<string>();
+  const next = [id];
+  while (next.length) {
+    const at = next.pop()!;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    for (const u of await usesOf(at)) {
+      if (u.kind === "filter") next.push(u.id);
+      else if (u.running) out.add(u.name);
+    }
+  }
+  return [...out];
+}
+
+/** Not while something uses it: whatever asks for a filter that is gone reaches nobody. */
+export async function deleteSavedFilter(id: string): Promise<{ ok: true } | { ok: false; usedBy: string[] }> {
+  const uses = await usesOf(id);
+  if (uses.length) return { ok: false, usedBy: uses.map((u) => u.name) };
   await db.delete(savedFilters).where(eq(savedFilters.id, id));
+  return { ok: true };
 }

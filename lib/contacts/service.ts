@@ -181,7 +181,7 @@ export async function listContacts(opts: { search?: string; filter?: Filter | nu
     const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
     conds.push(or(ilike(contacts.email, like), ilike(contacts.firstName, like), ilike(contacts.lastName, like))!);
   }
-  if (opts.filter) conds.push(filterToSql(opts.filter));
+  if (opts.filter) conds.push(await filterToSql(opts.filter));
   if (opts.where) conds.push(opts.where);
   const where = conds.length ? and(...conds) : undefined;
 

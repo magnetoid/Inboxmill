@@ -1,6 +1,10 @@
 // Filter types, safe to import in browser code (no database imports).
 import { GROUP_LABEL, type CustomerGroup } from "@/lib/predictions/groups";
 import { makeT, type T } from "@/lib/i18n/translate";
+import { PROPERTY_LABEL, THINGS, type PropertyOp, type Thing } from "./things";
+
+/** One test of a property of what happened. Numbers are written as text, as typed. */
+export type Where = { property: string; op: PropertyOp; value: string };
 
 export type Condition =
   | { type: "field"; field: string; op: "equals" | "not_equals" | "contains"; value: string }
@@ -25,14 +29,57 @@ export type Condition =
   /** The next order is expected within `days` from now. Overdue counts. */
   | { type: "next_order"; days: number }
   /** Expected spend in the next 12 months, in the shop's currency. */
-  | { type: "expected_spend"; min: number };
+  | { type: "expected_spend"; min: number }
+  /** Did something so many times, ever or in the last `days`. `name` is the owner's own event, for "custom" only. All of `where` must fit. */
+  | { type: "did"; what: Thing; name?: string; op: "at_least" | "at_most" | "exactly"; count: number; days?: number; where?: Where[] }
+  /** Where the latest order with an address went. A country is two letters. */
+  | { type: "place"; part: "country" | "city"; op: "is" | "is_not"; value: string }
+  | { type: "consent"; channel: "email" | "sms" | "whatsapp" | "push"; op: "has" | "has_not" }
+  /** Without `form`: through any form. */
+  | { type: "signup_form"; op: "has" | "has_not"; form?: string; name?: string }
+  /** By the name the category has in the shop. */
+  | { type: "category"; op: "has" | "has_not"; category: string; days?: number }
+  /** Only people who ordered have one. */
+  | { type: "average_order"; op: "at_least" | "at_most"; amount: number }
+  /**
+   * In another saved filter, as that filter is now. `name` is only there so it reads well.
+   * `filter` is never saved by people or agents: it is what was looked up, or what an approved ad audience froze. Null: it is gone.
+   */
+  | { type: "segment"; op: "in" | "not_in"; segment: string; name: string; filter?: Filter | null }
+  /** 0 to 100, counted each night. Nobody fits before the first count. */
+  | { type: "engagement"; op: "at_least" | "at_most"; score: number }
+  | { type: "moved_group"; to: CustomerGroup; from?: CustomerGroup; days: number };
 export type Filter = { version: 1; match: "all" | "any"; conditions: (Condition | Filter)[] };
 
-const isGroup = (c: Condition | Filter): c is Filter => "conditions" in c;
+export const isGroup = (c: Condition | Filter): c is Filter => "conditions" in c;
 /** English when no `t` is given: agents read these too. */
 const EN = makeT("en", {});
 /** `days` 0 means ever. Numbers go in as written, so 1000 stays 1000. */
 const lately = (days?: number) => ({ days: days ?? 0, d: String(days ?? 0) });
+/** A country's name in the reader's language, from its two letters. */
+export function countryName(code: string, locale: string): string {
+  try {
+    return new Intl.DisplayNames([locale === "sr" ? "sr-Latn" : locale], { type: "region" }).of(code.toUpperCase()) ?? code;
+  } catch {
+    return code;
+  }
+}
+function whereInWords(w: Where, t: T): string {
+  const v = { property: PROPERTY_LABEL[w.property] ? t(PROPERTY_LABEL[w.property]) : w.property, value: w.value };
+  switch (w.op) {
+    case "is":
+      return t('{property} is "{value}"', v);
+    case "is_not":
+      return t('{property} is not "{value}"', v);
+    case "contains":
+      return t('{property} contains "{value}"', v);
+    case "at_least":
+      return t("{property} is at least {value}", v);
+    case "at_most":
+      return t("{property} is at most {value}", v);
+  }
+}
+
 function conditionInWords(c: Condition | Filter, t: T): string {
   if (isGroup(c)) {
     const list = c.conditions.map((x) => conditionInWords(x, t)).join("; ");
@@ -83,6 +130,45 @@ function conditionInWords(c: Condition | Filter, t: T): string {
       return t("are expected to spend at least {min} in the next 12 months", { min: String(c.min) });
     case "quiet":
       return c.op === "is" ? t("stopped reading your emails") : t("have not stopped reading your emails");
+    case "did": {
+      const what = c.what === "custom" ? t('did "{name}"', { name: c.name ?? "" }) : t(THINGS[c.what].label);
+      const where = c.where?.length ? t(", where {list}", { list: c.where.map((w) => whereInWords(w, t)).join(t(" and ")) }) : "";
+      return c.count === 0
+        ? t("{what}: never{days, plural, =0 {} one { in the last {d} day} other { in the last {d} days}}{where}", { what, where, ...lately(c.days) })
+        : t("{what}: {op, select, at_least {at least} at_most {at most} other {exactly}} {count, plural, one {{n} time} other {{n} times}}{days, plural, =0 {} one { in the last {d} day} other { in the last {d} days}}{where}", {
+            what,
+            where,
+            op: c.op,
+            count: c.count,
+            n: String(c.count),
+            ...lately(c.days),
+          });
+    }
+    case "place": {
+      const place = c.part === "country" ? countryName(c.value, t.locale) : c.value;
+      return c.op === "is" ? t("last ordered to {place}", { place }) : t("did not last order to {place}", { place });
+    }
+    case "consent": {
+      const v = { channel: c.channel };
+      return c.op === "has" ? t("agreed to {channel, select, email {email} sms {SMS} whatsapp {WhatsApp} other {notifications}}", v) : t("did not agree to {channel, select, email {email} sms {SMS} whatsapp {WhatsApp} other {notifications}}", v);
+    }
+    case "signup_form":
+      if (!c.form) return c.op === "has" ? t("signed up through a form") : t("did not sign up through a form");
+      return c.op === "has" ? t('signed up through the form "{name}"', { name: c.name ?? c.form }) : t('did not sign up through the form "{name}"', { name: c.name ?? c.form });
+    case "category":
+      return c.op === "has"
+        ? t('bought something from "{category}"{days, plural, =0 {} one { in the last {d} day} other { in the last {d} days}}', { category: c.category, ...lately(c.days) })
+        : t('bought nothing from "{category}"{days, plural, =0 {} one { in the last {d} day} other { in the last {d} days}}', { category: c.category, ...lately(c.days) });
+    case "average_order":
+      return t("spent {op, select, at_least {at least} other {at most}} {amount} per order on average", { op: c.op, amount: String(c.amount) });
+    case "segment":
+      return c.op === "in" ? t('are in the segment "{name}"', { name: c.name }) : t('are not in the segment "{name}"', { name: c.name });
+    case "engagement":
+      return t("have an engagement score of {op, select, at_least {at least} other {at most}} {score}", { op: c.op, score: String(c.score) });
+    case "moved_group":
+      return c.from
+        ? t('came into the customer group "{to}" from "{from}"{days, plural, =0 {} one { in the last {d} day} other { in the last {d} days}}', { to: t(GROUP_LABEL[c.to]), from: t(GROUP_LABEL[c.from]), ...lately(c.days) })
+        : t('came into the customer group "{to}"{days, plural, =0 {} one { in the last {d} day} other { in the last {d} days}}', { to: t(GROUP_LABEL[c.to]), ...lately(c.days) });
     case "added":
       return c.op === "within"
         ? t("was added{days, plural, =0 {} one { in the last {d} day} other { in the last {d} days}}", lately(c.days))

@@ -9,7 +9,7 @@ export const isPlatform = (v: unknown): v is ShopPlatform => typeof v === "strin
 /** What the owner pasted. `key` is the WooCommerce consumer key or the Shopify client ID; the others have none. */
 export type ShopKeys = { url: string; key: string; secret: string; storefront?: string };
 
-export type ShopProduct = { externalId: string; name: string; sku: string | null; priceCents: number | null; url: string | null; image: string | null; status: string; /** Left out when the shop does not say. */ inStock?: boolean };
+export type ShopProduct = { externalId: string; name: string; sku: string | null; priceCents: number | null; url: string | null; image: string | null; status: string; /** Left out when the shop does not say. */ inStock?: boolean; /** Names of the categories or collections it is in. Left out when the shop does not say. */ categories?: string[] };
 /**
  * Statuses are WooCommerce's words, whatever the shop: "processing" and "completed" are paid for and count,
  * "pending", "on-hold", "cancelled", "refunded", "failed" do not, and "trash" removes the order.
@@ -28,6 +28,9 @@ export type ShopOrder = {
   /** Money given back so far. */
   refundedCents?: number;
   tracking?: Tracking;
+  /** Where it went. Left out when the shop does not say. */
+  country?: string;
+  city?: string;
   firstName?: string;
   lastName?: string;
 };
@@ -45,6 +48,23 @@ export function trackingOf(number: unknown, url: unknown, carrier: unknown): Tra
   return n || u ? t : undefined;
 }
 export const nameOf = (first: unknown, last: unknown) => ({ ...(text(first, 200) ? { firstName: text(first, 200)! } : {}), ...(text(last, 200) ? { lastName: text(last, 200)! } : {}) });
+
+/** Country (two letters) and city of the first of these addresses that names a country. */
+export function placeOf(...addresses: { country?: unknown; city?: unknown }[]): { country?: string; city?: string } {
+  for (const a of addresses) {
+    const country = typeof a.country === "string" && /^[a-z]{2}$/i.test(a.country.trim()) ? a.country.trim().toUpperCase() : null;
+    const city = text(a.city, 100);
+    if (country) return { country, ...(city ? { city } : {}) };
+  }
+  return {};
+}
+const ENTITY: Record<string, string> = { "&amp;": "&", "&#038;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#039;": "'", "&#8217;": "’", "&#8211;": "–" };
+/** Category names without doubles, as people read them (WordPress writes "Tea &amp; cakes"). Undefined when the shop said nothing. */
+export function categoriesOf(list: unknown, name: (x: Record<string, unknown>) => unknown = (x) => x.name): string[] | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const names = list.map((x) => (x && typeof x === "object" ? text(name(x as Record<string, unknown>), 200) : null)).filter((x): x is string => !!x);
+  return [...new Set(names.map((n) => n.replace(/&(amp|lt|gt|quot|#038|#039|#8217|#8211);/g, (e) => ENTITY[e])))].slice(0, 50);
+}
 
 export type Kind = "products" | "orders";
 /** One row of a page: null when it is not something to keep (an open cart), but its change time still moves the copy on. */

@@ -2,7 +2,7 @@
 // Vendure has no webhooks for this, so changes arrive with the regular copy.
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { cents, idOf, nameOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { categoriesOf, cents, idOf, nameOf, placeOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const REFUSED = m("Vendure refused this API key. Check the key, and that the Vendure server allows API keys (Vendure 3.6 or newer).");
@@ -49,8 +49,10 @@ function productOf(r: Row, k: ShopKeys): ShopProduct | null {
     url: productPage(k.storefront, r.slug),
     image: webUrl((r.featuredAsset as { preview?: unknown } | null)?.preview),
     status: r.enabled === false ? "draft" : "publish",
+    categories: categoriesOf(r.collections),
   };
 }
+const address = (a: unknown) => ({ country: (a as Row | null)?.countryCode, city: (a as Row | null)?.city });
 function orderOf(r: Row): ShopOrder | null {
   const id = idOf(r.id);
   const state = String(r.state ?? "");
@@ -79,13 +81,14 @@ function orderOf(r: Row): ShopOrder | null {
     stage: state === "Delivered" ? "delivered" : ["Shipped", "PartiallyShipped", "PartiallyDelivered"].includes(state) ? "shipped" : "none",
     refundedCents: back,
     tracking: parcel ? trackingOf(parcel.trackingCode, null, parcel.method) : undefined,
+    ...placeOf(address(r.shippingAddress), address(r.billingAddress)),
     ...nameOf(customer.firstName, customer.lastName),
   };
 }
 
 const QUERIES = {
-  products: `query($options: ProductListOptions) { products(options: $options) { items { id name slug enabled updatedAt featuredAsset { preview } variants { sku priceWithTax } } } }`,
-  orders: `query($options: OrderListOptions) { orders(options: $options) { items { id code state orderPlacedAt createdAt updatedAt totalWithTax currencyCode customer { emailAddress firstName lastName }
+  products: `query($options: ProductListOptions) { products(options: $options) { items { id name slug enabled updatedAt featuredAsset { preview } collections { name } variants { sku priceWithTax } } } }`,
+  orders: `query($options: OrderListOptions) { orders(options: $options) { items { id code state orderPlacedAt createdAt updatedAt totalWithTax currencyCode customer { emailAddress firstName lastName } shippingAddress { countryCode city } billingAddress { countryCode city }
     fulfillments { state method trackingCode } payments { refunds { total state } }
     lines { quantity linePriceWithTax productVariant { sku name product { id } } } } } }`,
 };

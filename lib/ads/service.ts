@@ -8,7 +8,7 @@ import { approve, decline, fingerprint, openApproval, requestApproval } from "@/
 import { recordAudit, type Actor } from "@/lib/audit";
 import { ServiceError } from "@/lib/connectors/http";
 import { getConnection, secretOf } from "@/lib/connectors/store";
-import { countRecipients, parseFilter, recipientsWhere } from "@/lib/contacts/filter";
+import { countRecipients, freezeFilter, parseFrozenFilter, recipientsWhere } from "@/lib/contacts/filter";
 import { getSavedFilter } from "@/lib/contacts/saved-filters";
 import { enqueue, JOBS } from "@/lib/queue";
 import { googleClient } from "./google";
@@ -54,6 +54,12 @@ export const audienceInput = z.object({
   confirmed: z.boolean().optional(),
 });
 
+/** The saved filter with the segments it leads to written in: an audience sends who was approved, whatever happens to those later. */
+async function frozenFilter(id: string) {
+  const saved = await getSavedFilter(id);
+  return saved && { ...saved, filter: await freezeFilter(saved.filter) };
+}
+
 const FILTER_CHANGED = m("The saved filter changed after you opened this. Look at it again.");
 export const MUST_CONFIRM = m("Confirm that these people agreed to ads from you and that you accept Google's Customer Match terms.");
 
@@ -66,7 +72,7 @@ export async function createAudience(raw: z.input<typeof audienceInput>, actor: 
   const i = parsed.data;
   const acc = await adAccount(i.platform);
   if (!acc) return { ok: false, error: i.platform === "meta" ? m("Connect Meta (Facebook and Instagram) in Settings first.") : m("Connect Google Ads in Settings first.") };
-  const saved = await getSavedFilter(i.savedFilterId);
+  const saved = await frozenFilter(i.savedFilterId);
   if (!saved) return { ok: false, error: m("That saved filter is gone.") };
   const values = { platform: i.platform, name: i.name, savedFilterId: saved.id, filter: saved.filter, account: acc.account };
   if (!keyId) {
@@ -142,7 +148,7 @@ export async function setPaused(id: string, paused: boolean, actor: Actor): Prom
 export async function takeSavedFilter(id: string, seenFilter: string, actor: Actor): Promise<R> {
   const a = await getAudience(id);
   if (!a || (a.status !== "active" && a.status !== "paused")) return { ok: false, error: m("This audience cannot change now.") };
-  const saved = a.savedFilterId ? await getSavedFilter(a.savedFilterId) : null;
+  const saved = a.savedFilterId ? await frozenFilter(a.savedFilterId) : null;
   if (!saved) return { ok: false, error: m("Its saved filter was deleted.") };
   if (seenFilter !== fingerprint(saved.filter)) return { ok: false, error: FILTER_CHANGED };
   const rows = await db.update(adAudiences).set({ filter: saved.filter }).where(and(eq(adAudiences.id, id), inArray(adAudiences.status, ["active", "paused"]))).returning({ id: adAudiences.id });
@@ -162,9 +168,9 @@ export async function deleteAudience(id: string, actor: Actor): Promise<R> {
 }
 
 /** The saved filter it came from, when it now says something else than what is sent. */
-export async function newerFilter(a: AdAudience): Promise<{ filter: ReturnType<typeof parseFilter>; hash: string; people: number } | null> {
-  const saved = a.savedFilterId ? await getSavedFilter(a.savedFilterId) : null;
-  if (!saved || fingerprint(saved.filter) === fingerprint(parseFilter(a.filter))) return null;
+export async function newerFilter(a: AdAudience): Promise<{ filter: ReturnType<typeof parseFrozenFilter>; hash: string; people: number } | null> {
+  const saved = a.savedFilterId ? await frozenFilter(a.savedFilterId) : null;
+  if (!saved || fingerprint(saved.filter) === fingerprint(parseFrozenFilter(a.filter))) return null;
   return { filter: saved.filter, hash: fingerprint(saved.filter), people: await countRecipients(saved.filter) };
 }
 export const filterChanged = async (a: AdAudience): Promise<boolean> => !!(await newerFilter(a));
@@ -172,7 +178,7 @@ export const filterChanged = async (a: AdAudience): Promise<boolean> => !!(await
 /** Who is in it now: the hashed emails of the subscribed people its filter matches. */
 async function currentHashes(a: AdAudience, hash: (email: string) => string): Promise<Set<string>> {
   const out = new Set<string>();
-  const where = recipientsWhere(parseFilter(a.filter));
+  const where = await recipientsWhere(parseFrozenFilter(a.filter));
   let after = "";
   for (;;) {
     const rows = await db.select({ id: contacts.id, email: contacts.email }).from(contacts).where(and(where, gt(contacts.id, after || "00000000-0000-0000-0000-000000000000"))).orderBy(asc(contacts.id)).limit(5000);

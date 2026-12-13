@@ -59,6 +59,8 @@ export async function startFakeShopify(opts: { products?: ReturnType<typeof shop
     tokens: 0,
     queries: [] as string[],
     denyWebhooks: false,
+    /** The app may not read where orders go. */
+    denyAddresses: false,
   };
   const TOKEN = "shpat_fake_token";
   const srv = await listen((req, body, res) => {
@@ -87,6 +89,7 @@ export async function startFakeShopify(opts: { products?: ReturnType<typeof shop
       state.discounts.push(d);
       return json(res, 200, { data: { discountCodeBasicCreate: { codeDiscountNode: { id: `gid://shopify/DiscountCodeNode/${state.discounts.length}` }, userErrors: [] } } });
     }
+    if (state.denyAddresses && /shippingAddress/.test(query)) return json(res, 200, { data: null, errors: [{ message: "This app is not approved to use the shippingAddress field.", extensions: { code: "ACCESS_DENIED" } }] });
     // Line items are a connection of their own: an order's items come a page at a time, like Shopify's.
     const linePage = (items: unknown[], first: number, after: unknown) => {
       const from = after ? Number(String(after).replace("l", "")) : 0;
@@ -104,7 +107,7 @@ export async function startFakeShopify(opts: { products?: ReturnType<typeof shop
     if (!kind) return json(res, 200, { errors: [{ message: "Unknown query" }] });
     // Shopify refuses a query that would cost more than 1000 points: a connection costs its size times what each node costs.
     const lines = Number(/lineItems\(first:\s*(\d+)/.exec(query)?.[1] ?? 0);
-    const cost = Number(variables.first ?? 50) * (kind === "orders" ? lines * 3 + (/fulfillments\(/.test(query) ? 17 : 5) : 7) + 2;
+    const cost = Number(variables.first ?? 50) * (kind === "orders" ? lines * 3 + (/fulfillments\(/.test(query) ? 17 : 5) + (/shippingAddress/.test(query) ? 1 : 0) : 7 + Number(/collections\(first:\s*(\d+)/.exec(query)?.[1] ?? 0)) + 2;
     if (cost > 1000) return json(res, 200, { errors: [{ message: `Query cost is ${cost}, which exceeds the single query max cost limit (1000).`, extensions: { code: "MAX_COST_EXCEEDED", cost } }] });
     const since = /updated_at:>='([^']+)'/.exec(String(variables.query ?? ""))?.[1];
     const all = byUpdated(state[kind] as { updatedAt: string }[]).filter((r) => !since || r.updatedAt >= since);

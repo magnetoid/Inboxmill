@@ -81,7 +81,7 @@ export type FieldValues = { field: string; different: number; empty: number; com
  */
 /** `audience` is a campaign, or a bare filter (everyone subscribed it keeps). */
 export async function personalValues(audience: Filter | null | { filter: unknown; topicId?: string | null; channel?: string; resendOf?: string | null }, fields: string[]): Promise<FieldValues[]> {
-  const who = audience && "filter" in audience ? campaignRecipientsWhere(audience) : recipientsWhere(audience as Filter | null);
+  const who = audience && "filter" in audience ? await campaignRecipientsWhere(audience) : await recipientsWhere(audience as Filter | null);
   const out: FieldValues[] = [];
   for (const field of fields.slice(0, 20)) {
     const col: SQL | null =

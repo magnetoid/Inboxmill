@@ -2,7 +2,7 @@
 // Changes arrive with the regular copy.
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { cents, idOf, nameOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { categoriesOf, cents, idOf, nameOf, placeOf, productPage, quantity, secondBefore, ShopError, shopFetch, text, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const REFUSED = m("Medusa refused this secret API key. Check it in Settings → Secret API Keys.");
@@ -39,8 +39,10 @@ function productOf(r: Row, k: ShopKeys, currency: string): ShopProduct | null {
   const v = (Array.isArray(r.variants) ? (r.variants as Row[]) : [])[0];
   const prices = Array.isArray(v?.prices) ? (v.prices as Row[]) : [];
   const price = prices.find((p) => String(p.currency_code ?? "").toUpperCase() === currency);
-  return { externalId: id, name: text(r.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: price ? cents(price.amount) : null, url: productPage(k.storefront, r.handle), image: webUrl(r.thumbnail), status: r.status === "published" ? "publish" : String(r.status ?? "draft").slice(0, 40) };
+  const groups = [...(Array.isArray(r.categories) ? r.categories : []), ...(r.collection ? [{ name: (r.collection as Row).title }] : [])];
+  return { externalId: id, categories: "categories" in r || "collection" in r ? categoriesOf(groups) : undefined, name: text(r.title, 300) ?? `Product ${id}`, sku: text(v?.sku, 200), priceCents: price ? cents(price.amount) : null, url: productPage(k.storefront, r.handle), image: webUrl(r.thumbnail), status: r.status === "published" ? "publish" : String(r.status ?? "draft").slice(0, 40) };
 }
+const address = (a: unknown) => ({ country: (a as Row | null)?.country_code, city: (a as Row | null)?.city });
 function orderOf(r: Row): ShopOrder | null {
   const id = idOf(r.id);
   const placedAt = when(r.created_at);
@@ -72,13 +74,14 @@ function orderOf(r: Row): ShopOrder | null {
     stage: gone === "delivered" ? "delivered" : ["shipped", "partially_shipped", "partially_delivered"].includes(gone) ? "shipped" : "none",
     refundedCents: back || (status === "refunded" ? totalCents : 0),
     tracking: label ? trackingOf(label.tracking_number, label.tracking_url, null) : undefined,
+    ...placeOf(address(r.shipping_address), address(r.billing_address)),
     ...nameOf(to.first_name, to.last_name),
   };
 }
 
 const FIELDS = {
-  products: "id,title,handle,status,thumbnail,updated_at,*variants,*variants.prices",
-  orders: "id,display_id,email,status,payment_status,currency_code,total,created_at,updated_at,*items,fulfillment_status,*fulfillments,*fulfillments.labels,*payment_collections,*shipping_address",
+  products: "id,title,handle,status,thumbnail,updated_at,*variants,*variants.prices,*categories,*collection",
+  orders: "id,display_id,email,status,payment_status,currency_code,total,created_at,updated_at,*items,fulfillment_status,*fulfillments,*fulfillments.labels,*payment_collections,*shipping_address,*billing_address",
 };
 
 async function storeCurrency(k: ShopKeys): Promise<string> {

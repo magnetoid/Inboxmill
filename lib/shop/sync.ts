@@ -18,7 +18,7 @@ const KNOWN_DAYS = 90;
 
 /** Stores one product, whichever shop it came from. */
 export async function saveProduct(p: ShopProduct): Promise<void> {
-  const row = { name: p.name, sku: p.sku, priceCents: p.priceCents, url: p.url, image: p.image, status: p.status, updatedAt: new Date() };
+  const row = { name: p.name, sku: p.sku, priceCents: p.priceCents, url: p.url, image: p.image, status: p.status, ...(p.categories ? { categories: p.categories } : {}), updatedAt: new Date() };
   const inStock = p.inStock ?? null;
   await db
     .insert(products)
@@ -77,7 +77,7 @@ export async function saveOrder(o: ShopOrder): Promise<void> {
   const [contact] = o.email ? await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, o.email)) : [];
   // Some shops only say "refunded", without an amount: then it is all of it.
   const refundedCents = o.refundedCents || (o.status === "refunded" ? o.totalCents : 0);
-  const row = { number: o.number, email: o.email, status: o.status, totalCents: o.totalCents, currency: o.currency, placedAt: o.placedAt, items: o.items, refundedCents, ...(o.stage ? { stage: o.stage } : {}), ...(o.tracking ? { tracking: o.tracking } : {}) };
+  const row = { number: o.number, email: o.email, status: o.status, totalCents: o.totalCents, currency: o.currency, placedAt: o.placedAt, items: o.items, refundedCents, ...(o.stage ? { stage: o.stage } : {}), ...(o.tracking ? { tracking: o.tracking } : {}), ...(o.country ? { country: o.country, city: o.city ?? null } : {}) };
   const [before] = await db.select({ status: orders.status, stage: orders.stage, refundedCents: orders.refundedCents }).from(orders).where(eq(orders.externalId, o.externalId));
   const [saved] = await db
     .insert(orders)
