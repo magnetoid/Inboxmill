@@ -33,6 +33,8 @@ function inline(text: string, accent: string): ReactNode[] {
   return out;
 }
 
+/** Where a discount code goes. */
+const CODE = "{{coupon}}";
 const spacer = { s: 12, m: 24, l: 48 };
 const INSIDE = 552;
 const GAP = 12;
@@ -118,8 +120,8 @@ function BlockView({ b, t, width, words, place }: Shown) {
       return (
         <Section style={{ margin: "0 0 24px", padding: "18px 16px", border: `2px dashed ${ink}`, borderRadius: r, textAlign: align ?? "center" }}>
           {b.text && <Text style={{ color: ink, fontSize: 15, lineHeight: "22px", margin: "0 0 6px" }}>{b.text}</Text>}
-          <Text style={{ color: ink, fontSize: 24, lineHeight: "32px", fontWeight: 700, letterSpacing: 1, fontFamily: FONTS.mono, margin: 0 }}>{"{{coupon}}"}</Text>
-          <Text data-ends="" style={{ color: ink, fontSize: 13, lineHeight: "20px", margin: "6px 0 0" }}>{words("Valid until {when}", { when: "{{coupon_expires}}" })}</Text>
+          <Text style={{ color: ink, fontSize: 24, lineHeight: "32px", fontWeight: 700, letterSpacing: 1, fontFamily: FONTS.mono, margin: 0 }}>{CODE}</Text>
+          <Text data-ends="" style={{ color: ink, fontSize: 13, lineHeight: "20px", margin: "6px 0 0" }}>{words(m("Valid until {when}"), { when: "{{coupon_expires}}" })}</Text>
         </Section>
       );
     case "countdown": {
@@ -130,7 +132,7 @@ function BlockView({ b, t, width, words, place }: Shown) {
       const side = align === "left" ? {} : align === "right" ? { marginLeft: "auto" } : { margin: "0 auto" };
       return (
         <Section style={{ margin: "0 0 16px" }}>
-          <Img src={countdownUrl(place.base, { at, background: b.style?.background ?? t.surface, ink, locale: place.locale })} alt={words("Ends {when}", { when })} width={String(w)} style={{ width: w, maxWidth: "100%", height: "auto", display: "block", color: ink, fontSize: 15, ...side }} />
+          <Img src={countdownUrl(place.base, { at, background: b.style?.background ?? t.surface, ink, locale: place.locale })} alt={words(m("Ends {when}"), { when })} width={String(w)} style={{ width: w, maxWidth: "100%", height: "auto", display: "block", color: ink, fontSize: 15, ...side }} />
         </Section>
       );
     }

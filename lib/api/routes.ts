@@ -43,6 +43,8 @@ export const ROUTES: Route[] = [
   r("POST", "/campaigns/:id/pause", "pause_campaign", "Campaigns"),
   r("POST", "/campaigns/:id/cancel-schedule", "cancel_schedule", "Campaigns"),
   r("GET", "/templates", "list_templates", "Campaigns"),
+  r("GET", "/saved-blocks", "list_saved_blocks", "Campaigns"),
+  r("POST", "/saved-blocks", "prepare_saved_block", "Campaigns"),
 
   r("GET", "/shop", "get_shop_overview", "Shop"),
   r("GET", "/products", "list_products", "Shop"),

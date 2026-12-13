@@ -25,6 +25,9 @@ import { sendingRules, warmupToday } from "@/lib/campaigns/timing";
 import { tracking } from "@/lib/tracking";
 import { quietCount, sunset } from "@/lib/contacts/quiet";
 import { MeasuringPanel } from "./measuring-panel";
+import { getPostDrafts } from "@/lib/email/new-posts";
+import { listTemplates } from "@/lib/email/templates";
+import { BlogPanel } from "./blog-panel";
 import { QuietPanel } from "./quiet-panel";
 import { SendingPanel } from "./sending-panel";
 import { pushCounts } from "@/lib/channels/push";
@@ -152,7 +155,7 @@ export default async function Settings() {
   const domains: DomainRow[] = (await listDomains()).map((d) => ({ id: d.id, name: d.name, selector: d.dkimSelector, status: d.status, report: d.report, checkedAt: d.checkedAt?.toISOString() ?? null }));
   const shop = await shopOverview();
   const [text, push, timeZone] = await Promise.all([getTextSettings(), pushCounts(), quietZone()]);
-  const [rules, warmup, measuring, quietRule, quietNow] = await Promise.all([sendingRules(), warmupToday(), tracking(), sunset(), quietCount()]);
+  const [rules, warmup, measuring, quietRule, quietNow, postDrafts, ownTemplates] = await Promise.all([sendingRules(), warmupToday(), tracking(), sunset(), quietCount(), getPostDrafts(), listTemplates()]);
   const janus = await getJanusSettings();
   const [seen, sites] = await Promise.all([siteSeen(true), listSites()]);
   const webhooks: WebhookRow[] = (await listEndpoints()).map((w) => ({ id: w.id, url: w.url, events: w.events, status: w.status, lastSuccessAt: w.lastSuccessAt?.toISOString() ?? null, lastFailureAt: w.lastFailureAt?.toISOString() ?? null, lastError: w.lastError }));
@@ -187,6 +190,10 @@ export default async function Settings() {
 
       <Panel id="quiet" title={t("People who stopped reading")} aside={quietRule.months ? <Badge tone="leaf">{t("Left out")}</Badge> : undefined} className="mb-5" flush>
         <QuietPanel months={quietRule.months} quietNow={quietNow} />
+      </Panel>
+
+      <Panel id="blog" title={t("New blog posts")} aside={postDrafts.on ? <Badge tone="leaf">{t("On")}</Badge> : undefined} className="mb-5" flush>
+        <BlogPanel view={postDrafts} templates={ownTemplates.map((x) => ({ id: x.id, name: x.name }))} />
       </Panel>
 
       <Panel id="measuring" title={t("Links and sales")} className="mb-5" flush>

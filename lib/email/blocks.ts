@@ -49,8 +49,7 @@ const only = z
   .refine((o) => o.min === undefined || o.max === undefined || o.min <= o.max, m("The highest price is below the lowest."))
   .optional();
 export type OnlyProducts = NonNullable<z.infer<typeof only>>;
-/** These sources are about the person's own products, so nothing is left out of them. */
-export const OWN_SOURCES: readonly ProductSource[] = ["cart", "subject"];
+export { OWN_SOURCES } from "./sources";
 
 const leaves = [
   z.object({ id, type: z.literal("heading"), text: z.string().max(300), align: align.default("left"), ...common }),

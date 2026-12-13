@@ -1,11 +1,12 @@
 // Blocks the owner uses in many emails. An email holds a complete copy, marked with the saved block it came from: so an email that is
 // approved, scheduled or sent never changes, and only drafts follow when the saved block does.
+import { randomUUID } from "node:crypto";
 import { asc, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, savedBlocks, templates, type AbTest } from "@/db/schema";
 import { m } from "@/lib/i18n/translate";
 import { parseBlocks, type Block } from "./blocks";
-import { mapBlocks, sameBlock, unmarked } from "./tree";
+import { copyBlock, mapBlocks, sameBlock, unmarked } from "./tree";
 
 export type SavedBlock = { id: string; name: string; block: Block; updatedAt: Date };
 export const BLOCK_GONE = m("That saved block no longer exists.");
@@ -73,7 +74,8 @@ export async function changeSavedBlock(id: string, block: unknown): Promise<{ ok
         if (sameBlock(b, next)) return b;
         if (!sameBlock(b, old)) return (own = true), b;
         hit = true;
-        return { ...next, id: b.id, saved: id } as Block;
+        // New ids inside too: one email may hold two copies.
+        return { ...copyBlock(next, () => randomUUID().slice(0, 8)), id: b.id, saved: id } as Block;
       });
       return { out, hit, own };
     };

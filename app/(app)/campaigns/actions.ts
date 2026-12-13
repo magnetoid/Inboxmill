@@ -11,15 +11,19 @@ import { requireUser } from "@/lib/session";
 import { getT } from "@/lib/i18n/server";
 import type { T } from "@/lib/i18n/translate";
 import { showMessage } from "@/lib/campaigns/messages";
-import { createCampaign, deleteCampaign, duplicateCampaign, getCampaign, resendDraft, sendTests, sendTextTest, updateCampaign, campaignHtml } from "@/lib/campaigns/service";
+import { createCampaign, deleteCampaign, duplicateCampaign, getCampaign, resendDraft, sendTests, sendTextTest, updateCampaign, campaignHtml, endsOf } from "@/lib/campaigns/service";
 import { getTextSettings } from "@/lib/channels/settings";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { deleteTemplate, listTemplates, saveTemplate, STARTERS, type Template } from "@/lib/email/templates";
 import type { ThemePatch } from "@/lib/email/theme";
-import { searchProducts } from "@/lib/shop/products";
+import { readFeed } from "@/lib/email/feed";
+import { changeSavedBlock, createSavedBlock, deleteSavedBlock, listSavedBlocks, renameSavedBlock } from "@/lib/email/saved-blocks";
+import { subjectIdeas, type Idea } from "@/lib/janus/subjects";
+import { baseUrl } from "@/lib/workspace/context";
+import { productCategories, searchProducts } from "@/lib/shop/products";
 import { sampleHtml } from "@/lib/email/merge";
 import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign, stopCampaign } from "@/lib/campaigns/send";
-import { brokenLinks, lastTests, preflight, type Finding } from "@/lib/campaigns/preflight";
+import { brokenLinks, lastTests, preflight, sentBytes, type Finding } from "@/lib/campaigns/preflight";
 import { getActiveProviderRow } from "@/lib/providers";
 import { countLimited, sendingRules } from "@/lib/campaigns/timing";
 
@@ -74,7 +78,7 @@ export async function sendTestAction(id: string, to?: string): Promise<{ ok: str
 }
 
 /** Preview HTML with sample personal fields. Blocks that are not valid yet are left out. */
-export async function previewAction(input: { mode: "blocks" | "html"; blocks: unknown[]; html: string; previewText: string; styles?: ThemePatch | null }): Promise<string> {
+export async function previewAction(input: { mode: "blocks" | "html"; blocks: unknown[]; html: string; previewText: string; styles?: ThemePatch | null; campaign?: { id: string; coupon: CouponSettings | null } }): Promise<{ html: string; /** As Gmail counts it. */ size: number }> {
   await requireUser("edit");
   const blocks = input.blocks.flatMap((b) => {
     try {
@@ -83,8 +87,65 @@ export async function previewAction(input: { mode: "blocks" | "html"; blocks: un
       return [];
     }
   });
-  const html = await campaignHtml({ mode: input.mode, html: input.html, blocks, previewText: input.previewText, styles: input.styles });
-  return sampleHtml(html);
+  // What is scheduled shows the blog posts kept for it, and a flow's shared code has no end.
+  const c = input.campaign ? await getCampaign(String(input.campaign.id)).catch(() => null) : null;
+  const html = await campaignHtml({ mode: input.mode, html: input.html, blocks, previewText: input.previewText, styles: input.styles, ...(c ? { status: c.status, posts: c.posts, flowId: c.flowId } : {}) });
+  return { html: sampleHtml(html, await endsOf({ coupon: input.campaign?.coupon ?? null, couponExpiresAt: c?.couponExpiresAt ?? null, flowId: c?.flowId ?? null })), size: sentBytes(html, await baseUrl()) };
+}
+
+const savedView = async () => (await listSavedBlocks()).map(({ id, name, block, emails }) => ({ id, name, block, emails }));
+type SavedView = Awaited<ReturnType<typeof savedView>>;
+export async function saveBlockAction(name: string, block: unknown): Promise<{ id: string; list: SavedView } | { error: string }> {
+  await requireUser("edit");
+  const t = await getT();
+  try {
+    const { id } = await createSavedBlock(String(name), block);
+    return { id, list: await savedView() };
+  } catch (e) {
+    return { error: msg(t, e) };
+  }
+}
+/** Changes the saved block, and every draft and template that uses it. */
+export async function changeSavedBlockAction(id: string, block: unknown): Promise<{ changed: number; kept: number; list: SavedView } | { error: string }> {
+  await requireUser("edit");
+  const t = await getT();
+  try {
+    const r = await changeSavedBlock(String(id), block);
+    return r.ok ? { changed: r.changed, kept: r.kept, list: await savedView() } : { error: t(r.error) };
+  } catch (e) {
+    return { error: msg(t, e) };
+  }
+}
+export async function renameSavedBlockAction(id: string, name: string): Promise<SavedView> {
+  await requireUser("edit");
+  await renameSavedBlock(String(id), String(name));
+  return savedView();
+}
+export async function deleteSavedBlockAction(id: string): Promise<SavedView> {
+  await requireUser("edit");
+  await deleteSavedBlock(String(id));
+  return savedView();
+}
+
+/** Looks for a blog at an address. The feed may be somewhere else than the page the owner gave. */
+export async function findBlogAction(address: string): Promise<{ url: string; newest: string } | { error: string }> {
+  await requireUser("edit");
+  const t = await getT();
+  const given = String(address ?? "").trim();
+  const r = await readFeed(/^https?:\/\//i.test(given) ? given : `https://${given}`, { fresh: true });
+  return r.ok ? { url: r.url, newest: r.posts[0].title } : { error: showMessage(t, r.error) };
+}
+
+export async function productCategoriesAction(): Promise<string[]> {
+  await requireUser("edit");
+  return productCategories();
+}
+
+export async function subjectIdeasAction(id: string): Promise<{ ideas: Idea[] } | { error: string }> {
+  await requireUser("edit");
+  const t = await getT();
+  const r = await subjectIdeas(String(id));
+  return r.ok ? { ideas: r.ideas } : { error: showMessage(t, r.error) };
 }
 
 export async function duplicateAction(id: string): Promise<{ id: string } | { error: string }> {

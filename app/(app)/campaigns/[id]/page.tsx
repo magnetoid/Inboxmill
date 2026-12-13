@@ -17,7 +17,7 @@ import { Badge, Meter, Panel, Stat, td, th, type Tone } from "@/components/ui";
 import { requireUser } from "@/lib/session";
 import { describePersonal, isPersonal } from "@/lib/email/personal";
 import { countLimited, describeSendTime, sendingRules, warmupToday } from "@/lib/campaigns/timing";
-import { blocksOfB, campaignHtml, getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
+import { blocksOfB, campaignHtml, endsOf, getCampaign, type CampaignStatus } from "@/lib/campaigns/service";
 import { campaignRevenue } from "@/lib/shop/stats";
 import { getShop } from "@/lib/shop/connection";
 import { describeCoupon } from "@/lib/campaigns/coupons";
@@ -90,7 +90,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
 
   if (c.status === "awaiting_approval") {
     const filter = c.filter == null ? null : await freezeFilter(parseFilter(c.filter));
-    const [now, keys, html, words, topics] = await Promise.all([countCampaignRecipients(c), listKeys(), campaignHtml(c), campaignWords(c), listTopics()]);
+    const [ends, now, keys, html, words, topics] = await Promise.all([endsOf(c), countCampaignRecipients(c), listKeys(), campaignHtml(c), campaignWords(c), listTopics()]);
     const rules = await sendingRules();
     const findings = await preflight(c);
     const limited = rules.limitHours && !c.ignoreLimit && c.channel === "email" ? await countLimited(c, rules.limitHours) : 0;
@@ -147,8 +147,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
               <>
                 <dt className="text-muted">{t("Discount code")}</dt>
                 <dd className="font-medium">
-                  {t("{coupon}, once per customer.", { coupon: describeCoupon(c.coupon, false, t, f) })}{" "}
-                  {c.couponCode ? t("The code {code} is in your shop.", { code: c.couponCode }) : t("Approving makes this code in your shop.")}
+                  {c.coupon.each ? `${describeCoupon(c.coupon, false, t, f)}.` : t("{coupon}, once per customer.", { coupon: describeCoupon(c.coupon, false, t, f) })}{" "}
+                  {c.coupon.each ? t("Each code is made in your shop as that person's email goes out.") : c.couponCode ? t("The code {code} is in your shop.", { code: c.couponCode }) : t("Approving makes this code in your shop.")}
                 </dd>
               </>
             )}
@@ -252,13 +252,13 @@ export default async function CampaignReport({ params, searchParams }: { params:
           <>
             <Panel>
               <div className="h-[640px]">
-                <Preview mode={c.mode} blocks={c.blocks} html={c.html} previewText={c.previewText} styles={c.styles} subject={c.subject} exact={sampleHtml(html)} />
+                <Preview mode={c.mode} blocks={c.blocks} html={c.html} previewText={c.previewText} styles={c.styles} subject={c.subject} exact={sampleHtml(html, ends)} />
               </div>
             </Panel>
             {other && otherHtml && (
               <Panel className="mt-5" title={t("Version B")}>
                 <div className="h-[640px]">
-                  <Preview mode={c.mode} blocks={other} html="" previewText={c.abTest?.previewTextB || c.previewText} styles={c.styles} subject={c.abTest?.subjectB ?? ""} exact={sampleHtml(otherHtml)} />
+                  <Preview mode={c.mode} blocks={other} html="" previewText={c.abTest?.previewTextB || c.previewText} styles={c.styles} subject={c.abTest?.subjectB ?? ""} exact={sampleHtml(otherHtml, ends)} />
                 </div>
               </Panel>
             )}
@@ -495,7 +495,7 @@ async function clickMaps(c: NonNullable<Awaited<ReturnType<typeof getCampaign>>>
   const tracked = new Set(urls);
   const by = await clicksBySide(c.id);
   const other = blocksOfB(c);
-  const draw = async (of: typeof c, side: { delivered: number; people: Map<string, number> }) => sampleHtml(clickMap(await campaignHtml(of), side.people, side.delivered, tracked));
+  const draw = async (of: typeof c, side: { delivered: number; people: Map<string, number> }) => sampleHtml(clickMap(await campaignHtml(of), side.people, side.delivered, tracked), await endsOf(c));
   if (!other) {
     // Two subjects, one content: everyone's clicks together.
     const people = new Map(urls.map((u) => [u, (by.a.people.get(u) ?? 0) + (by.b.people.get(u) ?? 0)]));

@@ -9,6 +9,7 @@ import type { Block, BlockStyle } from "@/lib/email/blocks";
 import type { Theme, ThemePatch } from "@/lib/email/theme";
 import { findProductsAction } from "../../actions";
 import type { TrackBlock } from "./canvas";
+import { CountdownFields, CouponBlockFields, OnlyFields, PostsFields } from "./block-fields";
 import { blockMeta, putIn, SOURCES } from "./blank";
 import type { Filter } from "@/lib/contacts/filter-types";
 import { useT } from "@/components/i18n";
@@ -36,7 +37,7 @@ export function ColorField({ name, value, fallback, onChange }: { name: string; 
 }
 
 /** What can be set on the chosen block. */
-export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b: Block; theme: Theme; onChange: (b: Block) => void; trackBlock: TrackBlock; savedFilters: { id: string; name: string; filter: Filter }[] }) {
+export function Inspector({ b, theme, onChange, trackBlock, savedFilters, saved }: { b: Block; theme: Theme; onChange: (b: Block) => void; trackBlock: TrackBlock; savedFilters: { id: string; name: string; filter: Filter }[]; /** The part about saved blocks. */ saved?: React.ReactNode }) {
   const t = useT();
   const [picking, setPicking] = useState<"media" | "product" | null>(null);
   const style = (patch: Partial<BlockStyle>) => {
@@ -147,12 +148,16 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
               </label>
             </div>
           )}
+          <OnlyFields b={b} onChange={onChange} />
           <label className={label}>
             {t("Button label")}
             <input className={inp} value={b.label} maxLength={100} onChange={(e) => onChange({ ...b, label: e.target.value })} />
           </label>
         </>
       )}
+      {b.type === "countdown" && <CountdownFields b={b} onChange={onChange} />}
+      {b.type === "coupon" && <CouponBlockFields b={b} onChange={onChange} />}
+      {b.type === "posts" && <PostsFields b={b} onChange={onChange} />}
       {b.type === "social" && (
         <>
           {b.links.map((l, i) => (
@@ -238,6 +243,7 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters }: { b:
       )}
 
       <ShowTo b={b} savedFilters={savedFilters} onChange={onChange} />
+      {saved}
 
       {picking === "media" && b.type === "image" && (
         <MediaPicker

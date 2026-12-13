@@ -21,6 +21,10 @@ import { startFakeWoo, WOO_KEY, WOO_SECRET } from "./helpers/woo";
 import { createFlow, setFlowStatus, updateFlow } from "@/lib/flows/service";
 import { advanceFlows } from "@/lib/flows/engine";
 import { enterFlows } from "@/lib/flows/enter";
+import { createKey } from "@/lib/mcp/keys";
+import { resetRateLimit } from "@/lib/mcp/rate-limit";
+import { call, connect } from "./helpers/mcp";
+import { withChips, withoutChips } from "@/app/(app)/campaigns/[id]/edit/field-node";
 import { readCountdown } from "@/lib/countdown/link";
 
 const text = (id: string, words: string, more: object = {}): Block => parseBlocks([{ id, type: "text", text: words, ...more }])[0];
@@ -246,5 +250,61 @@ describe("which products a block may show", () => {
     const block = (only: object) => () => parseBlocks([{ id: "p", type: "products", source: "newest", only }]);
     for (const bad of [{ min: -1 }, { min: 10, max: 5 }, { colour: "red" }]) expect(block(bad)).toThrow();
     expect(block({ category: "", min: 5 })()[0]).toMatchObject({ only: { min: 5 } });
+  });
+});
+
+describe("agents and the new blocks", () => {
+  let close: () => Promise<void>;
+  let c: Awaited<ReturnType<typeof connect>>;
+  beforeEach(async () => {
+    await resetDb();
+    resetRateLimit();
+    c = await connect((await createKey({ name: "Agent", access: "prepare" })).secret);
+    close = () => c.close();
+  });
+  afterEach(() => close());
+
+  it("add a saved block and use it in an email, but cannot change one", async () => {
+    const made = (await call(c, "prepare_saved_block", { name: "Footer", block: { type: "columns", columns: [[{ type: "text", text: "Tea since 1990" }], []] } })).data;
+    expect((await call(c, "list_saved_blocks", {})).data).toMatchObject([{ id: made.id, name: "Footer", used_in: 0 }]);
+    const id = (await call(c, "create_campaign", { name: "x" })).data.id;
+    const blocks = [{ type: "saved", saved: made.id }, { type: "saved", saved: made.id }, { type: "coupon", text: "For you" }, { type: "countdown", ends: "coupon" }, { type: "products", source: "newest", only: { category: "Tea", max: 20 } }, { type: "posts", feed: "https://blog.example/feed" }];
+    expect((await call(c, "update_campaign", { id, blocks, coupon: { type: "percent", amount: 10, days: 3, each: true } })).ok).toBe(true);
+    const kept = (await getCampaign(id))!;
+    expect(kept.coupon).toMatchObject({ each: true });
+    expect(kept.blocks.slice(0, 2)).toMatchObject([{ type: "columns", saved: made.id }, { type: "columns", saved: made.id }]);
+    const ids = JSON.stringify(kept.blocks).match(/"id":"[^"]+"/g)!;
+    expect(new Set(ids).size).toBe(ids.length);
+    expect((await call(c, "update_campaign", { id, blocks: [{ type: "saved", saved: crypto.randomUUID() }] })).ok).toBe(false);
+    const names = (await c.listTools()).tools.map((t) => t.name);
+    expect(names.filter((n) => n.includes("saved_block"))).toEqual(["list_saved_blocks", "prepare_saved_block"]);
+  });
+  it("see the code and its end in a preview", async () => {
+    const id = (await call(c, "create_campaign", { name: "x" })).data.id;
+    await call(c, "update_campaign", { id, subject: "{{coupon}}", blocks: [{ type: "coupon", text: "For you" }], coupon: { type: "percent", amount: 10, days: 3, each: true } });
+    const p = (await call(c, "preview_campaign", { id })).data;
+    expect(p.subject).toBe("SAMPLE-CODE");
+    expect(p.html).toContain("SAMPLE-CODE");
+    expect(p.html).toMatch(/Valid until \d/);
+  });
+  it("two copies of a changed saved block keep ids of their own", async () => {
+    const s = await createSavedBlock("Two", { id: "a", type: "columns", columns: [[{ id: "b", type: "text", text: "Old" }], []] });
+    const copy = (n: number) => ({ id: `c${n}`, type: "columns", saved: s.id, columns: [[{ id: `d${n}`, type: "text", text: "Old" }], []] });
+    const camp = await updateCampaign((await createCampaign("x")).id, { blocks: parseBlocks([copy(1), copy(2)]) });
+    expect(await changeSavedBlock(s.id, { id: "a", type: "columns", columns: [[{ id: "b", type: "text", text: "New" }], []] })).toMatchObject({ ok: true, changed: 1 });
+    const now = JSON.stringify((await getCampaign(camp.id))!.blocks);
+    expect(now.match(/"New"/g)).toHaveLength(2);
+    const ids = now.match(/"id":"[^"]+"/g)!;
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("personal fields as labels", () => {
+  it("come back as the same text, and those in a link stay as they are", () => {
+    const html = '<p>Hi <strong>{{first_name|Tom &amp; co}}</strong>, <a href="{{product_url|https://a.example}}">{{ product }}</a> {{bad name}}</p>';
+    const shown = withChips(html);
+    expect(shown.match(/data-field/g)).toHaveLength(2);
+    expect(shown).toContain('href="{{product_url|https://a.example}}"');
+    expect(withoutChips(shown)).toBe(html);
   });
 });

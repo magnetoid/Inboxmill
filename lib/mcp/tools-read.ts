@@ -45,10 +45,12 @@ import { FILTER_HELP } from "@/lib/contacts/filter-help";
 import { checkRefs, filterOptions } from "@/lib/contacts/filter-refs";
 import { growthOf } from "@/lib/contacts/growth";
 import { groupMovement } from "@/lib/predictions/moves";
-import { versionB, campaignHtml, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
+import { versionB, campaignHtml, endsOf, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
 import { campaignHoldout } from "@/lib/campaigns/holdout";
 import { campaignStats, funnel, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
-import { applyMerge } from "@/lib/email/merge";
+import { applyMerge, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
+import { SAMPLE_ORDER } from "@/lib/email/order";
+import { listSavedBlocks } from "@/lib/email/saved-blocks";
 import { listTemplates, STARTERS } from "@/lib/email/templates";
 import { htmlToText } from "@/lib/email/render";
 import { describeSendTime } from "@/lib/campaigns/timing-types";
@@ -114,7 +116,7 @@ export const campaignOut = (c: Campaign) => ({
   channel: c.channel,
   text: c.channel === "email" ? undefined : c.text,
   topic_id: c.topicId ?? null,
-  coupon: c.coupon ? { ...c.coupon, code: c.couponCode ?? null } : null,
+  coupon: c.coupon ? { ...c.coupon, code: c.couponCode ?? null, expires_at: c.couponExpiresAt?.toISOString() ?? null } : null,
   ab_test: c.abTest ? { subject_b: c.abTest.subjectB, preview_text_b: c.abTest.previewTextB, test_percent: c.abTest.testPercent, wait_hours: c.abTest.waitHours, metric: c.abTest.metric, blocks_b: c.abTest.blocksB ?? null, winner: c.abWinner ?? null } : null,
   send_time: describeSendTime(c.sendTime, c.sendHour),
   ignores_message_limit: c.ignoreLimit,
@@ -158,6 +160,15 @@ export const readTools = [
     input: {},
     summary: () => "",
     run: async () => [...(await listTemplates()), ...STARTERS].map((t) => ({ id: t.id, name: t.name, blocks: t.blocks })),
+  }),
+  tool({
+    name: "list_saved_blocks",
+    title: "List saved blocks",
+    description: 'Blocks the owner keeps for many emails, such as a header. Put one in an email with { "type": "saved", "saved": "<id>" } among the blocks: the email gets a copy, and drafts follow when the owner changes the saved block. used_in: how many drafts and templates have it.',
+    access: "read",
+    input: {},
+    summary: () => "",
+    run: async () => (await listSavedBlocks()).map((b) => ({ id: b.id, name: b.name, block: b.block, used_in: b.emails })),
   }),
   tool({
     name: "get_overview",
@@ -336,7 +347,7 @@ export const readTools = [
     summary: (a) => `campaign ${a.id}`,
     async run(a) {
       const c = await mustGetCampaign(a.id);
-      const sample = { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} };
+      const sample = { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER };
       const show = async (v: typeof c) => {
         const html = applyMerge((await campaignHtml(v)).replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), sample, "html");
         return { subject: applyMerge(v.subject, sample, "none"), html, text: htmlToText(html) };

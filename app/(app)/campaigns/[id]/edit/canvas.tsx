@@ -1,15 +1,18 @@
 "use client";
 
+import { SAMPLE_COUPON } from "@/lib/email/merge";
+import { m } from "@/lib/i18n/translate";
 import { SAMPLE_ORDER } from "@/lib/email/order";
 import { useRef, useState } from "react";
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragMoveEvent } from "@dnd-kit/core";
-import { ArrowDown, ArrowUp, Copy, GripVertical, Image as ImageIcon, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Bookmark, Copy, GripVertical, Image as ImageIcon, Trash2 } from "lucide-react";
 import type { Block } from "@/lib/email/blocks";
 import { SOCIAL_NAMES } from "@/lib/email/social-names";
 import { FONTS, type Brand, type Theme } from "@/lib/email/theme";
 import { copyBlock, findBlock, insertBlock, moveBlock, removeBlock, replaceBlock } from "@/lib/email/tree";
 import { blank, blockMeta, putIn, missing, newId, SOURCES } from "./blank";
 import { RichText, textToHtml } from "./rich-text";
+import { Chipped } from "./chipped";
 import { useT } from "@/components/i18n";
 
 type Drop = { place: string; index: number; line: { id: string; after: boolean } | null };
@@ -18,7 +21,7 @@ export type TrackBlock = (id: string, add: (b: Block, tag: string) => Block) => 
 
 const PAD = { s: 8, m: 16, l: 32 };
 
-export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, track, trackBlock }: { blocks: Block[]; theme: Theme; brand: Brand; selected: string | null; onSelect: (id: string | null) => void; onChange: (blocks: Block[]) => void; track: Track; trackBlock: TrackBlock }) {
+export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, track, trackBlock, onSaved }: { blocks: Block[]; theme: Theme; brand: Brand; selected: string | null; onSelect: (id: string | null) => void; onChange: (blocks: Block[]) => void; track: Track; trackBlock: TrackBlock; /** Opens the list of saved blocks. */ onSaved: () => void }) {
   const t = useT();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -120,6 +123,9 @@ export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, tra
           {(Object.keys(blank) as Block["type"][]).map((k) => (
             <PaletteItem key={k} type={k} onClick={() => add(k)} />
           ))}
+          <button type="button" onClick={onSaved} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-line bg-surface px-2.5 text-[13px] font-medium hover:border-blue hover:text-blue">
+            <Bookmark size={14} /> {t("Saved blocks")}
+          </button>
         </div>
         <p className="mt-2 text-xs text-muted">{t("Drag one into the email, or click to add it at the end.")}</p>
       </div>
@@ -196,6 +202,19 @@ function CanvasBlock({ b, selected, line, onSelect, onUp, onDown, onCopy, onDele
   );
 }
 
+/** The time left as the picture would show it now. */
+function left(b: Extract<Block, { type: "countdown" }>): [string, string][] {
+  const ms = b.ends === "date" ? (b.at ? new Date(b.at).getTime() - Date.now() : 0) : b.ends === "hours" ? b.hours * 3600_000 : 3 * 86_400_000;
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const two = (n: number) => String(Math.min(99, n)).padStart(2, "0");
+  return [
+    [two(Math.floor(s / 86400)), m("days")],
+    [two(Math.floor(s / 3600) % 24), m("hours")],
+    [two(Math.floor(s / 60) % 60), m("minutes")],
+    [two(s % 60), m("seconds")],
+  ];
+}
+
 /** A block as the email shows it. The exact email is in the preview. */
 function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b: Exclude<Block, { type: "columns" }>; t: Theme; small: boolean; editing: boolean; onChange: (b: Block) => void; track: Track; trackBlock: TrackBlock }) {
   const t = useT();
@@ -204,7 +223,7 @@ function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b:
   const background = b.type === "button" ? undefined : b.style?.background;
   const pad = b.style?.pad ? PAD[b.style.pad] : background ? 16 : 0;
   const centre = b.style?.align ?? "center";
-  const pill = (label: string, bg: string, fg: string) => <span style={{ display: "inline-block", background: bg, color: fg, borderRadius: r, padding: "12px 22px", fontSize: 16, fontWeight: 600 }}>{label}</span>;
+  const pill = (label: React.ReactNode, bg: string, fg: string) => <span style={{ display: "inline-block", background: bg, color: fg, borderRadius: r, padding: "12px 22px", fontSize: 16, fontWeight: 600 }}>{label}</span>;
   const empty = (words: string) => (
     <span className="grid h-32 place-items-center rounded-md bg-mist text-[13px] text-muted">
       <span className="flex items-center gap-2"><ImageIcon size={16} /> {words}</span>
@@ -230,7 +249,7 @@ function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b:
             }}
           />
         ) : (
-          <div style={look}>{b.text || <span className="opacity-40">{t("Heading")}</span>}</div>
+          <div style={look}>{b.text ? <Chipped text={b.text} /> : <span className="opacity-40">{t("Heading")}</span>}</div>
         );
       }
       case "text": {
@@ -245,7 +264,7 @@ function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b:
       case "image":
         return b.src ? <img src={b.src} alt={b.alt} style={{ width: `${b.width ?? 100}%`, borderRadius: r, display: "block", marginLeft: b.style?.align === "left" ? 0 : "auto", marginRight: b.style?.align === "right" ? 0 : "auto" }} /> : empty(t("Choose a picture"));
       case "button":
-        return <div style={{ textAlign: centre }}>{pill(b.label || t("Button"), b.style?.background ?? theme.accent, b.style?.color ?? "#ffffff")}</div>;
+        return <div style={{ textAlign: centre }}>{pill(b.label ? <Chipped text={b.label} /> : t("Button"), b.style?.background ?? theme.accent, b.style?.color ?? "#ffffff")}</div>;
       case "divider":
         return <hr style={{ borderColor: b.style?.color ?? "#e2e7ee", margin: "24px 0" }} />;
       case "spacer":
@@ -281,6 +300,36 @@ function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b:
             {SAMPLE_ORDER.lines.map((l) => (
               <p key={l.name} className="flex items-center gap-3 border-b border-line py-2 text-[13px] text-muted">
                 {b.pictures && <ImageIcon size={16} />} <span className="flex-1">{`${l.quantity} × ${l.name}`}</span> {l.price}
+              </p>
+            ))}
+          </div>
+        );
+      case "coupon":
+        return (
+          <div style={{ textAlign: centre, color, border: `2px dashed ${color}`, borderRadius: r, padding: "18px 16px" }}>
+            {b.text && <p className="mb-1.5 text-[15px]"><Chipped text={b.text} /></p>}
+            <p className="text-[24px] font-bold leading-8 tracking-wider" style={{ fontFamily: FONTS.mono }}>{SAMPLE_COUPON}</p>
+          </div>
+        );
+      case "countdown":
+        return (
+          <div className="flex gap-2" style={{ color, justifyContent: { left: "flex-start", center: "center", right: "flex-end" }[centre] }}>
+            {left(b).map(([n, name]) => (
+              <span key={name} className="num w-16 text-center">
+                <span className="block text-[28px] font-bold leading-9">{n}</span>
+                <span className="block text-xs opacity-70">{t(name)}</span>
+              </span>
+            ))}
+          </div>
+        );
+      case "posts":
+        return (
+          <div className="rounded-md border border-dashed border-line p-3 font-sans">
+            <p className="text-center text-[13px] font-semibold text-ink">{t("Blog posts")}</p>
+            <p className="mb-3 text-center text-xs text-muted">{t("The newest ones from your blog. See the preview for how they look.")}</p>
+            {Array.from({ length: b.max }, (_, i) => (
+              <p key={i} className="flex items-center gap-3 border-b border-line py-2">
+                {b.pictures && <ImageIcon size={16} className="text-muted" />} <span className="h-2 flex-1 rounded bg-mist" />
               </p>
             ))}
           </div>
