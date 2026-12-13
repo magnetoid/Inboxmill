@@ -52,6 +52,11 @@ export async function knownProducts(asked: (SiteProduct | null)[]): Promise<(str
   return asked.map((_, i) => found.get(i + 1) ?? null);
 }
 
+/** What is on one contact's list, for the owner and for agents. */
+export async function contactWishes(contactId: string, limit = 50): Promise<{ externalId: string; name: string; url: string | null; addedAt: Date }[]> {
+  return db.select({ externalId: products.externalId, name: products.name, url: products.url, addedAt: wishlistItems.createdAt }).from(wishlistItems).innerJoin(products, eq(products.id, wishlistItems.productId)).where(eq(wishlistItems.contactId, contactId)).orderBy(sql`${wishlistItems.createdAt} desc`).limit(limit);
+}
+
 /** The products most people wait for. Browsers nobody knows count too: a wish is a wish. */
 export async function mostWished(limit = 20): Promise<{ productId: string; name: string; url: string | null; image: string | null; people: number; contacts: number; priceCents: number | null; inStock: boolean | null; stock: number | null }[]> {
   const { rows } = await db.execute<{ external_id: string; name: string; url: string | null; image: string | null; people: number; contacts: number; price_cents: string | null; in_stock: boolean | null; stock: number | null }>(sql`

@@ -42,6 +42,12 @@ async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
     return (await db.execute(sql`select 1 from orders o where o.id = ${id}::uuid and o.status in (${counted})`)).rows.length ? null : m("The order was cancelled.");
   if ((trigger.type === "price_drop" || trigger.type === "replenish") && id)
     return (await db.execute(ordered(entered, sql`exists (select 1 from jsonb_array_elements(o.items) i join products p on p.external_id = i ->> 'productId' where p.id = ${id})`))).rows.length ? m("Ordered.") : null;
+  if ((trigger.type === "wishlist" || trigger.type === "wishlist_low") && id) {
+    const [w] = (await db.execute<{ bought: boolean; gone: boolean }>(sql`
+      select ${boughtSince(sql`w.contact_id`, sql`p.external_id`, sql`w.created_at`)} as bought, (p.in_stock is false or p.status <> 'publish') as gone
+      from wishlist_items w join products p on p.id = w.product_id where w.id = ${id} and w.contact_id = ${run.contact_id}`)).rows;
+    return !w ? m("Took it off the wish list.") : w.bought ? m("Ordered.") : w.gone ? m("The product can no longer be bought.") : null;
+  }
   if (trigger.type === "back_in_stock" && id)
     return (await db.execute(sql`select 1 from stock_alerts a join products p on p.id = a.product_id where a.id = ${id} and p.in_stock is distinct from false and p.status = 'publish'`)).rows.length ? null : m("The product sold out again.");
   return null;
@@ -165,12 +171,15 @@ export async function enterWinback(): Promise<number> {
 }
 
 const counted = sql.join(COUNTED.map((s) => sql`${s}`), sql`, `);
+/** They bought this product since then. */
+const boughtSince = (contact: SQL, product: SQL, t: SQL) => sql`exists (select 1 from orders o, jsonb_array_elements(o.items) i where o.contact_id = ${contact} and o.status in (${counted}) and i ->> 'productId' = ${product} and o.placed_at >= ${t})`;
 /** Nobody is in the same flow twice at the same time. */
 const notWaiting = (flow: SQL, contact: SQL) => sql`not exists (select 1 from flow_runs w where w.flow_id = ${flow} and w.contact_id = ${contact} and w.status = 'waiting')`;
 const LOOK_BACK_DAYS = 7;
 /** A price drop is news for this long, and a person hears about one at most this often. */
 const PRICE_NEWS_DAYS = 2;
 const PRICE_REST_DAYS = 3;
+const restedSince = (contact: SQL, at: SQL) => sql`not exists (select 1 from flow_runs r where r.flow_id = f.id and r.contact_id = ${contact} and r.entered_at > ${at} - make_interval(days => ${PRICE_REST_DAYS}))`;
 
 /**
  * Every 15 minutes: abandoned carts, abandoned browsing, dates, products back in stock and price drops. Each occasion has its own entry key, so a person
@@ -236,11 +245,51 @@ export async function enterTimedFlows(now: Date = new Date()): Promise<number> {
   });
   entered += stock.rowCount ?? 0;
   entered += await enterPriceDrops(at);
+  entered += await enterWishes(at);
   return entered;
 }
 
 /**
- * People who looked at what is now cheaper. A sale can cut hundreds of prices at once, against a month of visits, so each thing the
+ * Wish lists: what has waited there for some days, and what is almost sold out. One entry for each thing on the list. A person who
+ * wished for ten things in one evening gets one email about the newest, not ten: what was on the list when they last came in is not new.
+ */
+async function enterWishes(at: SQL): Promise<number> {
+  const live = new Set((await db.execute<{ type: string }>(sql`select distinct trigger ->> 'type' as type from flows where status = 'live' and trigger ->> 'type' in ('wishlist', 'wishlist_low')`)).rows.map((r) => r.type));
+  const buyable = sql`p.status = 'publish' and p.url is not null and p.in_stock is distinct from false`;
+  const rules = sql`${mayEnter(sql`w.contact_id`, "always")} and ${notWaiting(sql`f.id`, sql`w.contact_id`)} and not ${boughtSince(sql`w.contact_id`, sql`p.external_id`, sql`w.created_at`)}`;
+  let entered = 0;
+  if (live.has("wishlist")) {
+    const age = sql`make_interval(days => (f.trigger ->> 'days')::int)`;
+    const r = await db.execute(sql`
+      insert into flow_runs (flow_id, contact_id, entry_key)
+      select distinct on (f.id, w.contact_id) f.id, w.contact_id, 'wish:' || w.id from flows f
+      join wishlist_items w on w.created_at <= ${at} - ${age} and w.created_at > ${at} - ${age} - make_interval(days => ${LOOK_BACK_DAYS})
+      join products p on p.id = w.product_id and ${buyable}
+      join contacts c on c.id = w.contact_id and c.status = 'subscribed'
+      where f.status = 'live' and f.trigger ->> 'type' = 'wishlist' and ${rules}
+        and not exists (select 1 from flow_runs r where r.flow_id = f.id and r.contact_id = w.contact_id and r.entered_at >= w.created_at)
+      order by f.id, w.contact_id, w.created_at desc
+      on conflict do nothing`);
+    entered += r.rowCount ?? 0;
+  }
+  if (live.has("wishlist_low")) {
+    const r = await db.execute(sql`
+      insert into flow_runs (flow_id, contact_id, entry_key)
+      select distinct on (f.id, w.contact_id) f.id, w.contact_id, 'wishlow:' || w.id from flows f
+      join products p on p.stock between 1 and (f.trigger ->> 'left')::int and p.stock_at > ${at} - make_interval(days => ${PRICE_NEWS_DAYS}) and ${buyable}
+      join wishlist_items w on w.product_id = p.id
+      join contacts c on c.id = w.contact_id and c.status = 'subscribed'
+      where f.status = 'live' and f.trigger ->> 'type' = 'wishlist_low' and ${rules} and ${restedSince(sql`w.contact_id`, at)}
+        and not exists (select 1 from flow_runs r where r.flow_id = f.id and r.contact_id = w.contact_id and r.entry_key = 'wishlow:' || w.id)
+      order by f.id, w.contact_id, p.stock, w.created_at desc
+      on conflict do nothing`);
+    entered += r.rowCount ?? 0;
+  }
+  return entered;
+}
+
+/**
+ * People who looked at what is now cheaper, or have it on their wish list. A sale can cut hundreds of prices at once, against a month of visits, so each thing the
  * site reported is matched to its product once, by three plain lookups, and only then joined to the people who saw it.
  */
 async function enterPriceDrops(at: SQL): Promise<number> {
@@ -258,16 +307,21 @@ async function enterPriceDrops(at: SQL): Promise<number> {
       select g.product, p.id from pages g join cheaper p on p.external_id = g.product ->> 'id'
       union select g.product, p.id from pages g join cheaper p on p.sku = g.product ->> 'id'
       union select g.product, p.id from pages g join cheaper p on ${bare(sql`p.url`)} = ${bare(sql`g.product ->> 'url'`)}),
-    matched as materialized (select n.product, n.id from near n where n.id = (select m.id from ${productOf(sql`n.product`)} m))
+    matched as materialized (select n.product, n.id from near n where n.id = (select m.id from ${productOf(sql`n.product`)} m)),
+    -- A visit is forgotten after a month; a wish stands until they take it back.
+    wanted as (
+      select e.contact_id, p.id, e.created_at from cheaper p join matched m on m.id = p.id
+        join seen e on e.product = m.product and e.created_at <= p.price_dropped_at and e.created_at > p.price_dropped_at - interval '30 days'
+      union all
+      select w.contact_id, p.id, w.created_at from cheaper p join wishlist_items w on w.product_id = p.id and w.contact_id is not null and w.created_at <= p.price_dropped_at)
     insert into flow_runs (flow_id, contact_id, entry_key)
     select distinct on (f.id, e.contact_id) f.id, e.contact_id, 'price:' || p.id || ':' || extract(epoch from p.price_dropped_at)::bigint from flows f
     join cheaper p on (p.price_before_cents - p.price_cents) * 100 >= (f.trigger ->> 'percent')::int * p.price_before_cents
-    join matched m on m.id = p.id
-    join seen e on e.product = m.product and e.created_at <= p.price_dropped_at and e.created_at > p.price_dropped_at - interval '30 days'
+    join wanted e on e.id = p.id
     join contacts c on c.id = e.contact_id and c.status = 'subscribed'
     where f.status = 'live' and f.trigger ->> 'type' = 'price_drop' and ${mayEnter(sql`e.contact_id`, "always")} and ${notWaiting(sql`f.id`, sql`e.contact_id`)}
-      and not exists (select 1 from flow_runs r where r.flow_id = f.id and r.contact_id = e.contact_id and r.entered_at > ${at} - make_interval(days => ${PRICE_REST_DAYS}))
-      and not exists (select 1 from orders o, jsonb_array_elements(o.items) i where o.contact_id = e.contact_id and o.status in (${counted}) and i ->> 'productId' = p.external_id and o.placed_at >= e.created_at)
+      and ${restedSince(sql`e.contact_id`, at)}
+      and not ${boughtSince(sql`e.contact_id`, sql`p.external_id`, sql`e.created_at`)}
     order by f.id, e.contact_id, e.created_at desc
     on conflict do nothing`);
   return drops.rowCount ?? 0;

@@ -5,6 +5,8 @@ import { testSends } from "@/db/schema";
 import { getBrand } from "@/lib/email/brand";
 import type { Block } from "@/lib/email/blocks";
 import { feedsIn, readFeed } from "@/lib/email/feed";
+import { usesAccount } from "@/lib/email/merge";
+import { getHubSettings } from "@/lib/hub/settings";
 import { everyBlock } from "@/lib/email/tree";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { reviewCards, reviewsIn } from "@/lib/reviews/email";
@@ -59,6 +61,7 @@ export async function preflight(c: Campaign): Promise<Finding[]> {
   const chosen = reviewsIn(versions.flatMap((v) => (v.mode === "blocks" ? v.blocks : [])));
   const withdrawn = chosen.length - (await reviewCards(chosen)).length;
   if (withdrawn) out.push({ id: "reviews", level: "look", n: withdrawn });
+  if (usesAccount(...html) && !(await getHubSettings()).on) out.push({ id: "account", level: "look" });
   if (!tested.length) out.push({ id: "test", level: "look" });
   if (!c.flowId && !(await warmupToday())) {
     const people = await countCampaignRecipients(c);

@@ -14,6 +14,7 @@ import { contactFlows } from "@/lib/flows/service";
 import { contactBrowsers } from "@/lib/channels/push";
 import { GROUP_LABEL } from "@/lib/predictions/groups";
 import { getPrediction } from "@/lib/predictions/compute";
+import { contactWishes } from "@/lib/hub/wishlist";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { titledBy } from "@/lib/page-title";
@@ -33,7 +34,7 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
   const c = await getContact(id);
   if (!c) notFound();
   const name = [c.firstName, c.lastName].filter(Boolean).join(" ");
-  const [activity, bought, inFlows, browsers, expect] = await Promise.all([contactActivity(c.id, 30), contactOrders(c.id, 20), contactFlows(c.id), contactBrowsers(c.id), getPrediction(c.id)]);
+  const [wished, activity, bought, inFlows, browsers, expect] = await Promise.all([contactWishes(c.id), contactActivity(c.id, 30), contactOrders(c.id, 20), contactFlows(c.id), contactBrowsers(c.id), getPrediction(c.id)]);
   const riskWords = { low: m("Low"), medium: m("Medium"), high: m("High") } as const;
   const dayOf = (d: Date) => f.date(d);
   const flowState = (x: { status: string; reason: string | null; heldOut: boolean }) =>
@@ -127,6 +128,18 @@ export default async function ContactPage({ params }: { params: Promise<{ id: st
               ? t("With one order to go on, these numbers come from how your typical customer behaves. They get more personal with every order.")
               : t("Worked out from this person's own orders and the usual time between orders in your shop. A rough guide, not a promise.")}
           </p>
+        </Panel>
+      )}
+      {wished.length > 0 && (
+        <Panel title={t("Wish list")} aside={<span className="text-xs text-muted">{t("{n, plural, one {# product} other {# products}}", { n: wished.length })}</span>} className="mt-5" flush>
+          <ul className="mt-2 divide-y divide-line">
+            {wished.map((w) => (
+              <li key={w.externalId} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 px-5 py-2.5 text-[13px]">
+                {w.url ? <a href={w.url} target="_blank" rel="noreferrer" className="min-w-0 font-medium hover:text-blue">{w.name}</a> : <span className="min-w-0 font-medium">{w.name}</span>}
+                <span className="num shrink-0 text-xs text-muted">{t("Added {when}", { when: when(w.addedAt) })}</span>
+              </li>
+            ))}
+          </ul>
         </Panel>
       )}
       {bought.orders.length > 0 && (

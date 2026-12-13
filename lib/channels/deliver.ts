@@ -3,6 +3,7 @@ import { customerLocale } from "@/lib/i18n/server";
 import { db } from "@/db";
 import { contacts, messages } from "@/db/schema";
 import { applyMerge, usesProduct } from "@/lib/email/merge";
+import { accountFor } from "@/lib/hub/session";
 import { asksForReview, usesOrder } from "@/lib/email/order";
 import { productFinder } from "@/lib/shop/personal";
 import type { Step } from "@/lib/flows/types";
@@ -18,7 +19,7 @@ export type Delivery = "sent" | "skipped" | { waitUntil: Date };
 export async function personFor(c: typeof contacts.$inferSelect, entryKey: string, words: string[], now: Date) {
   const who = { contactId: c.id, entryKey };
   const finder = productFinder(now, await customerLocale());
-  return { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(...words) ? await finder.subject(who) : null, order: usesOrder(...words) ? await finder.order(who) : null };
+  return { email: c.email, firstName: c.firstName, lastName: c.lastName, fields: (c.fields ?? {}) as Record<string, string>, product: usesProduct(...words) ? await finder.subject(who) : null, order: usesOrder(...words) ? await finder.order(who) : null, account: await accountFor(c.id, ...words) };
 }
 
 /**

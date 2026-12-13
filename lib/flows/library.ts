@@ -12,7 +12,7 @@ import { listSites } from "@/lib/site/sites";
 import { createFlow, updateFlow, type Flow, type StepInput } from "./service";
 import { PLACEHOLDER, type Trigger, type WaitUnit } from "./types";
 
-type Mail = { subject: string; preview: string; heading: string; body: string; /** Goes under the text. */ show?: "order" | "ask" | { products: "cart" | "viewed" | "for_you" | "best_sellers" | "newest" | "subject"; max: number }; button?: { label: string; to: "shop" | "parcel" } };
+type Mail = { subject: string; preview: string; heading: string; body: string; /** Goes under the text. */ show?: "order" | "ask" | { products: "cart" | "viewed" | "for_you" | "best_sellers" | "newest" | "subject"; max: number }; button?: { label: string; to: "shop" | "parcel" | "account" } };
 type Part = { mail: Mail } | { wait: number; unit: WaitUnit } | { only: Filter };
 export type ReadyFlow = {
   id: string;
@@ -27,6 +27,7 @@ export type ReadyFlow = {
 };
 
 const SCRIPT = m("Needs the site script on your shop.");
+const WISHES = m("Needs a wish list button on your shop. Settings, under Customer page, shows how.");
 const SHOP = m("Needs a connected shop.");
 
 /** Words in single braces are personal fields: see FIELDS. */
@@ -63,6 +64,22 @@ export const READY_FLOWS: ReadyFlow[] = [
     needs: SCRIPT,
     trigger: { type: "browse_abandoned", hours: 4 },
     parts: [{ mail: { subject: m("Want another look?"), preview: m("What you looked at today."), heading: m("Want another look?"), body: m("Hi {name},\n\nHere is what you looked at, in case you want to find it again."), show: { products: "viewed", max: 3 }, button: { label: m("Visit the shop"), to: "shop" } } }],
+  },
+  {
+    id: "wishlist",
+    name: m("Still on your wish list"),
+    about: m("One email about something a person put on their wish list three days ago and did not buy."),
+    needs: WISHES,
+    trigger: { type: "wishlist", days: 3 },
+    parts: [{ mail: { subject: m("Still on your wish list: {product}"), preview: m("We kept it for you."), heading: m("Still on your wish list"), body: m("Hi {name},\n\nYou put {product} on your wish list. If you were waiting for the right moment, here it is again."), show: { products: "subject", max: 1 }, button: { label: m("See my wish list"), to: "account" } } }],
+  },
+  {
+    id: "wishlist_low",
+    name: m("Almost sold out"),
+    about: m("Tells people when only three are left of something on their wish list."),
+    needs: m("Needs a wish list button on your shop, and a shop that counts its stock: WooCommerce, Shopify or Payload."),
+    trigger: { type: "wishlist_low", left: 3 },
+    parts: [{ mail: { subject: m("{product} is almost sold out"), preview: m("It is on your wish list, and only a few are left."), heading: m("Only a few left"), body: m("Hi {name},\n\n{product} is on your wish list, and we have only a few left. If you want it, now is the time."), show: { products: "subject", max: 1 } } }],
   },
   {
     id: "confirmation",
@@ -180,7 +197,7 @@ function write(mail: Mail, t: T, home: string): { subject: string; previewText: 
   if (mail.show === "order") blocks.push({ id: "order", type: "order", pictures: true });
   else if (mail.show === "ask") blocks.push({ id: "ask", type: "ask_review", pictures: true });
   else if (mail.show) blocks.push({ id: "products", type: "products", source: mail.show.products, max: mail.show.max, perRow: mail.show.max > 1 ? 2 : 1, label: t("See it") });
-  if (mail.button) blocks.push({ id: "button", type: "button", label: say(mail.button.label), href: mail.button.to === "parcel" ? "{{tracking_url}}" : home });
+  if (mail.button) blocks.push({ id: "button", type: "button", label: say(mail.button.label), href: mail.button.to === "parcel" ? "{{tracking_url}}" : mail.button.to === "account" ? "{{account_url}}" : home });
   return { subject: say(mail.subject), previewText: say(mail.preview), blocks };
 }
 

@@ -2,7 +2,7 @@
 import { m, type T } from "@/lib/i18n/translate";
 
 export type Finding = {
-  id: "address" | "preview" | "alt" | "size" | "test" | "warmup" | "countdown" | "feed" | "reviews";
+  id: "address" | "preview" | "alt" | "size" | "test" | "warmup" | "countdown" | "feed" | "reviews" | "account";
   /** stop: it cannot be sent like this. look: it can, but the owner may want to change it. */
   level: "stop" | "look";
   n?: number;
@@ -25,6 +25,8 @@ export function findingText(t: T, f: Finding): string {
       return t(NO_POSTS);
     case "reviews":
       return t("{n, plural, one {# review in this email is} other {# reviews in this email are}} no longer published, so people do not see {n, plural, one {it} other {them}}.", { n: f.n ?? 0 });
+    case "account":
+      return t("This email links to the customer page, which is off, so the link leads nowhere. Turn the page on in Settings under Customer page, or take the link out.");
     case "countdown":
       return t("A countdown in this email has ended already. People would see zeros.");
     case "test":

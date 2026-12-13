@@ -51,8 +51,9 @@ export const blockMeta: Record<Block["type"], [string, typeof Type]> = {
 export const SOURCES: Record<ProductSource, [string, string]> = {
   for_you: [m("Picks for them"), m("What people with the same taste bought, then best sellers. Leaves out what they already have.")],
   cart: [m("Their cart"), m("What they put in the cart in the last 7 days and did not buy. Needs the site script.")],
-  subject: [m("The flow's product"), m("For back-in-stock and price-drop flows: the product it is about.")],
+  subject: [m("The flow's product"), m("For flows about one product, such as back in stock, price drop or wish list.")],
   viewed: [m("What they looked at"), m("From the last 30 days, newest first. Needs the site script.")],
+  wishlist: [m("Their wish list"), m("What they put on their wish list and can still buy, newest first. Needs the wish list button on your shop.")],
   best_sellers: [m("Best sellers"), m("Most sold in the last 90 days, without what they already have.")],
   newest: [m("New products"), m("The newest in your shop, without what they already have.")],
 };

@@ -12,7 +12,7 @@ const url = z
   .max(2000)
   .refine((u) => /^https?:\/\/[^\s]+$/i.test(u), m("Use a link that starts with http:// or https://."));
 /** Where a click goes: a web address, or the product the email is about. */
-const linkUrl = z.string().trim().max(2000).refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || isPersonalLink(u), "Use a link that starts with http:// or https://, or {{product_url}}, {{tracking_url}} or {{review_url}}.");
+const linkUrl = z.string().trim().max(2000).refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || isPersonalLink(u), "Use a link that starts with http:// or https://, or {{product_url}}, {{tracking_url}}, {{review_url}} or {{account_url}}.");
 const maybeLink = linkUrl.optional().or(z.literal("").transform(() => undefined));
 const maybeUrl = url.optional().or(z.literal("").transform(() => undefined));
 /** Cleaned HTML. Cleaning can make it longer, so the length is checked again after it: what is stored can always be read back. */
@@ -39,7 +39,7 @@ const showTo = z
   .optional();
 /** What every block may have. `saved`: the saved block this is a copy of (lib/email/saved-blocks.ts). */
 const common = { style, showTo, saved: z.uuid().optional() };
-export const PRODUCT_SOURCES = ["cart", "subject", "for_you", "viewed", "best_sellers", "newest"] as const;
+export const PRODUCT_SOURCES = ["cart", "subject", "for_you", "viewed", "wishlist", "best_sellers", "newest"] as const;
 export type ProductSource = (typeof PRODUCT_SOURCES)[number];
 
 /** Which of the shop's products a block may pick from. Prices are in the shop's currency. `sale`: only those whose price went down. */

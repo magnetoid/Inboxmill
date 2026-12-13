@@ -48,7 +48,8 @@ import { groupMovement } from "@/lib/predictions/moves";
 import { versionB, campaignHtml, endsOf, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
 import { campaignHoldout } from "@/lib/campaigns/holdout";
 import { campaignStats, funnel, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
-import { applyMerge, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
+import { contactWishes } from "@/lib/hub/wishlist";
+import { applyMerge, SAMPLE_ACCOUNT, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
 import { SAMPLE_ORDER } from "@/lib/email/order";
 import { listSavedBlocks } from "@/lib/email/saved-blocks";
 import { listTemplates, STARTERS } from "@/lib/email/templates";
@@ -203,16 +204,16 @@ export const readTools = [
   tool({
     name: "get_contact",
     title: "Get a contact",
-    description: "One contact with tags, extra fields, number of paid orders, money spent, and status (subscribed, pending while a website signup waits for confirmation, unsubscribed, bounced or complained). For people who bought, also a prediction: when the next order is expected, the risk of losing them, and expected spend. It is arithmetic on their order history, rough when based on one or two orders.",
+    description: "One contact with tags, extra fields, number of paid orders, money spent, what is on their wish list, and status (subscribed, pending while a website signup waits for confirmation, unsubscribed, bounced or complained). For people who bought, also a prediction: when the next order is expected, the risk of losing them, and expected spend. It is arithmetic on their order history, rough when based on one or two orders.",
     access: "read",
     input: { id: idArg("contact") },
     summary: (a) => `contact ${a.id}`,
     async run(a) {
       const c = await getContact(a.id);
       if (!c) throw new ToolError("No contact with that id.");
-      const [bought, p] = await Promise.all([contactOrders(c.id, 1), getPrediction(c.id)]);
+      const [bought, p, wished] = await Promise.all([contactOrders(c.id, 1), getPrediction(c.id), contactWishes(c.id)]);
       const prediction = p && { next_order_expected: p.nextOrderAt.toISOString(), days_between_orders: Math.round(p.gapDays), risk_of_losing: p.risk, customer_group: p.group, expected_spend_next_12_months: p.expectedCents / 100, based_on_orders: p.orders };
-      return { ...contactOut(c), engagement_score: c.engagement, orders: bought.count, spent: bought.spentCents / 100, currency: bought.currency, prediction };
+      return { ...contactOut(c), engagement_score: c.engagement, orders: bought.count, spent: bought.spentCents / 100, currency: bought.currency, wish_list: wished.map((w) => ({ product_id: w.externalId, name: w.name, added_at: w.addedAt.toISOString() })), prediction };
     },
   }),
   tool({
@@ -347,7 +348,7 @@ export const readTools = [
     summary: (a) => `campaign ${a.id}`,
     async run(a) {
       const c = await mustGetCampaign(a.id);
-      const sample = { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER };
+      const sample = { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER, account: SAMPLE_ACCOUNT };
       const show = async (v: typeof c) => {
         const html = applyMerge((await campaignHtml(v)).replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), sample, "html");
         return { subject: applyMerge(v.subject, sample, "none"), html, text: htmlToText(html) };

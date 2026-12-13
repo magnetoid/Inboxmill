@@ -32,7 +32,7 @@ export async function startedBy(run: { contactId: string; entryKey: string }, no
       where x.kind = 'add_to_cart'`);
     return { ...none, products: rows.flatMap((r) => (r.name ? [r.name] : [])), value: rows.reduce((n, r) => n + Number(r.cents ?? 0), 0) };
   }
-  const product = ["browse", "stock", "price", "refill"].includes(kind) ? await productFinder(now).subject(run) : null;
+  const product = ["browse", "stock", "price", "refill", "wish", "wishlow"].includes(kind) ? await productFinder(now).subject(run) : null;
   return product ? { ...none, products: [product.name] } : none;
 }
 

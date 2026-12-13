@@ -50,6 +50,7 @@ export const ROUTES: Route[] = [
   r("GET", "/products", "list_products", "Shop"),
   r("GET", "/orders", "list_orders", "Shop"),
   r("GET", "/reviews", "list_reviews", "Shop"),
+  r("GET", "/wishlists", "list_wishlists", "Shop"),
   r("POST", "/reviews/:review_id/reply-request", "request_review_reply", "Shop"),
 
   r("GET", "/flows", "list_flows", "Flows and forms"),

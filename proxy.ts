@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
 import { workspaceForHost, WorkspaceNotFound } from "@/lib/workspace/context";
 
-const PUBLIC = [/^\/sign-in$/, /^\/setup$/, /^\/forgot-password$/, /^\/reset-password$/, /^\/invite\/[\w-]+$/, /^\/api\/auth\//, /^\/t\//, /^\/u\//, /^\/r\//, /^\/api\/reviews\//, /^\/api\/unsubscribe\//, /^\/api\/webhooks\//, /^\/api\/mcp$/, /^\/api\/v1\//, /^\/api\/site\//, /^\/s\.js$/, /^\/inboxmill-sw\.js$/, /^\/c\//, /^\/m\//];
+const PUBLIC = [/^\/sign-in$/, /^\/setup$/, /^\/forgot-password$/, /^\/reset-password$/, /^\/invite\/[\w-]+$/, /^\/api\/auth\//, /^\/t\//, /^\/u\//, /^\/r\//, /^\/a\//, /^\/account$/, /^\/api\/reviews\//, /^\/api\/unsubscribe\//, /^\/api\/webhooks\//, /^\/api\/mcp$/, /^\/api\/v1\//, /^\/api\/site\//, /^\/s\.js$/, /^\/inboxmill-sw\.js$/, /^\/c\//, /^\/m\//];
 
 // First: does this address belong to a workspace? A subdomain nobody has gets a 404, never the main workspace.
 // Then an optimistic check only: is there a session cookie at all? requireUser() does the real check.

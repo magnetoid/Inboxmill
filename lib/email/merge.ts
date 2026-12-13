@@ -2,7 +2,7 @@ import { formatFor } from "@/lib/format";
 import type { Locale } from "@/lib/i18n/locales";
 import { orderField, SAMPLE_ORDER, type OrderShown } from "./order";
 
-export type MergeContact = { email: string; firstName?: string | null; lastName?: string | null; fields: Record<string, string>; coupon?: string | null; /** When that code ends, as the customer reads it. Empty when it has no end. */ couponExpires?: string | null; /** What {{product}} and {{product_url}} say: the product a flow is about, or the first one in the cart. */ product?: { name: string; url: string } | null; /** The order a flow is about, or the last one. */ order?: OrderShown | null };
+export type MergeContact = { email: string; firstName?: string | null; lastName?: string | null; fields: Record<string, string>; coupon?: string | null; /** When that code ends, as the customer reads it. Empty when it has no end. */ couponExpires?: string | null; /** What {{product}} and {{product_url}} say: the product a flow is about, or the first one in the cart. */ product?: { name: string; url: string } | null; /** The order a flow is about, or the last one. */ order?: OrderShown | null; /** Their own link to the customer page. Empty while that page is off. */ account?: string | null };
 
 const TAG = /\{\{\s*([\w.-]+)\s*(?:\|([^}]*))?\}\}/g;
 
@@ -17,6 +17,7 @@ function lookup(name: string, c: MergeContact): string | null | undefined {
   if (name === "coupon_expires") return c.couponExpires;
   if (name === "product") return c.product?.name;
   if (name === "product_url") return c.product?.url;
+  if (name === "account_url") return c.account;
   if (name.startsWith("fields.")) return c.fields[name.slice(7)];
   return orderField(name, c.order);
 }
@@ -35,14 +36,17 @@ export function applyMerge(template: string, contact: MergeContact, escape: "htm
   });
 }
 
-const OWN_TAGS = new Set(["unsubscribe_url", "coupon", "coupon_expires", "product", "product_url", "review_url"]);
+const OWN_TAGS = new Set(["unsubscribe_url", "coupon", "coupon_expires", "product", "product_url", "review_url", "account_url"]);
 /** Whether a text shows the product it is about. */
 export const usesProduct = (...texts: string[]) => texts.some((t) => /\{\{\s*product(_url)?\s*(\|[^}]*)?\}\}/.test(t));
-/** {{product_url}}, {{tracking_url}} or {{review_url}} as a whole link address, with or without a web address to use when there is none. */
-export const isPersonalLink = (href: string) => /^\{\{\s*(?:product|tracking|review)_url\s*(\|\s*https?:\/\/[^\s{}"'<>]+\s*)?\}\}$/i.test(href.trim());
+/** Whether a text links to the customer page. */
+export const usesAccount = (...texts: string[]) => texts.some((t) => /\{\{\s*account_url\s*(\|[^}]*)?\}\}/.test(t));
+/** {{product_url}}, {{tracking_url}}, {{review_url}} or {{account_url}} as a whole link address, with or without a web address to use when there is none. */
+export const isPersonalLink = (href: string) => /^\{\{\s*(?:product|tracking|review|account)_url\s*(\|\s*https?:\/\/[^\s{}"'<>]+\s*)?\}\}$/i.test(href.trim());
 /** Puts the product's address in place of {{product_url}}, or the one after the bar, before links are tracked. */
 export const fillProductLink = (html: string, url: string | null | undefined) => html.replace(/\{\{\s*product_url\s*(?:\|([^}]*))?\}\}/g, (_, other?: string) => (url ? escapeHtml(url) : (other ?? "").trim()));
 export const SAMPLE_PRODUCT = { name: "Sample product", url: "https://example.com/sample-product" };
+export const SAMPLE_ACCOUNT = "https://example.com/account";
 /** What {{coupon}} shows before the real code is made. */
 export const SAMPLE_COUPON = "SAMPLE-CODE";
 
@@ -62,4 +66,4 @@ export const sampleEnds = (locale: Locale = "en", zone = "UTC") => couponEnds(ne
 
 /** An email as the sample person, Alex, would get it. */
 export const sampleHtml = (html: string, couponExpires: string | null = sampleEnds()): string =>
-  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON, couponExpires, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "html");
+  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON, couponExpires, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER, account: SAMPLE_ACCOUNT }, "html");

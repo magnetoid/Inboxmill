@@ -21,7 +21,7 @@ export function callerIp(req: { headers: Headers }): string {
 /** Limits for everyone together, so inventing addresses or sharing one bucket cannot fill the database. Per minute. */
 export const TOTAL_PER_MINUTE = { subscribe: 120, event: 6000, review: 60, reviews: 6000, wishlist: 6000, "hub-code": 60, "hub-check": 120 } as const;
 /** Per-address check first, then the total. A caller refused for their own address does not use up the total. */
-export const allowCaller = (kind: keyof typeof TOTAL_PER_MINUTE, req: Request, max: number) => allowIp(kind, callerIp(req), max) && allowIp(`${kind}-total`, "*", TOTAL_PER_MINUTE[kind]);
+export const allowCaller = (kind: keyof typeof TOTAL_PER_MINUTE, req: { headers: Headers }, max: number) => allowIp(kind, callerIp(req), max) && allowIp(`${kind}-total`, "*", TOTAL_PER_MINUTE[kind]);
 
 /** True if this address may make another request of this kind now: at most `max` in any minute. In memory, per process. */
 export function allowIp(kind: string, ip: string, max: number, now = Date.now()): boolean {

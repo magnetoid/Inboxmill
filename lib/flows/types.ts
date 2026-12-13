@@ -23,7 +23,11 @@ export type Trigger =
   /** Someone asked to hear when a sold-out product is back, and it is. */
   | { type: "back_in_stock" }
   /** A product someone looked at got at least this much cheaper. */
-  | { type: "price_drop"; percent: number };
+  | { type: "price_drop"; percent: number }
+  /** Something has been on the person's wish list this long and they have not bought it. */
+  | { type: "wishlist"; days: number }
+  /** Something on the person's wish list is almost sold out: this many left, or fewer. */
+  | { type: "wishlist_low"; left: number };
 export type WaitUnit = "minutes" | "hours" | "days";
 export type Step =
   | { id: string; type: "wait"; amount: number; unit: WaitUnit }
@@ -57,7 +61,7 @@ export type Again = { mode: "once" } | { mode: "always" } | { mode: "days"; days
 export type Rules = { only?: Filter; about?: About; exit?: { ordered?: boolean; filter?: Filter }; again?: Again };
 export type FlowStatus = "draft" | "live" | "paused";
 /** Triggers that may bring the same person in again, once for each new occasion. */
-export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event", "back_in_stock", "price_drop", "replenish"];
+export const REPEATING: Trigger["type"][] = ["cart_abandoned", "browse_abandoned", "date", "event", "back_in_stock", "price_drop", "replenish", "wishlist", "wishlist_low"];
 const ORDER_TRIGGERS: Trigger["type"][] = ["order_placed", "order_shipped", "order_delivered", "order_refunded", "order_cancelled"];
 /** Only these can be about something the person did, and so go to people who are not subscribed. */
 export const canBeTransactional = (type: Trigger["type"]) => ORDER_TRIGGERS.includes(type) || type === "event";
@@ -67,7 +71,7 @@ export const nobodyHeldBack = (f: { trigger: Trigger; transactional: boolean }) 
 export function aboutOf(type: Trigger["type"]): About["what"][] {
   if (ORDER_TRIGGERS.includes(type) || type === "cart_abandoned") return ["value", "product"];
   if (type === "event") return ["property"];
-  return ["browse_abandoned", "back_in_stock", "price_drop", "replenish"].includes(type) ? ["product"] : [];
+  return ["browse_abandoned", "back_in_stock", "price_drop", "replenish", "wishlist", "wishlist_low"].includes(type) ? ["product"] : [];
 }
 export const MAX_DEPTH = 3;
 /** Where the buttons of a ready-made flow lead when the shop is not known yet. */
@@ -112,6 +116,10 @@ export function describeTrigger(tr: Trigger, t: T = english): string {
       return t("When a product someone waits for is back in stock");
     case "price_drop":
       return t("When a product someone looked at gets at least {percent}% cheaper", { percent: tr.percent });
+    case "wishlist":
+      return t("When something is on someone's wish list for {n, plural, one {# day} other {# days}} and they have not bought it", { n: tr.days });
+    case "wishlist_low":
+      return t("When only {n, number} or fewer are left of something on someone's wish list", { n: tr.left });
   }
 }
 

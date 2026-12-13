@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts } from "@/db/schema";
 import { signToken, verifyToken } from "@/lib/crypto";
+import { usesAccount } from "@/lib/email/merge";
+import { baseUrl } from "@/lib/workspace/context";
 import { getHubSettings } from "./settings";
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -20,6 +22,8 @@ const fresh = (at: string | undefined, days: number, now: number) => age(at, now
 
 /** The page's address for an email. Shows no orders, and works for a week. */
 export const accountUrl = (base: string, contactId: string, now = Date.now()): string => `${base}/a/${signToken({ k: "a", s: contactId, l: now.toString(36) })}`;
+/** What {{account_url}} says in one person's message. Null when nothing asks for it, or the page is off. */
+export const accountFor = async (contactId: string, ...words: string[]): Promise<string | null> => (usesAccount(...words) && (await getHubSettings()).on ? accountUrl(await baseUrl(), contactId) : null);
 export function readAccountLink(token: string, now = Date.now()): string | null {
   const t = verifyToken(token);
   return t?.k === "a" && UUID.test(t.s) && fresh(t.l, LINK_DAYS, now) ? t.s : null;

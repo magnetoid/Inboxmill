@@ -19,7 +19,7 @@ import { isChannel, type Channel } from "./audience";
 import { normalizePhone } from "@/lib/channels/consent";
 import { quietZone, textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
-import { applyMerge, couponEnds, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT, sampleEnds } from "@/lib/email/merge";
+import { applyMerge, couponEnds, escapeHtml, SAMPLE_ACCOUNT, SAMPLE_COUPON, SAMPLE_PRODUCT, sampleEnds } from "@/lib/email/merge";
 import { SAMPLE_ORDER } from "@/lib/email/order";
 import { withReviews } from "@/lib/reviews/email";
 import { feedsIn, NO_POSTS, readFeed, withPosts } from "@/lib/email/feed";
@@ -307,7 +307,7 @@ async function sendSample(active: NonNullable<Awaited<ReturnType<typeof getActiv
     t: await customerT(),
     html: await campaignHtml(c),
     subject: c.subject || c.name,
-    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER },
+    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER, account: SAMPLE_ACCOUNT },
     transactional: flow?.transactional,
     sendId: "test",
     linkIds: new Map(),
@@ -344,7 +344,7 @@ export async function sendTextTest(campaignId: string, raw: string): Promise<{ o
   const creds = await textCredentials();
   if (!creds) return { ok: false, error: m("Connect Twilio in Settings first.") };
   if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
-  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "none");
+  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER, account: SAMPLE_ACCOUNT }, "none");
   const r = await keepTest(c.id, to, null, await sendText(creds, c.channel, to, `[Test] ${body}`));
   return r.ok ? { ok: true, to } : { ok: false, error: r.error };
 }

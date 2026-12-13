@@ -13,8 +13,8 @@ While it is off, the page says so, the buttons do not appear, and `{{account_url
 
 Two levels, because emails get forwarded.
 
-1. **Link** from an email (`{{account_url}}`, token `{k: "a", s: contact, l: when}`, 7 days). Shows the wish list, what they looked at and
-   what they choose to get by email. Never orders: "See your orders" sends a code to the address on file.
+1. **Link** from an email (`{{account_url}}`, token `{k: "a", s: contact, l: when}`, 7 days). Shows the wish list and
+   what they choose to get by email. Never orders or what they looked at: "See your orders" sends a code to the address on file.
 2. **Code**: six digits by email, 10 minutes, five tries. Shows everything.
 
 - `/a/[token]` is a page with nothing in it but a check: it sets the session and goes on to `/account`. An old link goes to the page that asks for a code.
@@ -33,7 +33,7 @@ Two levels, because emails get forwarded.
 
 - **Orders** (level 2): the last 20, with date, state in plain words, items, total, the tracking link, and "Write a review" when there is something to review.
 - **Wish list**: picture, name, price (and the price before, if it dropped), sold out or not, a link to the product, "Remove".
-- **You looked at**: from the last 30 days.
+- **You looked at** (level 2): from the last 30 days.
 - **Emails**: the topics, as on the preferences page. Someone who unsubscribed is told so, and is not signed up again here.
 - "Sign out".
 

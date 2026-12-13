@@ -10,6 +10,7 @@ const SHOWN = [...SITE, "product", "price"];
 export const THINGS = {
   order: { label: m("placed an order"), pick: m("Placed an order"), properties: ["total", "product", "country", "city"] },
   review: { label: m("wrote a review"), pick: m("Wrote a review"), properties: ["rating", "product"] },
+  wishlist: { label: m("put something on their wish list"), pick: m("Put something on their wish list"), properties: ["product"] },
   email_sent: { label: m("got an email"), pick: m("Got an email"), properties: ["campaign"] },
   email_open: { label: m("opened an email"), pick: m("Opened an email"), properties: ["campaign"] },
   email_click: { label: m("clicked in an email"), pick: m("Clicked in an email"), properties: ["campaign", "link"] },
@@ -40,4 +41,4 @@ export const PROPERTY_LABEL: Record<string, string> = {
 export const NUMBERS = ["total", "price", "rating"];
 /** Kept for 180 days only (lib/site/events.ts, lib/events/custom.ts), so "ever" is at most that. */
 export const KEPT_DAYS = 180;
-export const isShortLived = (what: Thing) => !["order", "review", "email_sent", "email_open", "email_click"].includes(what);
+export const isShortLived = (what: Thing) => !["order", "review", "wishlist", "email_sent", "email_open", "email_click"].includes(what);
