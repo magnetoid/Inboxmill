@@ -207,6 +207,8 @@ export const campaigns = pgTable("campaigns", {
   coupon: jsonb("coupon").$type<CouponSettings>(),
   couponCode: text("coupon_code"),
   couponMadeAt: ts("coupon_made_at"),
+  /** When the shared code ends. Empty for one without an end, and for codes made before this was kept. */
+  couponExpiresAt: ts("coupon_expires_at"),
   /** The blog posts in this email, kept when it was sent, scheduled or asked for, by the feed's address. A draft shows the newest instead. */
   posts: jsonb("posts").$type<Record<string, FeedPost[]>>(),
   /** When each person gets it: once, zone or habit (lib/campaigns/timing-types.ts). */

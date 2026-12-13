@@ -12,6 +12,14 @@ import { changeSavedBlock, createSavedBlock, deleteSavedBlock, listSavedBlocks, 
 import { listTemplates, saveTemplate } from "@/lib/email/templates";
 import { createCampaign, getCampaign, updateCampaign } from "@/lib/campaigns/service";
 import { stopBoss } from "@/lib/queue";
+import { saveProvider } from "@/lib/providers";
+import { cancelCampaign, runCampaign, startCampaign } from "@/lib/campaigns/send";
+import { connectShop } from "@/lib/shop/connection";
+import { startFakeWoo, WOO_KEY, WOO_SECRET } from "./helpers/woo";
+import { createFlow, setFlowStatus, updateFlow } from "@/lib/flows/service";
+import { advanceFlows } from "@/lib/flows/engine";
+import { enterFlows } from "@/lib/flows/enter";
+import { readCountdown } from "@/lib/countdown/link";
 
 const text = (id: string, words: string, more: object = {}): Block => parseBlocks([{ id, type: "text", text: words, ...more }])[0];
 const wordsOf = (bs: Block[]) => bs.flatMap((b) => (b.type === "columns" ? b.columns.flat() : [b])).map((b) => (b.type === "text" ? b.text : b.type));
@@ -78,5 +86,125 @@ describe("saved blocks", () => {
     expect((await changeSavedBlock(inner.id, text("x", "y"))).ok).toBe(false);
     expect((await changeSavedBlock(s.id, text("x", "now a text"))).ok).toBe(false);
     await expect(createSavedBlock("Bad", { id: "1", type: "button", label: "x", href: "javascript:1" } as never)).rejects.toThrow();
+  });
+});
+
+describe("a code for each person", () => {
+  let smtp: Awaited<ReturnType<typeof startFakeSmtp>>;
+  let shop: Awaited<ReturnType<typeof startFakeWoo>>;
+  beforeEach(async () => {
+    await resetDb();
+    smtp = await startFakeSmtp();
+    shop = await startFakeWoo();
+    await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Shop", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+    expect(await connectShop({ url: shop.url, key: WOO_KEY, secret: WOO_SECRET })).toEqual({ ok: true });
+    for (const email of ["a@example.com", "b@example.com"]) await makeContact({ email });
+  });
+  afterEach(async () => {
+    await smtp.stop();
+    await shop.stop();
+  });
+  const own = { type: "percent" as const, amount: 10, days: 3, each: true as const };
+  const sale = async (patch: object = {}) => updateCampaign((await createCampaign("Sale")).id, { subject: "Sale", coupon: own, blocks: parseBlocks([{ id: "c", type: "coupon", text: "Just for you" }]), ...patch });
+  const run = (id: string) => runCampaign(id, { sleep: async () => {} });
+  const codesOf = (id: string) => db.select().from(couponCodes).where(eq(couponCodes.campaignId, id));
+  const days = (d: Date) => (d.getTime() - Date.now()) / 86_400_000;
+
+  it("is made when their email goes out, is valid from then, and can be used once", async () => {
+    const c = await sale();
+    expect(await startCampaign(c.id)).toMatchObject({ ok: true });
+    expect(shop.state.coupons).toHaveLength(0);
+    await run(c.id);
+    const codes = await codesOf(c.id);
+    expect(codes).toHaveLength(2);
+    expect(new Set(codes.map((x) => x.code)).size).toBe(2);
+    for (const x of codes) {
+      expect(x.madeAt).not.toBeNull();
+      expect(days(x.expiresAt)).toBeCloseTo(3, 1);
+      expect(shop.state.coupons).toContainEqual(expect.objectContaining({ code: x.code, usage_limit: 1, date_expires_gmt: x.expiresAt.toISOString().slice(0, 19) }));
+      const [s] = await db.select().from(sends).where(eq(sends.contactId, x.contactId));
+      const mail = smtp.messages.find((y) => y.to.includes(s.email))!;
+      expect(mail.html).toContain(x.code);
+      expect(mail.html).toContain("Just for you");
+      expect(mail.html).toMatch(/Valid until \d+ \w+/);
+    }
+    expect((await getCampaign(c.id))!.couponCode).toBeNull();
+  });
+
+  it("waits while the shop is down, says why, and never makes two for one person", async () => {
+    const c = await sale();
+    await startCampaign(c.id);
+    shop.state.mode = "error";
+    await run(c.id);
+    expect(smtp.messages).toHaveLength(0);
+    const failed = await db.select().from(sends).where(eq(sends.campaignId, c.id));
+    expect(failed.map((s) => s.status)).toEqual(["queued", "queued"]);
+    expect(failed[0].error).toMatch(/shop/i);
+    shop.state.mode = "ok";
+    // The shop made one of them after all, and its answer was lost.
+    const [first] = await codesOf(c.id);
+    shop.state.coupons.push({ id: 99, code: first.code });
+    await db.update(sends).set({ nextAttemptAt: new Date(0) }).where(eq(sends.campaignId, c.id));
+    await run(c.id);
+    expect(smtp.messages).toHaveLength(2);
+    expect(shop.state.coupons).toHaveLength(2);
+    expect((await codesOf(c.id)).every((x) => x.madeAt)).toBe(true);
+  });
+
+  it("works in a flow, for each occasion, with a countdown to its end", async () => {
+    const f = await createFlow({ name: "Welcome", trigger: { type: "subscribed" } });
+    const step = (await updateFlow(f.id, { steps: [{ type: "email" }] })).steps[0];
+    if (step.type !== "email") throw new Error("no email");
+    await updateCampaign(step.campaignId, { subject: "Hi", coupon: own, blocks: parseBlocks([{ id: "t", type: "text", text: "{{coupon}} until {{coupon_expires}}" }, { id: "d", type: "countdown", ends: "coupon" }]) });
+    expect(await setFlowStatus(f.id, "live")).toEqual({ ok: true });
+    expect(shop.state.coupons).toHaveLength(0);
+    const p = await makeContact({ email: "new@example.com" });
+    await enterFlows({ type: "subscribed" }, p.id);
+    await advanceFlows();
+    await run(step.campaignId);
+    const [x] = await codesOf(step.campaignId);
+    expect(days(x.expiresAt)).toBeCloseTo(3, 1);
+    expect(smtp.messages[0].html).toContain(`${x.code} until `);
+    const token = smtp.messages[0].html!.match(/\/t\/d\/([^"]+)/)![1];
+    expect(Math.abs(readCountdown(token)!.at.getTime() - x.expiresAt.getTime())).toBeLessThan(1000);
+  });
+
+  it("a shared code says when it ends too; one without an end says nothing of it", async () => {
+    const c = await sale({ coupon: { type: "percent", amount: 10, days: 3 }, blocks: parseBlocks([{ id: "c", type: "coupon" }, { id: "d", type: "countdown", ends: "coupon" }]) });
+    const at = new Date(Date.now() + 86_400_000);
+    expect(await startCampaign(c.id, { at })).toMatchObject({ ok: true });
+    expect(days((await getCampaign(c.id))!.couponExpiresAt!)).toBeCloseTo(4, 1);
+    await db.update(campaigns).set({ scheduledAt: new Date(0) }).where(eq(campaigns.id, c.id));
+    await run(c.id);
+    expect(smtp.messages[0].html).toMatch(/Valid until/);
+    expect(smtp.messages[0].html).toContain("/t/d/");
+
+    const f = await createFlow({ name: "Welcome", trigger: { type: "subscribed" } });
+    const step = (await updateFlow(f.id, { steps: [{ type: "email" }] })).steps[0];
+    if (step.type !== "email") throw new Error("no email");
+    await updateCampaign(step.campaignId, { subject: "Hi", coupon: { type: "percent", amount: 10, days: 3 }, blocks: parseBlocks([{ id: "c", type: "coupon" }, { id: "d", type: "countdown", ends: "coupon" }]) });
+    // A countdown to an end that never comes.
+    expect((await setFlowStatus(f.id, "live")).ok).toBe(false);
+    await updateCampaign(step.campaignId, { blocks: parseBlocks([{ id: "c", type: "coupon" }]) });
+    expect(await setFlowStatus(f.id, "live")).toEqual({ ok: true });
+    const p = await makeContact({ email: "new@example.com" });
+    await enterFlows({ type: "subscribed" }, p.id);
+    await advanceFlows();
+    smtp.messages.length = 0;
+    await run(step.campaignId);
+    expect(smtp.messages).toHaveLength(1);
+    expect(smtp.messages[0].html).not.toContain("Valid until");
+  });
+
+  it("cannot start without a code to show or a shop to make it, and cannot lose its code while scheduled", async () => {
+    const bare = await sale({ coupon: null });
+    expect((await startCampaign(bare.id)).ok).toBe(false);
+    const c = await sale();
+    expect((await startCampaign(c.id, { at: new Date(Date.now() + 3600_000) })).ok).toBe(true);
+    await updateCampaign(c.id, { subject: "Sale!" });
+    await expect(updateCampaign(c.id, { coupon: null })).rejects.toThrow();
+    await expect(updateCampaign(c.id, { coupon: { type: "percent", amount: 10, days: 3 } })).rejects.toThrow();
+    await cancelCampaign(c.id);
+    await updateCampaign(c.id, { coupon: null });
   });
 });

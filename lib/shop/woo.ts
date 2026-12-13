@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { categoriesOf, cents, nameOf, placeOf, quantity, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
+import { categoriesOf, cents, nameOf, placeOf, quantity, CodeTaken, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 export { ShopError, TOO_SLOW, type ShopKeys };
@@ -134,14 +134,18 @@ export const woocommerce: ShopConnector = {
     });
   },
   async createCoupon(k, c) {
-    await wooClient(k).post("/coupons", {
+    const made = wooClient(k).post("/coupons", {
       code: c.code,
       discount_type: c.type === "percent" ? "percent" : "fixed_cart",
       amount: String(c.amount),
       usage_limit_per_user: 1,
+      ...(c.once ? { usage_limit: 1 } : {}),
       // In UTC: a plain date_expires is read in the shop's own time zone.
       ...(c.expiresAt ? { date_expires_gmt: c.expiresAt.toISOString().slice(0, 19) } : {}),
       description: c.title,
+    });
+    await made.catch((e) => {
+      throw e instanceof ShopError && e.code === "woocommerce_rest_coupon_code_already_exists" ? new CodeTaken(e.message) : e;
     });
   },
   webhooks: {

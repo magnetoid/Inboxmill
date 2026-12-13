@@ -4,7 +4,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { categoriesOf, cents, idOf, nameOf, placeOf, quantity, secondBefore, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
+import { categoriesOf, cents, idOf, nameOf, placeOf, quantity, secondBefore, CodeTaken, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const VERSION = () => process.env.SHOPIFY_API_VERSION || "2026-10";
@@ -244,9 +244,9 @@ export const shopify: ShopConnector = {
   },
   async createCoupon(k, c) {
     const value = c.type === "percent" ? { percentage: c.amount / 100 } : { discountAmount: { amount: c.amount.toFixed(2), appliesOnEachItem: false } };
-    let r: { discountCodeBasicCreate?: { userErrors?: { message?: string }[] } };
+    let r: { discountCodeBasicCreate?: { userErrors?: { message?: string; code?: string }[] } };
     try {
-      r = await gql(k, `mutation($basicCodeDiscount: DiscountCodeBasicInput!) { discountCodeBasicCreate(basicCodeDiscount: $basicCodeDiscount) { codeDiscountNode { id } userErrors { field message } } }`, {
+      r = await gql(k, `mutation($basicCodeDiscount: DiscountCodeBasicInput!) { discountCodeBasicCreate(basicCodeDiscount: $basicCodeDiscount) { codeDiscountNode { id } userErrors { field message code } } }`, {
         basicCodeDiscount: {
           title: c.title,
           code: c.code,
@@ -255,6 +255,7 @@ export const shopify: ShopConnector = {
           context: { all: "ALL" },
           customerGets: { value, items: { all: true } },
           appliesOncePerCustomer: true,
+          ...(c.once ? { usageLimit: 1 } : {}),
         },
       });
     } catch (e) {
@@ -262,6 +263,7 @@ export const shopify: ShopConnector = {
       throw e;
     }
     const err = r.discountCodeBasicCreate?.userErrors?.[0];
+    if (err?.code === "TAKEN") throw new CodeTaken("Shopify has this discount code already.");
     if (err) throw new ShopError(`Shopify did not make the discount code: ${String(err.message ?? "unknown").slice(0, 200)}`);
   },
   webhooks: {

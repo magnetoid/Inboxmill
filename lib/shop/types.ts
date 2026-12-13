@@ -100,11 +100,16 @@ export interface ShopConnector {
   createCoupon?(k: ShopKeys, c: NewCoupon): Promise<void>;
 }
 
-/** A discount code: a percentage or a fixed amount off the whole order, once per customer, until `expiresAt` (null: no end). */
-export type NewCoupon = { code: string; type: "percent" | "fixed"; amount: number; expiresAt: Date | null; title: string };
+/** A discount code: a percentage or a fixed amount off the whole order, once per customer, until `expiresAt` (null: no end). `once`: for one person, so it works a single time. */
+export type NewCoupon = { code: string; once?: boolean; type: "percent" | "fixed"; amount: number; expiresAt: Date | null; title: string };
 
 /** A problem talking to the shop, in words the owner can act on. */
-export class ShopError extends Error {}
+export class ShopError extends Error {
+  /** The shop's own name for the problem, when it gave one. */
+  code?: string;
+}
+/** The shop has this discount code already. */
+export class CodeTaken extends ShopError {}
 
 export const TOO_SLOW = m("The shop took too long to answer. Inboxmill tries again by itself.");
 
@@ -166,7 +171,12 @@ export async function shopFetch(url: string | URL, init: RequestInit & { timeout
   if (res.status === 401 || res.status === 403) throw new ShopError(words.refused);
   if (res.status === 404) throw new ShopError(words.notShop);
   if (res.status === 429) throw new ShopError(m("The shop asked Inboxmill to slow down. It tries again by itself."));
-  if (!res.ok) throw new ShopError(`The shop answered with an error (${res.status}).`);
+  if (!res.ok) {
+    const e = new ShopError(`The shop answered with an error (${res.status}).`);
+    const said = (await res.json().catch(() => null)) as { code?: unknown } | null;
+    if (typeof said?.code === "string") e.code = said.code;
+    throw e;
+  }
   try {
     return await res.json();
   } catch (e) {

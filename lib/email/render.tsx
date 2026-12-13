@@ -114,6 +114,14 @@ function BlockView({ b, t, width, words, place }: Shown) {
         </table>
       );
     }
+    case "coupon":
+      return (
+        <Section style={{ margin: "0 0 24px", padding: "18px 16px", border: `2px dashed ${ink}`, borderRadius: r, textAlign: align ?? "center" }}>
+          {b.text && <Text style={{ color: ink, fontSize: 15, lineHeight: "22px", margin: "0 0 6px" }}>{b.text}</Text>}
+          <Text style={{ color: ink, fontSize: 24, lineHeight: "32px", fontWeight: 700, letterSpacing: 1, fontFamily: FONTS.mono, margin: 0 }}>{"{{coupon}}"}</Text>
+          <Text data-ends="" style={{ color: ink, fontSize: 13, lineHeight: "20px", margin: "6px 0 0" }}>{words("Valid until {when}", { when: "{{coupon_expires}}" })}</Text>
+        </Section>
+      );
     case "countdown": {
       if (b.ends !== "date" || !b.at) return null; // made into a date before this (lib/email/personal.ts)
       const at = new Date(b.at);

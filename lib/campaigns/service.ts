@@ -19,7 +19,7 @@ import { isChannel, type Channel } from "./audience";
 import { normalizePhone } from "@/lib/channels/consent";
 import { quietZone, textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
-import { applyMerge, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
+import { applyMerge, couponEnds, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT, sampleEnds } from "@/lib/email/merge";
 import { SAMPLE_ORDER } from "@/lib/email/order";
 import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
 import { productFinder } from "@/lib/shop/personal";
@@ -32,7 +32,7 @@ type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" 
 export const SCHEDULED_NO_COUPON = m("This campaign is scheduled without a discount code. Cancel the schedule, add the code, and schedule it again: the code is made then.");
 export const COUPON_INVALID = m("The discount code settings are not valid: up to 100% off, valid 1 to 365 days.");
 export const COUPON_MADE = m("The discount code was already made in your shop, so it stays as it is. Make a copy of the email to use another one.");
-const couponSchema = z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365) }).strict().refine((c) => c.type !== "percent" || c.amount <= 100);
+const couponSchema = z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365), each: z.literal(true).optional() }).strict().refine((c) => c.type !== "percent" || c.amount <= 100);
 
 const abTestSchema = z
   .object({
@@ -120,7 +120,7 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
     if (next && !next.success) throw new Error(COUPON_INVALID);
     const value = next ? next.data : null;
     // A made code is already in the shop and maybe in people's inboxes: it does not change under them.
-    const same = !!value && !!c.coupon && value.type === c.coupon.type && value.amount === c.coupon.amount && value.days === c.coupon.days;
+    const same = !!value && !!c.coupon && value.type === c.coupon.type && value.amount === c.coupon.amount && value.days === c.coupon.days && !!value.each === !!c.coupon.each;
     if (c.couponCode && !same) throw new Error(COUPON_MADE);
     set.coupon = value;
   }
@@ -148,8 +148,10 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   // A code is made when the campaign is scheduled. One scheduled without a code would go out with an empty {{coupon}}.
   if (c.status === "scheduled" && !c.couponCode) {
     const m = { ...c, ...set } as typeof c;
+    // People's own codes are made while it is sent. Going from that to a shared code, or to none, would leave a code nobody made.
+    if (!!c.coupon?.each !== !!m.coupon?.each) throw new Error(SCHEDULED_NO_COUPON);
     const words = [m.subject, m.previewText ?? "", m.text, m.html, JSON.stringify(m.blocks), m.abTest?.subjectB ?? "", m.abTest?.previewTextB ?? "", JSON.stringify(m.abTest?.blocksB ?? "")].join(" ");
-    if (m.coupon || /\{\{\s*coupon\b/.test(words)) throw new Error(SCHEDULED_NO_COUPON);
+    if (!m.coupon?.each && (m.coupon || /\{\{\s*coupon\b|"type":"coupon"|"ends":"coupon"/.test(words))) throw new Error(SCHEDULED_NO_COUPON);
   }
   // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
   const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, allowed))).returning();
@@ -250,6 +252,14 @@ async function keepTest<R extends { ok: boolean; error?: string }>(campaignId: s
 /** The campaign as people who get B see it. */
 export const versionB = (c: Campaign): Campaign => ({ ...c, subject: c.abTest?.subjectB || c.subject, previewText: c.abTest?.previewTextB || c.previewText, blocks: blocksOfB(c) ?? c.blocks });
 
+/** When the code ends, as a test or preview shows it: the real end, else a sample. Null for a flow's shared code, which has none. */
+export async function endsOf(c: Pick<Campaign, "coupon" | "couponExpiresAt" | "flowId">): Promise<string | null> {
+  const [locale, zone] = [await customerLocale(), await quietZone()];
+  if (c.couponExpiresAt) return couponEnds(c.couponExpiresAt, locale, zone);
+  if (c.coupon && c.flowId && !c.coupon.each) return null;
+  return c.coupon ? couponEnds(new Date(Date.now() + c.coupon.days * 86_400_000), locale, zone) : sampleEnds(locale, zone);
+}
+
 async function sendSample(active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>, c: Campaign, to: string, label: string): Promise<SendResult> {
   const [flow] = c.flowId ? await db.select({ transactional: flows.transactional }).from(flows).where(eq(flows.id, c.flowId)) : [];
   const email = prepareForRecipient({
@@ -257,7 +267,7 @@ async function sendSample(active: NonNullable<Awaited<ReturnType<typeof getActiv
     t: await customerT(),
     html: await campaignHtml(c),
     subject: c.subject || c.name,
-    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER },
+    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER },
     transactional: flow?.transactional,
     sendId: "test",
     linkIds: new Map(),
@@ -294,7 +304,7 @@ export async function sendTextTest(campaignId: string, raw: string): Promise<{ o
   const creds = await textCredentials();
   if (!creds) return { ok: false, error: m("Connect Twilio in Settings first.") };
   if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
-  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "none");
+  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "none");
   const r = await keepTest(c.id, to, null, await sendText(creds, c.channel, to, `[Test] ${body}`));
   return r.ok ? { ok: true, to } : { ok: false, error: r.error };
 }

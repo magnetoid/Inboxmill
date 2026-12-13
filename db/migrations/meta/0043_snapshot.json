@@ -1,5 +1,5 @@
 {
-  "id": "a946078e-bbc7-4922-9fa6-fa112a902028",
+  "id": "946228a3-f10c-4c1e-b2da-e1187b1dfa6f",
   "prevId": "0c78b406-7764-4aed-820a-3435c17a1d9d",
   "version": "7",
   "dialect": "postgresql",
@@ -544,6 +544,12 @@
         },
         "coupon_made_at": {
           "name": "coupon_made_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "coupon_expires_at": {
+          "name": "coupon_expires_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
