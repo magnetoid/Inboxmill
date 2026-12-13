@@ -40,7 +40,11 @@ import { contactOrders, shopOverview } from "@/lib/shop/stats";
 import { COUNTED } from "@/lib/shop/link";
 import { countRecipients, parseFilter, type Filter } from "@/lib/contacts/filter";
 import { audienceCounts, getContact, listContacts, listFieldNames, listTagNames } from "@/lib/contacts/service";
-import { listSavedFilters } from "@/lib/contacts/saved-filters";
+import { getSavedFilter, listSavedFilters } from "@/lib/contacts/saved-filters";
+import { FILTER_HELP } from "@/lib/contacts/filter-help";
+import { checkRefs, filterOptions } from "@/lib/contacts/filter-refs";
+import { growthOf } from "@/lib/contacts/growth";
+import { groupMovement } from "@/lib/predictions/moves";
 import { versionB, campaignHtml, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
 import { campaignHoldout } from "@/lib/campaigns/holdout";
 import { campaignStats, funnel, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
@@ -57,13 +61,6 @@ import { makeT } from "@/lib/i18n/translate";
 import { getPrediction } from "@/lib/predictions/compute";
 
 const EN = makeT("en", {});
-const FILTER_HELP =
-  'A filter: { "version": 1, "match": "all" | "any", "conditions": [ ... ] }. A condition is { "type": "tag", "op": "has" | "has_not", "tag": "vip" }, ' +
-  '{ "type": "field", "field": "country", "op": "equals" | "not_equals" | "contains", "value": "IE" }, { "type": "field", "field": "country", "op": "is_set" | "is_not_set" }, or another filter. ' +
-  'About what people did ("days" means in the last N days; optional where marked ?): { "type": "orders", "op": "at_least" | "at_most" | "exactly", "count": 2, "days"?: 90 }, ' +
-  '{ "type": "spent", "op": "at_least" | "at_most", "amount": 100, "days"?: 365 } in the shop\'s currency, { "type": "bought", "op": "has" | "has_not", "product": "<product id from list_products>", "days"?: 30 }, ' +
-  '{ "type": "visited", "op": "has" | "has_not", "days": 30 }, { "type": "viewed_product", "op": "has" | "has_not", "text": "sencha", "days": 30 }, ' +
-  '{ "type": "email", "op": "opened" | "clicked" | "not_opened", "days": 30 }, { "type": "added", "op": "within" | "before", "days": 7 }, { "type": "quiet", "op": "is" | "is_not" } (people who stopped reading; campaigns leave them out unless the filter asks for them), { "type": "customer_group", "group": "champions" | "loyal" | "promising" | "new" | "at_risk" | "lost" } (worked out each night from how recently, how often and for how much people bought). Only paid orders count.';
 export const filterArg = z.unknown().describe(FILTER_HELP);
 
 export function readFilter(raw: unknown): Filter {
@@ -72,6 +69,21 @@ export function readFilter(raw: unknown): Filter {
   } catch {
     throw new ToolError("That is not a valid filter.");
   }
+}
+
+/** A filter whose ids are real, with the present names next to them: the owner reads those names. */
+export async function namedFilter(raw: unknown): Promise<Filter> {
+  const { filter, problems } = await checkRefs(readFilter(raw));
+  if (problems.length) throw new ToolError(problems.join(" "));
+  return filter;
+}
+
+/** Steps, rules or blocks with every filter in them checked: its ids are real and carry their present names. */
+export async function withNames<V>(v: V): Promise<V> {
+  if (!v || typeof v !== "object") return v;
+  if (Array.isArray(v)) return (await Promise.all(v.map(withNames))) as V;
+  if ("conditions" in v && "match" in v) return (await namedFilter(v)) as V;
+  return Object.fromEntries(await Promise.all(Object.entries(v).map(async ([k, x]) => [k, await withNames(x)]))) as V;
 }
 
 type ContactLike = { id: string; email: string; firstName: string | null; lastName: string | null; status: string; tags: string[]; fields: unknown; source?: string | null; createdAt: Date; phone?: string | null; smsConsentAt?: Date | null; whatsappConsentAt?: Date | null; customerOnly?: boolean };
@@ -189,7 +201,7 @@ export const readTools = [
       if (!c) throw new ToolError("No contact with that id.");
       const [bought, p] = await Promise.all([contactOrders(c.id, 1), getPrediction(c.id)]);
       const prediction = p && { next_order_expected: p.nextOrderAt.toISOString(), days_between_orders: Math.round(p.gapDays), risk_of_losing: p.risk, customer_group: p.group, expected_spend_next_12_months: p.expectedCents / 100, based_on_orders: p.orders };
-      return { ...contactOut(c), orders: bought.count, spent: bought.spentCents / 100, currency: bought.currency, prediction };
+      return { ...contactOut(c), engagement_score: c.engagement, orders: bought.count, spent: bought.spentCents / 100, currency: bought.currency, prediction };
     },
   }),
   tool({
@@ -226,7 +238,56 @@ export const readTools = [
     access: "read",
     input: { filter: filterArg },
     summary: () => "a filter",
-    run: async (a) => ({ people: await countRecipients(readFilter(a.filter)) }),
+    async run(a) {
+      const filter = await namedFilter(a.filter);
+      return { people: await countRecipients(filter), words: describeFilter(filter) };
+    },
+  }),
+  tool({
+    name: "prepare_filter",
+    title: "Check a filter before saving it",
+    description: "Turns your draft into a checked filter: says it in words the owner can read, with the present names of what it refers to, and how many people would get a campaign with it. Saves nothing: use save_filter for that.",
+    access: "read",
+    input: { filter: filterArg },
+    summary: () => "a filter",
+    async run(a) {
+      const filter = await namedFilter(a.filter);
+      return { filter, words: describeFilter(filter), people: await countRecipients(filter) };
+    },
+  }),
+  tool({
+    name: "list_filter_options",
+    title: "List what a filter can name",
+    description: "Tags, extra fields, product categories, the owner's own events with their properties, forms, saved filters, and the countries orders went to. Use these names and ids in a filter. Products are in list_products.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      const o = await filterOptions({ products: 0 });
+      return { tags: o.tags, fields: o.fields, categories: o.categories, events: o.events, forms: o.forms, saved_filters: o.segments, countries: o.countries };
+    },
+  }),
+  tool({
+    name: "filter_growth",
+    title: "How a saved filter grew",
+    description: "How many subscribed people a saved filter had on each day, up to 365 days back. Starts again when its conditions change, since it is other people then.",
+    access: "read",
+    input: { id: idArg("saved filter"), days: z.number().int().min(1).max(365).optional().describe("How far back. Default 30.") },
+    summary: (a) => `saved filter ${a.id}`,
+    async run(a) {
+      const f = await getSavedFilter(a.id);
+      if (!f) throw new ToolError("No saved filter with that id.");
+      return { id: f.id, name: f.name, sizes: (await growthOf([f.id], a.days ?? 30)).get(f.id) };
+    },
+  }),
+  tool({
+    name: "customer_group_moves",
+    title: "How people moved between customer groups",
+    description: "Customer groups (champions, loyal, promising, new, at_risk, lost) now against some days ago: how many came into and left each, and the moves from one to another. from null: they became customers. Looked at once a night.",
+    access: "read",
+    input: { days: z.number().int().min(1).max(365).optional().describe("How far back. Default 30.") },
+    summary: () => "",
+    run: async (a) => groupMovement(a.days ?? 30),
   }),
   tool({
     name: "list_topics",

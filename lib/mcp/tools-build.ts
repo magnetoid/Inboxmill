@@ -16,7 +16,7 @@ import { listSites } from "@/lib/site/sites";
 import { getJanusSettings } from "@/lib/janus/settings";
 import { idArg, tool, ToolError } from "./tool";
 import { createRequest, declineRequest, listRequests, REQUEST_KINDS, RequestRefused, VALUES_HELP } from "./connection-requests";
-import { filterArg, plainStep, readFilter, rulesOut } from "./tools-read";
+import { filterArg, plainStep, readFilter, rulesOut, withNames } from "./tools-read";
 
 const NO_FLOW = "No flow with that id.";
 const NO_FORM = "No form with that id.";
@@ -209,7 +209,8 @@ export const buildTools = [
       if (!(await getFlow(a.id))) throw new ToolError(NO_FLOW);
       const steps: StepInput[] | undefined = a.steps?.map(readStep);
       const rules = a.rules && { ...a.rules, only: a.rules.only ? readFilter(a.rules.only) : undefined, exit: a.rules.exit && { ordered: a.rules.exit.ordered, filter: a.rules.exit.filter ? readFilter(a.rules.exit.filter) : undefined } };
-      const f = await plain(() => updateFlow(a.id, { name: a.name, trigger: a.trigger ? readTrigger(a.trigger) : undefined, steps, rules }));
+      const named = await withNames({ steps, rules });
+      const f = await plain(() => updateFlow(a.id, { name: a.name, trigger: a.trigger ? readTrigger(a.trigger) : undefined, ...named }));
       await noteAgentChange(f.id, key.name);
       return flowOut((await getFlow(f.id))!);
     },

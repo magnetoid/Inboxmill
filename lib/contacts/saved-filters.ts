@@ -68,7 +68,7 @@ async function usesOf(id: string): Promise<Use[]> {
   return [
     ...inFilters.map((f) => ({ kind: "filter" as const, ...f, running: false })),
     ...inCampaigns.map((c) => ({ kind: "campaign" as const, id: c.id, name: c.name, running: c.status !== "draft" })),
-    ...inFlows.map((f) => ({ kind: "flow" as const, id: f.id, name: f.name, running: f.status !== "draft" })),
+    ...inFlows.map((f) => ({ kind: "flow" as const, id: f.id, name: f.name, running: f.status === "live" })),
   ];
 }
 

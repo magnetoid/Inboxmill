@@ -22,6 +22,10 @@ export const ROUTES: Route[] = [
   r("GET", "/filters", "list_filters", "Contacts"),
   r("POST", "/filters", "save_filter", "Contacts"),
   r("POST", "/filters/count", "count_filter", "Contacts"),
+  r("POST", "/filters/check", "prepare_filter", "Contacts"),
+  r("GET", "/filters/options", "list_filter_options", "Contacts"),
+  r("GET", "/filters/:id/growth", "filter_growth", "Contacts"),
+  r("GET", "/customer-groups/moves", "customer_group_moves", "Contacts"),
 
   r("POST", "/events", "track_event", "Events"),
 
