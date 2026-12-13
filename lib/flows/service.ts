@@ -194,7 +194,7 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
 }
 
 /** Products chosen to sell have no place in a message that goes to people who never agreed to advertising. */
-const advertises = (blocks: Block[]): boolean => blocks.some((b) => b.type === "products" || (b.type === "columns" && b.columns.some(advertises)));
+const advertises = (blocks: Block[]): boolean => blocks.some((b) => b.type === "products" || b.type === "coupon" || (b.type === "columns" && b.columns.some(advertises)));
 
 /** A button that still leads to the sample address of a ready-made email. */
 const unfinished = (blocks: Block[]): boolean => blocks.some((b) => (b.type === "button" && b.href.trim().replace(/\/$/, "") === PLACEHOLDER) || (b.type === "columns" && b.columns.some(unfinished)));

@@ -302,6 +302,13 @@
       "when": 1797119872700,
       "tag": "0042_segments_v2",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797134902136,
+      "tag": "0043_editor_blocks",
+      "breakpoints": true
     }
   ]
 }

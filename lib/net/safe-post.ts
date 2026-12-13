@@ -136,6 +136,78 @@ export async function probeUrl(url: string, timeoutMs = 6000): Promise<"there" |
   return "unsure";
 }
 
+export type Got = { ok: true; url: string; text: string; type: string } | { ok: false; error: string };
+const TOO_FAR = m("That address keeps sending us somewhere else.");
+/** Reads a web page as text: at most `most` bytes, a few redirects, and never from a private network. `url` is where it was found in the end. */
+export async function getText(url: string, opts: { most?: number; timeoutMs?: number } = {}): Promise<Got> {
+  const until = Date.now() + (opts.timeoutMs ?? 10_000);
+  let at: URL;
+  try {
+    at = new URL(url);
+  } catch {
+    return { ok: false, error: m("Not a valid address.") };
+  }
+  for (let hop = 0; hop < 5; hop++) {
+    const r = await fetchOnce(at, opts.most ?? 2_000_000, Math.max(1, until - Date.now()));
+    if (!("location" in r)) return r;
+    try {
+      at = new URL(r.location, at);
+    } catch {
+      break;
+    }
+  }
+  return { ok: false, error: TOO_FAR };
+}
+
+function fetchOnce(u: URL, most: number, timeoutMs: number): Promise<Got | { location: string }> {
+  return new Promise((resolve) => {
+    if (u.protocol !== "https:" && u.protocol !== "http:") return resolve({ ok: false, error: m("Enter a full address, starting with https://") });
+    const literal = u.hostname.replace(/^\[|\]$/g, "");
+    if (isIP(literal) && !allowPrivate() && isPrivateAddress(literal)) return resolve({ ok: false, error: m("That address leads to a private network.") });
+    const fail = (error: string) => {
+      clearTimeout(late);
+      resolve({ ok: false, error });
+      req.destroy();
+    };
+    const req = (u.protocol === "https:" ? https : http).request(u, { method: "GET", headers: { "user-agent": "Mozilla/5.0 (compatible; feed reader)", accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.8, */*;q=0.5", "accept-encoding": "identity" }, lookup: guardedLookup }, (res) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400 && res.headers.location) {
+        clearTimeout(late);
+        resolve({ location: res.headers.location });
+        return void res.destroy();
+      }
+      if (status !== 200) return fail(`The website answered with ${status}.`);
+      const parts: Buffer[] = [];
+      let size = 0;
+      res.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > most) return fail(m("That page is too big to read."));
+        parts.push(c);
+      });
+      res.on("error", () => fail(m("The website stopped answering.")));
+      res.on("end", () => {
+        clearTimeout(late);
+        const type = String(res.headers["content-type"] ?? "");
+        const raw = Buffer.concat(parts);
+        const charset = /charset=["']?([\w-]+)/i.exec(type)?.[1] ?? /^[^>]*encoding=["']([\w-]+)/i.exec(raw.subarray(0, 200).toString("latin1"))?.[1] ?? "utf-8";
+        let text: string;
+        try {
+          text = new TextDecoder(charset).decode(raw);
+        } catch {
+          text = raw.toString("utf8");
+        }
+        resolve({ ok: true, url: u.toString(), text, type });
+      });
+    });
+    const late = setTimeout(() => fail(m("The website took too long to answer.")), timeoutMs);
+    req.on("error", () => {
+      clearTimeout(late);
+      resolve({ ok: false, error: m("That website could not be reached.") });
+    });
+    req.end();
+  });
+}
+
 function ask(u: URL, method: "HEAD" | "GET", timeoutMs: number): Promise<{ status: number | null; location?: string; code?: string }> {
   return new Promise((resolve) => {
     if (u.protocol !== "https:" && u.protocol !== "http:") return resolve({ status: null });

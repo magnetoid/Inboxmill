@@ -4,7 +4,7 @@ import { open } from "node:fs/promises";
 import { imageSizeFromFile } from "image-size/fromFile";
 import { desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { campaigns, media, settings, socialPosts, templates } from "@/db/schema";
+import { campaigns, media, savedBlocks, settings, socialPosts, templates } from "@/db/schema";
 import { pathOf, removeFile, TooLarge, writeFile } from "./storage";
 import { m } from "@/lib/i18n/translate";
 import { getT } from "@/lib/i18n/server";
@@ -133,6 +133,8 @@ export async function deleteMedia(id: string): Promise<{ ok: true } | { ok: fals
   if (used) return { ok: false, error: t("The email \"{name}\" shows this file, so it stays.", { name: used.name }) };
   const [layout] = await db.select({ name: templates.name }).from(templates).where(sql`${templates.blocks}::text like ${part}`).limit(1);
   if (layout) return { ok: false, error: t("The template \"{name}\" shows this file, so it stays.", { name: layout.name }) };
+  const [kept] = await db.select({ name: savedBlocks.name }).from(savedBlocks).where(sql`${savedBlocks.block}::text like ${part}`).limit(1);
+  if (kept) return { ok: false, error: t("The saved block \"{name}\" shows this file, so it stays.", { name: kept.name }) };
   const [logo] = await db.select({ key: settings.key }).from(settings).where(sql`${settings.key} = 'brand' and ${settings.value}::text like ${part}`).limit(1);
   if (logo) return { ok: false, error: t("This is your logo, so it stays. Choose another one in Settings first.") };
   const [post] = await db.select({ id: socialPosts.id }).from(socialPosts).where(sql`${socialPosts.mediaIds} @> ${JSON.stringify([m.id])}::jsonb and ${socialPosts.status} not in ('published', 'partial', 'failed')`).limit(1);

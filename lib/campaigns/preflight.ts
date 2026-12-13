@@ -4,7 +4,10 @@ import { db } from "@/db";
 import { testSends } from "@/db/schema";
 import { getBrand } from "@/lib/email/brand";
 import type { Block } from "@/lib/email/blocks";
-import { extractLinks } from "@/lib/email/tracking";
+import { feedsIn, readFeed } from "@/lib/email/feed";
+import { everyBlock } from "@/lib/email/tree";
+import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
+import { baseUrl } from "@/lib/workspace/context";
 import { probeUrl } from "@/lib/net/safe-post";
 import { countCampaignRecipients } from "./audience";
 import type { Finding } from "./preflight-types";
@@ -28,19 +31,30 @@ const pictures = (blocks: Block[]): number => blocks.reduce((n, b) => n + (b.typ
 /** In pasted HTML a picture with alt="" is marked as decoration on purpose; one without alt was forgotten. */
 const picturesIn = (html: string): number => (html.match(/<img\b[^>]*>/gi) ?? []).filter((tag) => !/\salt\s*=/i.test(tag)).length;
 
+/** The size of the email as it goes out: with the addresses that count clicks, the unsubscribe link and the picture that counts opens. */
+export const sentBytes = (html: string, base: string): number => {
+  const id = "00000000-0000-4000-8000-000000000000";
+  return Buffer.byteLength(prepareForRecipient({ html, subject: "", base, contact: { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {} }, sendId: id, linkIds: new Map(extractLinks(html).map((u) => [u, id])) }).html);
+};
+
 /** What to fix or look at before this campaign goes out. Quick: it asks nothing of other websites. */
 export async function preflight(c: Campaign): Promise<Finding[]> {
   if (c.channel !== "email") return [];
   const other = blocksOfB(c);
   const versions = [c, ...(other ? [{ ...c, blocks: other }] : [])];
   const [address, html, tested] = await Promise.all([hasAddress(), Promise.all(versions.map((v) => campaignHtml(v))), db.select({ id: testSends.id }).from(testSends).where(and(eq(testSends.campaignId, c.id), eq(testSends.ok, true))).limit(1)]);
+  const base = await baseUrl();
   const out: Finding[] = [];
   if (!address) out.push({ id: "address", level: "stop" });
   if (!c.previewText.trim()) out.push({ id: "preview", level: "look" });
   const bare = c.mode === "html" ? picturesIn(c.html) : versions.reduce((n, v) => n + pictures(v.blocks), 0);
   if (bare) out.push({ id: "alt", level: "look", n: bare });
-  const bytes = Math.max(...html.map((h) => Buffer.byteLength(h)));
+  const bytes = Math.max(...html.map((h) => sentBytes(h, base)));
   if (bytes > MOST_BYTES) out.push({ id: "size", level: "look", n: Math.round(bytes / 1024) });
+  // A countdown that is over by the time the email goes out.
+  const goes = Math.max(Date.now(), (c.requestedSendAt ?? c.scheduledAt)?.getTime() ?? 0);
+  if (versions.some((v) => v.mode === "blocks" && everyBlock(v.blocks).some((b) => b.type === "countdown" && b.ends === "date" && !!b.at && Date.parse(b.at) <= goes))) out.push({ id: "countdown", level: "look" });
+  if (c.mode === "blocks" && c.status === "draft" && (await Promise.all(feedsIn(versions.flatMap((v) => v.blocks)).map((f) => readFeed(f)))).some((r) => !r.ok)) out.push({ id: "feed", level: "stop" });
   if (!tested.length) out.push({ id: "test", level: "look" });
   if (!c.flowId && !(await warmupToday())) {
     const people = await countCampaignRecipients(c);

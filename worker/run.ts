@@ -3,6 +3,7 @@ import { currentWorkspace, defaultWorkspace, runInWorkspace, type Workspace } fr
 import { checkPendingDomains, freshWorkspace, readyWorkspaces } from "@/lib/workspace/service";
 import { recheckDue } from "@/lib/domains/service";
 import { runImport } from "@/lib/contacts/import";
+import { makePostDrafts } from "@/lib/email/new-posts";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
 import { pruneActions } from "@/lib/mcp/activity";
 import { pruneSiteEvents } from "@/lib/site/events";
@@ -134,6 +135,8 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   if (now.getUTCMinutes() === 30) await recheckDue().catch((e) => console.error("[domains] check failed", e instanceof Error ? e.message : e));
   // Abandoned carts and browsing, and dates, every 15 minutes: a few minutes after each shop check, so a fresh order counts.
   if (now.getUTCMinutes() % 15 === 3) await enterTimedFlows(now).catch((e) => console.error("[flows] timed entries failed", e instanceof Error ? e.message : e));
+  // New posts on the owner's blog become drafts, once an hour.
+  if (now.getUTCMinutes() === 22) await makePostDrafts().catch((e) => console.error("[posts] looking at the blog failed", e instanceof Error ? e.message : e));
   // Tests of two ways in a flow that have enough people by now.
   if (now.getUTCMinutes() % 15 === 8) await decideSplitTests(now).catch((e) => console.error("[flows] calling a test failed", e instanceof Error ? e.message : e));
   if (now.getUTCMinutes() % 15 === 4) await wakePeople().catch((e) => console.error("[contacts] waking quiet people failed", e instanceof Error ? e.message : e));

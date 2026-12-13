@@ -1,4 +1,5 @@
 // What filters can name in this shop, and whether the names and ids in one are real.
+import { productCategories } from "@/lib/shop/products";
 import { and, asc, desc, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { forms, orders, products, savedFilters } from "@/db/schema";
@@ -24,7 +25,7 @@ export async function filterOptions(opts: { products: number }): Promise<FilterO
   const [tags, fields, categories, events, formRows, segments, countries, cities, productRows] = await Promise.all([
     listTagNames(),
     listFieldNames(),
-    db.execute<{ c: string }>(sql`select distinct c from ${products}, jsonb_array_elements_text(${products.categories}) c order by 1 limit 500`),
+    productCategories(),
     db.execute<{ name: string; properties: string[] | null }>(sql`
       select e.name, array_agg(distinct k.key) filter (where k.key is not null) as properties
       from (select name, properties, row_number() over (partition by name order by occurred_at desc) as nth from custom_events) e
@@ -39,7 +40,7 @@ export async function filterOptions(opts: { products: number }): Promise<FilterO
   return {
     tags,
     fields,
-    categories: categories.rows.map((r) => r.c),
+    categories,
     events: events.rows.map((r) => ({ name: r.name, properties: (r.properties ?? []).slice(0, 50) })),
     forms: formRows,
     segments,

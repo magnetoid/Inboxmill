@@ -20,11 +20,14 @@ import { brokenLinksAction, checkAction, type CheckView, saveDraftAction, sendIn
 import { resolveTheme, type Brand, type ThemePatch } from "@/lib/email/theme";
 import type { AbTest, CouponSettings } from "@/db/schema";
 import type { SendTime } from "@/lib/campaigns/timing-types";
-import { copyBlock, findBlock, replaceBlock } from "@/lib/email/tree";
+import { copyBlock, findBlock, mapBlocks, replaceBlock, sameBlock } from "@/lib/email/tree";
 import { missing, newId } from "./blank";
 import { Canvas } from "./canvas";
 import { Inspector, ThemeFields } from "./inspector";
 import { Preview } from "./preview";
+import { SavedBlocksDialog, SavedPart, type SavedBlockView } from "./saved-blocks";
+import { SubjectIdeas } from "./subject-ideas";
+import { fieldOptions, firstName } from "./fields";
 import { TemplatesDialog } from "./templates-dialog";
 
 type Draft = {
@@ -88,7 +91,7 @@ const STEP_OF: Record<string, Step> = { setup: 1, design: 2, review: 3 };
 /** Which blocks there are, and in what order. */
 const shape = (blocks: Block[]): string => JSON.stringify(blocks.map((b) => (b.type === "columns" ? [b.id, b.columns.map((x) => x.map((y) => y.id))] : b.id)));
 
-export function Editor({ campaign, savedFilters, fields, brand, flow = null, initialStep, ownerEmail = "", topics = [], couponShop = "none", resendName = null, limitHours = null }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null; initialStep?: string; ownerEmail?: string; topics?: TopicChoice[]; couponShop?: CouponShop; resendName?: string | null; limitHours?: number | null }) {
+export function Editor({ campaign, savedFilters, fields, brand, flow = null, initialStep, ownerEmail = "", topics = [], couponShop = "none", janus = false, savedBlocks = [], resendName = null, limitHours = null }: { campaign: Draft; savedFilters: Saved[]; fields: string[]; brand: Brand; flow?: { id: string; name: string } | null; initialStep?: string; ownerEmail?: string; topics?: TopicChoice[]; couponShop?: CouponShop; /** Janus is connected. */ janus?: boolean; savedBlocks?: SavedBlockView[]; resendName?: string | null; limitHours?: number | null }) {
   const t = useT();
   const f = useFormat();
   const [d, setD] = useState<Draft>(campaign);
@@ -101,6 +104,8 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
   const [view, setView] = useState<"design" | "preview">("design");
   const [looking, setLooking] = useState<"a" | "b">("a");
   const [templates, setTemplates] = useState(false);
+  const [kept, setKept] = useState(savedBlocks);
+  const [keeping, setKeeping] = useState(false);
   /** Puts a personal field where the owner last wrote. */
   const insert = useRef<((tag: string) => void) | null>(null);
   const first = useRef(true);
@@ -193,6 +198,13 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  /** A saved block was changed from here: the other copies in this email, in both versions, follow as they do in other drafts. */
+  const pushed = (was: SavedBlockView, now: Block) => {
+    const follow = (list: Block[]) => mapBlocks(list, (b) => (b.saved === was.id && b.id !== now.id && sameBlock(b, was.block) ? ({ ...copyBlock(now, newId), id: b.id, saved: was.id } as Block) : b));
+    change({ blocks: follow(latest.current.blocks) });
+    setD((x) => (x.abTest?.blocksB ? { ...x, abTest: { ...x.abTest, blocksB: follow(x.abTest.blocksB as Block[]) } } : x));
+  };
+  const ofCampaign = { id: d.id, coupon: d.coupon };
   const theme = resolveTheme(brand.theme, d.styles);
   const chosen = selected ? (findBlock(d.blocks, selected)?.block ?? null) : null;
   const trackInsert = (fn: (tag: string) => void) => {
@@ -322,7 +334,8 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
             <input value={d.previewText} onChange={(e) => set("previewText", e.target.value)} {...track((v) => set("previewText", v))} className={input} />
             <span className="mt-1 block text-xs text-muted">{t("Shown after the subject in most inboxes.")}</span>
           </label>
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            {janus ? <SubjectIdeas id={d.id} save={save} onUse={(x) => setD((now) => ({ ...now, subject: x.subject, previewText: x.preview || now.previewText }))} /> : <span />}
             <FieldMenu fields={fields} onPick={insertTag} />
           </div>
           {!flow && <AbFields value={d.abTest} onChange={(next) => setD((x) => ({ ...x, abTest: next(x.abTest) }))} track={track} blocks={d.mode === "blocks" ? d.blocks : null} />}
@@ -437,7 +450,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
               </div>
 
               {view === "preview" ? (
-                <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={(d.side === "b" && d.abTest?.previewTextB) || d.previewText} subject={(d.side === "b" && d.abTest?.subjectB) || d.subject} styles={d.styles} />
+                <Preview mode={d.mode} blocks={d.blocks} html={d.html} previewText={(d.side === "b" && d.abTest?.previewTextB) || d.previewText} subject={(d.side === "b" && d.abTest?.subjectB) || d.subject} styles={d.styles} campaign={ofCampaign} />
               ) : d.mode === "html" ? (
                 <label className="block">
                   <span className="sr-only">HTML</span>
@@ -455,14 +468,16 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                   </span>
                 </label>
               ) : (
-                <Canvas blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} />
+                <Canvas blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} onSaved={() => setKeeping(true)} />
               )}
             </section>
 
             {d.mode === "blocks" && view === "design" && (
               <aside className="self-start rounded-2xl border border-line bg-surface p-5 lg:sticky lg:top-20">
                 {chosen ? (
-                  <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} savedFilters={savedFilters} />
+                  <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} savedFilters={savedFilters}
+                    saved={<SavedPart b={chosen} list={kept} onList={setKept} onChange={(b) => change({ blocks: replaceBlock(latest.current.blocks, b) })} onPushed={pushed} />}
+                  />
                 ) : (
                   <section aria-label={t("Look")}>
                     <h2 className="mb-3 font-display text-base font-semibold">{t("Look of this email")}</h2>
@@ -495,9 +510,9 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
             {isText ? (
               <TextPreview channel={channelName} text={d.text} />
             ) : looking === "b" && d.abTest ? (
-              <Preview key="b" mode={d.mode} blocks={(d.abTest.blocksB as Block[] | null | undefined) ?? d.blocks} html={d.html} previewText={d.abTest.previewTextB || d.previewText} subject={d.abTest.subjectB} styles={d.styles} />
+              <Preview key="b" mode={d.mode} blocks={(d.abTest.blocksB as Block[] | null | undefined) ?? d.blocks} html={d.html} previewText={d.abTest.previewTextB || d.previewText} subject={d.abTest.subjectB} styles={d.styles} campaign={ofCampaign} />
             ) : (
-              <Preview key="a" mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} />
+              <Preview key="a" mode={d.mode} blocks={d.blocks} html={d.html} previewText={d.previewText} subject={d.subject} styles={d.styles} campaign={ofCampaign} />
             )}
           </section>
           <div className="space-y-5 self-start lg:sticky lg:top-20">
@@ -525,7 +540,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                   <CheckRow
                     ok={!!d.coupon && couponShop === "ok"}
                     label={t("Discount code")}
-                    value={!d.coupon ? t("The content shows {tag}, but no discount code is set", { tag: "{{coupon}}" }) : couponShop !== "ok" ? t(COUPON_SHOP[couponShop]) : `${d.couponCode ?? (flow ? t("Made when you turn the flow on") : t("Made when you send"))}: ${describeCoupon(t, f, d.coupon, !!flow)}`}
+                    value={!d.coupon ? t("The content shows {tag}, but no discount code is set", { tag: "{{coupon}}" }) : couponShop !== "ok" ? t(COUPON_SHOP[couponShop]) : d.coupon.each ? describeCoupon(t, f, d.coupon, !!flow) : `${d.couponCode ?? (flow ? t("Made when you turn the flow on") : t("Made when you send"))}: ${describeCoupon(t, f, d.coupon, !!flow)}`}
                     onChange={() => go(1)}
                   />
                 )}
@@ -563,6 +578,18 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
         </div>
       )}
 
+      {keeping && (
+        <SavedBlocksDialog
+          list={kept}
+          onList={setKept}
+          onClose={() => setKeeping(false)}
+          onUse={(b) => {
+            change({ blocks: [...d.blocks, b] });
+            setSelected(b.id);
+            setKeeping(false);
+          }}
+        />
+      )}
       {templates && (
         <TemplatesDialog
           blocks={d.blocks}
@@ -629,13 +656,12 @@ const COUPON_SHOP: Record<Exclude<CouponShop, "ok">, string> = {
   unsupported: m("Discount codes work with WooCommerce and Shopify shops for now."),
 };
 const COUPON_DEFAULT: CouponSettings = { type: "percent", amount: 10, days: 14 };
-const showsCoupon = (d: Draft) => /\{\{\s*coupon\b/.test([d.subject, d.previewText, d.text, d.html, JSON.stringify(d.blocks), d.abTest?.subjectB ?? "", JSON.stringify(d.abTest?.blocksB ?? "")].join(" "));
+const showsCoupon = (d: Draft) => /\{\{\s*coupon(_expires)?\b|"type":"coupon"|"ends":"coupon"/.test([d.subject, d.previewText, d.text, d.html, JSON.stringify(d.blocks), d.abTest?.subjectB ?? "", JSON.stringify(d.abTest?.blocksB ?? "")].join(" "));
 const describeCoupon = (t: T, f: Format, c: CouponSettings, flow = false) => {
   const amount = c.type === "percent" ? `${f.number(c.amount)}%` : f.number(c.amount, { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false });
+  if (c.each) return t("{amount} off, a code for each person, valid {days, plural, one {# day} other {# days}} from when they get it", { amount, days: c.days });
   return flow ? t("{amount} off", { amount }) : t("{amount} off, valid {days, plural, one {# day} other {# days}}", { amount, days: c.days });
 };
-/** The personal field for a first name, with a stand-in word in the owner's language for when there is none. */
-const firstName = (t: T) => `{{first_name|${t("there")}}}`;
 /** German nouns keep their capital inside a sentence. */
 const lower = (t: T, s: string) => (t.locale === "de" ? s : s.toLowerCase());
 const HTML_HINT = "<html>…</html>";
@@ -654,7 +680,14 @@ function CouponFields({ value, code, shop, flow, onChange }: { value: CouponSett
       </label>
       {value && (
         <div className="mt-3 space-y-3">
-          <div className={`grid gap-3 ${flow ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
+          <label className="flex items-start gap-2 text-[13px]">
+            <input type="checkbox" checked={!!c.each} disabled={made} onChange={(e) => put({ each: e.target.checked || undefined })} className="mt-0.5 accent-blue" />
+            <span>
+              {t("A code of their own for each person")}
+              <span className="block text-xs text-muted">{t("It works once, and its days start when that person's email goes out. Nobody can pass it around.")}</span>
+            </span>
+          </label>
+          <div className={`grid gap-3 ${flow && !c.each ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
             <label className="block">
               <span className="mb-1 block text-[13px] font-medium">{t("Takes off")}</span>
               <select value={c.type} disabled={made} onChange={(e) => put({ type: e.target.value as CouponSettings["type"] })} className={input}>
@@ -666,7 +699,7 @@ function CouponFields({ value, code, shop, flow, onChange }: { value: CouponSett
               <span className="mb-1 block text-[13px] font-medium">{c.type === "percent" ? t("Percent") : t("Amount")}</span>
               <input type="number" min={c.type === "percent" ? 1 : 0.01} max={c.type === "percent" ? 100 : 100000} step={c.type === "percent" ? 1 : 0.01} disabled={made} value={c.amount} onChange={(e) => put({ amount: Number(e.target.value) })} className={`${input} num`} />
             </label>
-            {!flow && (
+            {(!flow || c.each) && (
             <label className="block">
               <span className="mb-1 block text-[13px] font-medium">{t("Valid for")}</span>
               <select value={c.days} disabled={made} onChange={(e) => put({ days: Number(e.target.value) })} className={input}>
@@ -682,6 +715,8 @@ function CouponFields({ value, code, shop, flow, onChange }: { value: CouponSett
           <p className="text-xs text-muted">
             {made
               ? t("The code {code} is made in your shop, so it stays as it is.", { code })
+              : c.each
+                ? t("The codes are made in your shop one by one, as the emails go out. Use the “Discount code” block, or put {tag} where the code should show and {end} where its end should.", { tag: "{{coupon}}", end: "{{coupon_expires}}" })
               : flow
                 ? t("One code for everyone who reaches this email, each person may use it once. It is made in your shop when you turn the flow on, and has no end date, since the flow keeps sending it. Put {tag} where the code should show.", { tag: "{{coupon}}" })
                 : t("One code for everyone, each person may use it once. It is made in your shop when you send or schedule, and is valid from then. Put {tag} where the code should show.", { tag: "{{coupon}}" })}
@@ -1048,22 +1083,7 @@ function AudienceCount({ filter, inline, topicId = null, channel = "email", rese
 function FieldMenu({ fields, onPick }: { fields: string[]; onPick: (tag: string) => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const options: [string, string][] = [
-    [t("First name"), firstName(t)],
-    [t("Last name"), "{{last_name}}"],
-    [t("Email"), "{{email}}"],
-    ...fields.map((f): [string, string] => [f, `{{fields.${f}}}`]),
-    [t("Product it is about"), `{{product|${t("your pick")}}}`],
-    [t("Link to that product"), "{{product_url}}"],
-    [t("Order number"), "{{order_number}}"],
-    [t("Order total"), "{{order_total}}"],
-    [t("Order date"), "{{order_date}}"],
-    [t("Money given back"), "{{order_refund}}"],
-    [t("Tracking number"), "{{tracking_number}}"],
-    [t("Tracking link"), "{{tracking_url}}"],
-    [t("Delivery company"), "{{carrier}}"],
-    [t("Unsubscribe link"), "{{unsubscribe_url}}"],
-  ];
+  const options = fieldOptions(t, fields);
   return (
     <div className="relative">
       <button

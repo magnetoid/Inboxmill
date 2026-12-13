@@ -1,6 +1,8 @@
+import { formatFor } from "@/lib/format";
+import type { Locale } from "@/lib/i18n/locales";
 import { orderField, SAMPLE_ORDER, type OrderShown } from "./order";
 
-export type MergeContact = { email: string; firstName?: string | null; lastName?: string | null; fields: Record<string, string>; coupon?: string | null; /** What {{product}} and {{product_url}} say: the product a flow is about, or the first one in the cart. */ product?: { name: string; url: string } | null; /** The order a flow is about, or the last one. */ order?: OrderShown | null };
+export type MergeContact = { email: string; firstName?: string | null; lastName?: string | null; fields: Record<string, string>; coupon?: string | null; /** When that code ends, as the customer reads it. Empty when it has no end. */ couponExpires?: string | null; /** What {{product}} and {{product_url}} say: the product a flow is about, or the first one in the cart. */ product?: { name: string; url: string } | null; /** The order a flow is about, or the last one. */ order?: OrderShown | null };
 
 const TAG = /\{\{\s*([\w.-]+)\s*(?:\|([^}]*))?\}\}/g;
 
@@ -12,22 +14,28 @@ function lookup(name: string, c: MergeContact): string | null | undefined {
   if (name === "last_name") return c.lastName;
   if (name === "email") return c.email;
   if (name === "coupon") return c.coupon;
+  if (name === "coupon_expires") return c.couponExpires;
   if (name === "product") return c.product?.name;
   if (name === "product_url") return c.product?.url;
   if (name.startsWith("fields.")) return c.fields[name.slice(7)];
   return orderField(name, c.order);
 }
 
+/** A coupon block's "Valid until" line goes when the code has no end. */
+const withoutEnd = (html: string, c: MergeContact) => (c.couponExpires ? html : html.replace(/<p\b[^>]*\bdata-ends="[^"]*"[^>]*>[\s\S]*?<\/p>/g, ""));
+/** The end of a discount code, for {{coupon_expires}}. */
+export const couponEnds = (at: Date, locale: Locale, zone: string) => formatFor(locale).dateWith(at, { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: zone });
+
 /** Fills {{first_name|fallback}}-style tags. Missing values use the fallback or become empty. */
 export function applyMerge(template: string, contact: MergeContact, escape: "html" | "none"): string {
-  return template.replace(TAG, (_, name: string, fallback?: string) => {
+  return (escape === "html" ? withoutEnd(template, contact) : template).replace(TAG, (_, name: string, fallback?: string) => {
     const v = lookup(name, contact);
     const out = v != null && String(v).trim() !== "" ? String(v) : (fallback?.trim() ?? "");
     return escape === "html" ? escapeHtml(out) : out;
   });
 }
 
-const OWN_TAGS = new Set(["unsubscribe_url", "coupon", "product", "product_url"]);
+const OWN_TAGS = new Set(["unsubscribe_url", "coupon", "coupon_expires", "product", "product_url"]);
 /** Whether a text shows the product it is about. */
 export const usesProduct = (...texts: string[]) => texts.some((t) => /\{\{\s*product(_url)?\s*(\|[^}]*)?\}\}/.test(t));
 /** {{product_url}} or {{tracking_url}} as a whole link address, with or without a web address to use when there is none. */
@@ -49,6 +57,9 @@ export function personalFields(subject: string, html: string): { used: string[];
   return { used: uniq([...names(subject), ...names(html)]), inLinks: uniq(inLinks) };
 }
 
+/** When the sample code ends: a week from now. */
+export const sampleEnds = (locale: Locale = "en", zone = "UTC") => couponEnds(new Date(Date.now() + 7 * 86_400_000), locale, zone);
+
 /** An email as the sample person, Alex, would get it. */
-export const sampleHtml = (html: string): string =>
-  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "html");
+export const sampleHtml = (html: string, couponExpires: string | null = sampleEnds()): string =>
+  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON, couponExpires, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "html");

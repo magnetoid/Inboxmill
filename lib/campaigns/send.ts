@@ -10,11 +10,13 @@ import { AB_MIN_RECIPIENTS, senderMissing } from "./service";
 import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings";
 import { sendText, STOPPED } from "@/lib/channels/twilio";
 import { mayGetOrderEmail, withdrawByPhone } from "@/lib/channels/consent";
-import { applyMerge, fillProductLink, usesProduct } from "@/lib/email/merge";
+import { applyMerge, couponEnds, fillProductLink, usesProduct } from "@/lib/email/merge";
+import { feedsIn } from "@/lib/email/feed";
 import { usesOrder } from "@/lib/email/order";
 import { blocksFor, isPersonal } from "@/lib/email/personal";
 import { productFinder, type Who } from "@/lib/shop/personal";
-import { ensureCoupon } from "./coupons";
+import { codeFor, ensureCoupon } from "./coupons";
+import { ShopError } from "@/lib/shop/types";
 import { dropHoldouts, holdBack } from "./holdout";
 import { heldOf } from "./holdout-types";
 import { hadEmailLately, limitReason, momentFor, sendingRules, warmupToday } from "./timing";
@@ -23,7 +25,7 @@ import { hasAddress, NO_ADDRESS } from "./preflight";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
 import { emit } from "@/lib/events/emit";
-import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, NO_PROVIDER, WAITING, type Campaign } from "./service";
+import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, keepPosts, NO_PROVIDER, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 5;
@@ -206,6 +208,10 @@ export async function startCampaign(
   const seen = opts.seen;
   // The content read above is the content of this request only if it is still the request the owner saw.
   if (seen && c.requestedAt?.getTime() !== seen.requestedAt.getTime()) return { ok: false, error: REQUEST_CHANGED };
+  // The blog posts in it are the ones seen now.
+  const kept = await keepPosts(c);
+  if (kept.error) return { ok: false, error: kept.error };
+  c.posts = kept.campaign.posts;
   // The discount code is made now, the owner's start or approval being the yes to it. Nothing is sent if the shop says no.
   const coupon = await ensureCoupon(id, opts.at);
   if (!coupon.ok) return coupon;
@@ -401,13 +407,17 @@ async function addLinks(campaignId: string, html: string, known: Map<string, str
 }
 
 const NOT_MADE = m("Inboxmill could not put the message together.");
+/** The shop's own words when it did not make someone's discount code. */
+const whyNot = (e: unknown) => (e instanceof ShopError ? e.message : NOT_MADE);
+const stoppedBy = (e: unknown) => (e instanceof ShopError ? `Stopped after ${MAX_FAILURES_IN_A_ROW} failures in a row. Last error: ${e.message}` : `Stopped after ${MAX_FAILURES_IN_A_ROW} failures in a row. ${NOT_MADE}`);
 /** A message that could not be put together was not sent: the person is tried again like after any other failure. */
 async function unmade(row: Claimed, e: unknown): Promise<void> {
   console.error("[send] could not make the message", row.id, e);
   const attempts = row.attempts + 1;
+  const error = whyNot(e);
   await db
     .update(sends)
-    .set(attempts >= MAX_ATTEMPTS ? { status: "failed", attempts, error: NOT_MADE } : { status: "queued", attempts, error: NOT_MADE, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null })
+    .set(attempts >= MAX_ATTEMPTS ? { status: "failed", attempts, error } : { status: "queued", attempts, error, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null })
     .where(and(eq(sends.id, row.id), eq(sends.status, "sending")));
 }
 
@@ -439,13 +449,15 @@ async function sendLoop(
     return v === "b" && testing(c) ? { subject: c.abTest.subjectB, previewText: c.abTest.previewTextB.trim() ? c.abTest.previewTextB : c.previewText, blocks: otherBlocks ?? c.blocks } : { subject: c.subject, previewText: c.previewText, blocks: c.blocks };
   };
   const personal = c.mode === "blocks" && isPersonal([...c.blocks, ...(otherBlocks ?? [])]);
+  /** A flow's email shows the newest blog posts, whose addresses nobody knew when the flow was turned on. */
+  const live = !!c.flowId && c.mode === "blocks" && feedsIn(c.blocks).length > 0;
   // The words Inboxmill adds to each email (the footer, prices) are in the customer language, read once for the run.
-  const [locale, footer] = [await customerLocale(), await customerT()];
+  const [locale, footer, zone] = [await customerLocale(), await customerT(), await quietZone()];
   const finder = productFinder(new Date(), locale);
   /** Emails already rendered: the same blocks and words give the same HTML. */
   const rendered = new Map<string, string>();
-  const htmlOf = async ({ previewText, blocks: own }: { previewText: string; blocks: Campaign["blocks"] }, who: Who): Promise<string> => {
-    const blocks = personal ? await blocksFor(own, who, finder) : own;
+  const htmlOf = async ({ previewText, blocks: own }: { previewText: string; blocks: Campaign["blocks"] }, who: Who, codeEnds: Date | null): Promise<string> => {
+    const blocks = personal ? await blocksFor(own, who, finder, { codeEnds }) : own;
     const key = personal || otherBlocks ? JSON.stringify([previewText, blocks]) : previewText;
     const hit = rendered.get(key);
     if (hit !== undefined) return hit;
@@ -508,29 +520,33 @@ async function sendLoop(
       const v = version(row.variant);
       let email: ReturnType<typeof prepareForRecipient>;
       try {
-        let html = await htmlOf(v, who);
         const about = /^(stock|price|refill):/.test(row.entry_key);
-        const product = about || usesProduct(v.subject, html) ? await finder.subject(who) : null;
+        let product = about ? await finder.subject(who) : null;
         if (about && !product) {
           // "It is back" or "it costs less", about something that sold out or was withdrawn since.
           await db.update(sends).set({ status: "skipped", error: m("The product can no longer be bought.") }).where(mine);
           continue;
         }
-        const order = row.entry_key.startsWith("order:") || usesOrder(v.subject, html) ? await finder.order(who) : null;
+        let order = row.entry_key.startsWith("order:") ? await finder.order(who) : null;
         if (row.entry_key.startsWith("order:") && !order) {
           await db.update(sends).set({ status: "skipped", error: m("The shop removed the order.") }).where(mine);
           continue;
         }
+        // Only now that they do get it: a code of their own starts to run when it is made.
+        const code = await codeFor(c, who);
+        let html = await htmlOf(v, who, code.expiresAt);
+        if (!about && usesProduct(v.subject, html)) product = await finder.subject(who);
+        if (!order && usesOrder(v.subject, html)) order = await finder.order(who);
         const linked = fillProductLink(html, product?.url);
         const changed = linked !== html;
         html = linked;
-        if (personal || changed) await addLinks(id, html, linkIds);
+        if (personal || changed || live) await addLinks(id, html, linkIds);
         email = prepareForRecipient({
           base: await baseUrl(),
           t: footer,
           subject: v.subject,
           html,
-          contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product, order },
+          contact: { email: contact.email, firstName: contact.firstName, lastName: contact.lastName, fields: (contact.fields ?? {}) as Record<string, string>, coupon: code.code, couponExpires: code.expiresAt && couponEnds(code.expiresAt, locale, zone), product, order },
           transactional,
           sendId: row.id,
           linkIds,
@@ -538,7 +554,7 @@ async function sendLoop(
       } catch (e) {
         // Nothing was handed over. This person is tried again later, and the others are not held up.
         await unmade(row, e);
-        if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) return stop(`Stopped after ${MAX_FAILURES_IN_A_ROW} failures in a row. ${NOT_MADE}`, rows.slice(at + 1));
+        if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) return stop(stoppedBy(e), rows.slice(at + 1));
         continue;
       }
 
@@ -647,7 +663,8 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
   const zone = await quietZone();
   const consent = c.channel === "sms" ? contacts.smsConsentAt : contacts.whatsappConsentAt;
   const started = Date.now();
-  const finder = productFinder(new Date(), await customerLocale());
+  const locale = await customerLocale();
+  const finder = productFinder(new Date(), locale);
   const aboutProduct = usesProduct(c.text);
   let failuresInARow = 0;
 
@@ -686,12 +703,13 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
       }
       let body: string;
       try {
-        body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: c.couponCode, product: aboutProduct ? await finder.subject({ contactId: row.contact_id!, entryKey: row.entry_key }) : null, order: usesOrder(c.text) ? await finder.order({ contactId: row.contact_id!, entryKey: row.entry_key }) : null }, "none");
+        const code = await codeFor(c, { contactId: row.contact_id!, entryKey: row.entry_key });
+        body = applyMerge(c.text, { email: person.email, firstName: person.firstName, lastName: person.lastName, fields: (person.fields ?? {}) as Record<string, string>, coupon: code.code, couponExpires: code.expiresAt && couponEnds(code.expiresAt, locale, zone), product: aboutProduct ? await finder.subject({ contactId: row.contact_id!, entryKey: row.entry_key }) : null, order: usesOrder(c.text) ? await finder.order({ contactId: row.contact_id!, entryKey: row.entry_key }) : null }, "none");
       } catch (e) {
         await unmade(row, e);
         if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) {
           await back(rows.slice(at + 1));
-          return pauseCampaign(id, `Stopped after ${MAX_FAILURES_IN_A_ROW} failures in a row. ${NOT_MADE}`);
+          return pauseCampaign(id, stoppedBy(e));
         }
         continue;
       }

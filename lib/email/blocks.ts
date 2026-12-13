@@ -37,27 +37,46 @@ const showTo = z
     }),
   })
   .optional();
+/** What every block may have. `saved`: the saved block this is a copy of (lib/email/saved-blocks.ts). */
+const common = { style, showTo, saved: z.uuid().optional() };
 export const PRODUCT_SOURCES = ["cart", "subject", "for_you", "viewed", "best_sellers", "newest"] as const;
 export type ProductSource = (typeof PRODUCT_SOURCES)[number];
 
+/** Which of the shop's products a block may pick from. Prices are in the shop's currency. `sale`: only those whose price went down. */
+const only = z
+  .object({ category: z.string().trim().max(200).transform((c) => c || undefined).optional(), min: z.number().min(0).max(10_000_000).optional(), max: z.number().min(0).max(10_000_000).optional(), sale: z.literal(true).optional() })
+  .strict()
+  .refine((o) => o.min === undefined || o.max === undefined || o.min <= o.max, m("The highest price is below the lowest."))
+  .optional();
+export type OnlyProducts = NonNullable<z.infer<typeof only>>;
+export { OWN_SOURCES } from "./sources";
+
 const leaves = [
-  z.object({ id, type: z.literal("heading"), text: z.string().max(300), align: align.default("left"), style, showTo }),
+  z.object({ id, type: z.literal("heading"), text: z.string().max(300), align: align.default("left"), ...common }),
   /** `html` is what the visual editor writes. Without it, `text` is used. */
-  z.object({ id, type: z.literal("text"), text: z.string().max(20_000), html: clean(60_000, sanitizeRich).optional(), style, showTo }),
-  z.object({ id, type: z.literal("image"), src: url, alt: z.string().max(300).default(""), href: maybeLink, width: z.number().int().min(10).max(100).optional(), style, showTo }),
-  z.object({ id, type: z.literal("button"), label: z.string().min(1).max(100), href: linkUrl, style, showTo }),
-  z.object({ id, type: z.literal("divider"), style, showTo }),
-  z.object({ id, type: z.literal("spacer"), size: z.enum(["s", "m", "l"]).default("m"), style, showTo }),
-  z.object({ id, type: z.literal("product"), name: z.string().min(1).max(300), price: z.string().max(60).default(""), image: maybeUrl, href: linkUrl, label: z.string().max(100).default("Shop now"), style, showTo }),
-  z.object({ id, type: z.literal("social"), links: z.array(z.object({ network: z.enum(Object.keys(SOCIAL_NAMES) as [keyof typeof SOCIAL_NAMES]), url })).max(8), style, showTo }),
-  z.object({ id, type: z.literal("html"), html: clean(100_000, sanitizeBlockHtml), style, showTo }),
+  z.object({ id, type: z.literal("text"), text: z.string().max(20_000), html: clean(60_000, sanitizeRich).optional(), ...common }),
+  z.object({ id, type: z.literal("image"), src: url, alt: z.string().max(300).default(""), href: maybeLink, width: z.number().int().min(10).max(100).optional(), ...common }),
+  z.object({ id, type: z.literal("button"), label: z.string().min(1).max(100), href: linkUrl, ...common }),
+  z.object({ id, type: z.literal("divider"), ...common }),
+  z.object({ id, type: z.literal("spacer"), size: z.enum(["s", "m", "l"]).default("m"), ...common }),
+  z.object({ id, type: z.literal("product"), name: z.string().min(1).max(300), price: z.string().max(60).default(""), image: maybeUrl, href: linkUrl, label: z.string().max(100).default("Shop now"), ...common }),
+  z.object({ id, type: z.literal("social"), links: z.array(z.object({ network: z.enum(Object.keys(SOCIAL_NAMES) as [keyof typeof SOCIAL_NAMES]), url })).max(8), ...common }),
+  z.object({ id, type: z.literal("html"), html: clean(100_000, sanitizeBlockHtml), ...common }),
   /** Products from the shop, chosen for each person when the email is sent. See lib/email/personal.ts. */
-  z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), style, showTo }),
+  z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), only, max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), ...common }),
   /** The person's order: what they bought and the total. Filled in when the email is sent. */
-  z.object({ id, type: z.literal("order"), pictures: z.boolean().default(true), style, showTo }),
+  z.object({ id, type: z.literal("order"), pictures: z.boolean().default(true), ...common }),
+  /** The newest posts of a blog, read from its feed. See lib/email/feed.ts. */
+  z.object({ id, type: z.literal("posts"), feed: url, max: z.number().int().min(1).max(6).default(3), pictures: z.boolean().default(true), label: z.string().max(100).default("Read more"), ...common }),
+  /** The discount code in a box, with when it ends. */
+  z.object({ id, type: z.literal("coupon"), text: z.string().max(200).default(""), ...common }),
+  /** Time left until a moment, a number of hours after each person's email is made, or the end of the person's own code. */
+  z
+    .object({ id, type: z.literal("countdown"), ends: z.enum(["date", "hours", "coupon"]).default("date"), at: z.iso.datetime({ offset: true }).optional(), hours: z.number().int().min(1).max(720).default(48), ...common })
+    .refine((b) => b.ends !== "date" || !!b.at, m("Choose when the countdown ends.")),
 ] as const;
 const leaf = z.discriminatedUnion("type", leaves);
-const block = z.discriminatedUnion("type", [...leaves, z.object({ id, type: z.literal("columns"), columns: z.array(z.array(leaf).max(20)).min(2).max(3), style, showTo })]);
+const block = z.discriminatedUnion("type", [...leaves, z.object({ id, type: z.literal("columns"), columns: z.array(z.array(leaf).max(20)).min(2).max(3), ...common })]);
 
 export type Leaf = z.infer<typeof leaf>;
 export type Block = z.infer<typeof block>;

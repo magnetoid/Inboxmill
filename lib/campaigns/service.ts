@@ -5,7 +5,7 @@ import { baseUrl } from "@/lib/workspace/context";
 import { isNull, and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { campaigns, flows, testSends } from "@/db/schema";
+import { campaigns, flows, testSends, type FeedPost } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { getBrand } from "@/lib/email/brand";
@@ -17,10 +17,11 @@ import { normalizeEmail } from "@/lib/contacts/service";
 import { topicExists } from "@/lib/contacts/topics";
 import { isChannel, type Channel } from "./audience";
 import { normalizePhone } from "@/lib/channels/consent";
-import { textCredentials } from "@/lib/channels/settings";
+import { quietZone, textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
-import { applyMerge, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT } from "@/lib/email/merge";
+import { applyMerge, couponEnds, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT, sampleEnds } from "@/lib/email/merge";
 import { SAMPLE_ORDER } from "@/lib/email/order";
+import { feedsIn, NO_POSTS, readFeed, withPosts } from "@/lib/email/feed";
 import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
 import { productFinder } from "@/lib/shop/personal";
 import { HOLDOUT_INVALID, isHoldout } from "./holdout";
@@ -32,7 +33,7 @@ type Patch = Partial<Pick<Campaign, "name" | "subject" | "previewText" | "mode" 
 export const SCHEDULED_NO_COUPON = m("This campaign is scheduled without a discount code. Cancel the schedule, add the code, and schedule it again: the code is made then.");
 export const COUPON_INVALID = m("The discount code settings are not valid: up to 100% off, valid 1 to 365 days.");
 export const COUPON_MADE = m("The discount code was already made in your shop, so it stays as it is. Make a copy of the email to use another one.");
-const couponSchema = z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365) }).strict().refine((c) => c.type !== "percent" || c.amount <= 100);
+const couponSchema = z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365), each: z.literal(true).optional() }).strict().refine((c) => c.type !== "percent" || c.amount <= 100);
 
 const abTestSchema = z
   .object({
@@ -120,7 +121,7 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
     if (next && !next.success) throw new Error(COUPON_INVALID);
     const value = next ? next.data : null;
     // A made code is already in the shop and maybe in people's inboxes: it does not change under them.
-    const same = !!value && !!c.coupon && value.type === c.coupon.type && value.amount === c.coupon.amount && value.days === c.coupon.days;
+    const same = !!value && !!c.coupon && value.type === c.coupon.type && value.amount === c.coupon.amount && value.days === c.coupon.days && !!value.each === !!c.coupon.each;
     if (c.couponCode && !same) throw new Error(COUPON_MADE);
     set.coupon = value;
   }
@@ -148,13 +149,49 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   // A code is made when the campaign is scheduled. One scheduled without a code would go out with an empty {{coupon}}.
   if (c.status === "scheduled" && !c.couponCode) {
     const m = { ...c, ...set } as typeof c;
+    // People's own codes are made while it is sent. Going from that to a shared code, or to none, would leave a code nobody made.
+    if (!!c.coupon?.each !== !!m.coupon?.each) throw new Error(SCHEDULED_NO_COUPON);
     const words = [m.subject, m.previewText ?? "", m.text, m.html, JSON.stringify(m.blocks), m.abTest?.subjectB ?? "", m.abTest?.previewTextB ?? "", JSON.stringify(m.abTest?.blocksB ?? "")].join(" ");
-    if (m.coupon || /\{\{\s*coupon\b/.test(words)) throw new Error(SCHEDULED_NO_COUPON);
+    if (!m.coupon?.each && (m.coupon || /\{\{\s*coupon\b|"type":"coupon"|"ends":"coupon"/.test(words))) throw new Error(SCHEDULED_NO_COUPON);
   }
-  // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
-  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, allowed))).returning();
+  // A scheduled email goes out as it looks now, so the blog posts of a block put in since are read before anything is saved.
+  if (c.status === "scheduled" && (set.blocks || set.abTest || set.mode)) {
+    const read = await postsOf(toCampaign({ ...c, ...set } as typeof campaigns.$inferSelect));
+    if ("error" in read) throw new Error(read.error);
+    if (read.posts) set.posts = read.posts;
+  }
+  // The status is checked again in the update itself, so an edit cannot slip in beside a send request, nor a blog that was not read beside a schedule.
+  const now = set.blocks ? [c.status] : allowed;
+  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, now))).returning();
   if (!row) throw new Error(allowed.includes("scheduled") ? WAITING : DRAFT_ONLY);
   return toCampaign(row);
+}
+
+/** The blog posts a campaign shows: those kept already, unless it is a draft, and the newest of any other blog. Null without blogs. */
+async function postsOf(c: Campaign): Promise<{ posts: Record<string, FeedPost[]> | null } | { error: string }> {
+  const feeds = c.mode === "blocks" && c.channel === "email" ? feedsIn([...c.blocks, ...(blocksOfB(c) ?? [])]) : [];
+  if (!feeds.length) return { posts: null };
+  const had = c.status === "draft" ? {} : (c.posts ?? {});
+  const posts: Record<string, FeedPost[]> = {};
+  for (const feed of feeds) {
+    if (had[feed]) posts[feed] = had[feed];
+    else {
+      const r = await readFeed(feed);
+      if (!r.ok) return { error: NO_POSTS };
+      posts[feed] = r.posts;
+    }
+  }
+  return { posts };
+}
+
+/** Keeps the blog posts a campaign shows, so what was seen is what goes out. Says why not when a blog cannot be read. */
+export async function keepPosts(c: Campaign): Promise<{ campaign: Campaign; error?: string }> {
+  const read = await postsOf(c);
+  if ("error" in read) return { campaign: c, error: read.error };
+  const posts = read.posts;
+  if (!posts) return { campaign: c };
+  const [row] = await db.update(campaigns).set({ posts }).where(and(eq(campaigns.id, c.id), eq(campaigns.status, c.status))).returning();
+  return { campaign: row ? toCampaign(row) : { ...c, posts } };
 }
 
 export async function duplicateCampaign(id: string): Promise<Campaign> {
@@ -172,6 +209,9 @@ export async function resendDraft(id: string): Promise<Campaign> {
   const c = await mustGet(id);
   if (c.status !== "sent" || c.flowId || c.channel !== "email") throw new Error(RESEND_ONLY_SENT);
   const b = c.abWinner === "b" ? c.abTest : null;
+  // The blog posts they got, not newer ones.
+  const got = c.mode === "blocks" && b?.blocksB ? (b.blocksB as Block[]) : c.blocks;
+  const blocks = await withPosts(got, c).catch(() => got);
   const [row] = await db
     .insert(campaigns)
     .values({
@@ -179,7 +219,7 @@ export async function resendDraft(id: string): Promise<Campaign> {
       subject: b?.subjectB || c.subject,
       previewText: b?.previewTextB?.trim() ? b.previewTextB : c.previewText,
       mode: c.mode,
-      blocks: c.mode === "blocks" && b?.blocksB ? b.blocksB : c.blocks,
+      blocks,
       html: c.html,
       styles: c.styles,
       topicId: c.topicId,
@@ -225,11 +265,12 @@ function withFooter(html: string, footer: string): string {
  * `blocks: "shared"` leaves them out, and `blocks` as a list is what one person gets.
  */
 /** `locale`: the customer language, read once by a caller that renders many emails. */
-export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & { styles?: ThemePatch | null }, opts: { blocks?: Block[] | "shared"; locale?: Locale } = {}): Promise<string> {
+export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & Partial<Pick<Campaign, "status" | "posts" | "flowId">> & { styles?: ThemePatch | null }, opts: { blocks?: Block[] | "shared"; locale?: Locale } = {}): Promise<string> {
   if (c.mode === "html") return withFooter(c.html, (await getBrand()).footer);
   const locale = opts.locale ?? (await customerLocale());
-  const blocks = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder(new Date(), locale));
-  return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand(), locale });
+  const chosen = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder(new Date(), locale));
+  const blocks = await withPosts(chosen, c);
+  return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand(), locale, base: await baseUrl(), zone: await quietZone() });
 }
 
 /** Sends one copy to `to` with sample personal fields, and one of each version of an A/B test. Only that it was sent is kept. */
@@ -250,6 +291,14 @@ async function keepTest<R extends { ok: boolean; error?: string }>(campaignId: s
 /** The campaign as people who get B see it. */
 export const versionB = (c: Campaign): Campaign => ({ ...c, subject: c.abTest?.subjectB || c.subject, previewText: c.abTest?.previewTextB || c.previewText, blocks: blocksOfB(c) ?? c.blocks });
 
+/** When the code ends, as a test or preview shows it: the real end, else a sample. Null for a flow's shared code, which has none. */
+export async function endsOf(c: Pick<Campaign, "coupon" | "couponExpiresAt" | "flowId">): Promise<string | null> {
+  const [locale, zone] = [await customerLocale(), await quietZone()];
+  if (c.couponExpiresAt) return couponEnds(c.couponExpiresAt, locale, zone);
+  if (c.coupon && c.flowId && !c.coupon.each) return null;
+  return c.coupon ? couponEnds(new Date(Date.now() + c.coupon.days * 86_400_000), locale, zone) : sampleEnds(locale, zone);
+}
+
 async function sendSample(active: NonNullable<Awaited<ReturnType<typeof getActiveProvider>>>, c: Campaign, to: string, label: string): Promise<SendResult> {
   const [flow] = c.flowId ? await db.select({ transactional: flows.transactional }).from(flows).where(eq(flows.id, c.flowId)) : [];
   const email = prepareForRecipient({
@@ -257,7 +306,7 @@ async function sendSample(active: NonNullable<Awaited<ReturnType<typeof getActiv
     t: await customerT(),
     html: await campaignHtml(c),
     subject: c.subject || c.name,
-    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER },
+    contact: { email: to, firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER },
     transactional: flow?.transactional,
     sendId: "test",
     linkIds: new Map(),
@@ -294,7 +343,7 @@ export async function sendTextTest(campaignId: string, raw: string): Promise<{ o
   const creds = await textCredentials();
   if (!creds) return { ok: false, error: m("Connect Twilio in Settings first.") };
   if (!(c.channel === "sms" ? creds.smsFrom : creds.whatsappFrom)) return { ok: false, error: senderMissing(c.channel) };
-  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "none");
+  const body = applyMerge(c.text, { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: c.couponCode ?? SAMPLE_COUPON, couponExpires: await endsOf(c), product: SAMPLE_PRODUCT, order: SAMPLE_ORDER }, "none");
   const r = await keepTest(c.id, to, null, await sendText(creds, c.channel, to, `[Test] ${body}`));
   return r.ok ? { ok: true, to } : { ok: false, error: r.error };
 }

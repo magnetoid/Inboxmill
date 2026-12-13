@@ -6,6 +6,7 @@ const PATTERNS: [RegExp, (t: T, x: RegExpMatchArray) => string][] = [
   [/^Had another email within (\d+) hours?\.$/, (t, x) => t("Had another email within {n, plural, one {# hour} other {# hours}}.", { n: Number(x[1]) })],
   [/^Stopped after (\d+) failures in a row\. Inboxmill could not put the message together\.$/, (t, x) => t("Stopped after {n} failures in a row. Inboxmill could not put the message together.", { n: x[1] })],
   [/^Stopped after (\d+) failures in a row\. Last error: ([\s\S]*)$/, (t, x) => t("Stopped after {n} failures in a row. Last error: {error}", { n: x[1], error: x[2] })],
+  [/^The website answered with (\d+)\.$/, (t, x) => t("The website answered with {status}.", { status: x[1] })],
   [/^Your mail provider refused to send: ([\s\S]*)$/, (t, x) => t("Your mail provider refused to send: {error}", { error: x[1] })],
   [/^This is not an email address: ([\s\S]*)$/, (t, x) => t("This is not an email address: {address}", { address: x[1] })],
   [/^Send a test to at most (\d+) addresses at a time\.$/, (t, x) => t("Send a test to at most {n} addresses at a time.", { n: x[1] })],

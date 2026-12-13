@@ -1,4 +1,5 @@
 import { countCampaignRecipients } from "@/lib/campaigns/audience";
+import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -11,6 +12,8 @@ import { ALREADY_SENT, COUPON_INVALID, COUPON_MADE, FLOW_EMAIL_OWNER_ONLY, campa
 import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
 import { parseBlocks } from "@/lib/email/blocks";
+import { createSavedBlock, getSavedBlock } from "@/lib/email/saved-blocks";
+import { copyBlock } from "@/lib/email/tree";
 import { personalFields } from "@/lib/email/merge";
 import { campaignWords } from "@/lib/campaigns/approval";
 import { fingerprint } from "@/lib/approvals";
@@ -38,6 +41,7 @@ const fieldsArg = z
   .refine((f) => Object.keys(f).length <= 50, "At most 50 fields.")
   .describe('Extra fields as text, for example { "country": "IE" }.');
 
+const newId = () => randomUUID().slice(0, 8);
 /** The shapes alone: what an answer to blocks that are not valid repeats. */
 const BLOCK_SHAPES =
   'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center" }, { "type": "text", "text": "..." } (a text block may also hold "html", which is sent in place of "text": leave "html" out when you rewrite the text), ' +
@@ -45,13 +49,18 @@ const BLOCK_SHAPES =
   '{ "type": "spacer", "size": "s" | "m" | "l" }, { "type": "product", "name": "...", "price": "...", "image": "https://...", "href": "https://...", "label": "Shop now" }, ' +
   '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]] } (two or three columns, no columns inside), ' +
   '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out: what they left in the cart, the product a back-in-stock or price-drop flow is about, picks from what people like them buy, what they looked at, best sellers, new ones; left out for someone with nothing to show), ' +
-  '{ "type": "order", "pictures": true } (what the person bought and the total: the order a flow is about, or their last one; left out for someone without an order). ';
+  '{ "type": "order", "pictures": true } (what the person bought and the total: the order a flow is about, or their last one; left out for someone without an order), ' +
+  '{ "type": "coupon", "text": "..." } (the discount code, boxed), ' +
+  '{ "type": "countdown", "ends": "date", "at": "2026-12-24T18:00:00Z" } or { "type": "countdown", "ends": "hours", "hours": 1-720 } (from when each person gets the email) or { "type": "countdown", "ends": "coupon" } (a picture with the time left), ' +
+  '{ "type": "posts", "feed": "https://...", "max": 1-6, "pictures": true, "label": "Read more" } (newest blog posts), ' +
+  '{ "type": "saved", "saved": "<id from list_saved_blocks>" } (a copy of it). ';
 const BLOCKS_HELP =
   BLOCK_SHAPES +
+  'A "products" block with the source for_you, viewed, best_sellers or newest may add "only": { "category": "...", "min": 10, "max": 50, "sale": true }: prices in the shop\'s currency, sale for what went down in price. ' +
   'Any block may add "showTo": { "name": "VIPs", "filter": {...} }, in the same filter format as elsewhere: only people matching it get the block. ' +
   'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://, or be {{product_url}} or {{product_url|https://…}}, where the address after the bar is for people without such a product. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}. {{product|your pick}} and {{product_url}} are the product a flow is about, or the first one in the cart. {{order_number}}, {{order_total}}, {{order_date}}, {{order_refund}}, {{tracking_number}}, {{carrier}} and {{tracking_url}} are about that order; a button that links to {{tracking_url}} is left out when the shop gave no link.';
 
-function readBlocks(raw: unknown) {
+async function readBlocks(raw: unknown) {
   if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCK_SHAPES}`);
   const name = (list: unknown[], prefix: string): unknown[] =>
     list.map((b, i) => {
@@ -59,7 +68,20 @@ function readBlocks(raw: unknown) {
       const id = "id" in b ? b.id : `${prefix}${i + 1}`;
       return { ...b, id, ...("columns" in b && Array.isArray(b.columns) ? { columns: b.columns.map((c, n) => (Array.isArray(c) ? name(c, `${prefix}${i + 1}c${n + 1}b`) : c)) } : {}) };
     });
-  const withIds = name(raw, "b");
+  // { "type": "saved" } becomes a copy of that saved block.
+  const copies = async (list: unknown[]): Promise<unknown[]> =>
+    Promise.all(
+      list.map(async (b) => {
+        if (!b || typeof b !== "object") return b;
+        if ("type" in b && b.type === "saved") {
+          const s = await getSavedBlock(String("saved" in b ? b.saved : ""));
+          if (!s) throw new ToolError("No saved block with that id. See list_saved_blocks.");
+          return { ...copyBlock(s.block, newId), saved: s.id };
+        }
+        return "columns" in b && Array.isArray(b.columns) ? { ...b, columns: await Promise.all(b.columns.map((c) => (Array.isArray(c) ? copies(c) : c))) } : b;
+      }),
+    );
+  const withIds = name(await copies(raw), "b");
   try {
     return parseBlocks(withIds);
   } catch (e) {
@@ -226,6 +248,19 @@ export const prepareTools = [
     },
   }),
   tool({
+    name: "prepare_saved_block",
+    title: "Save a block",
+    description: "Adds a block to the owner's saved blocks, to use in many emails. You can add new ones only: changing one would change every draft that uses it, so the owner does that. block is one block in the same format as in update_campaign. " + BLOCK_SHAPES,
+    access: "prepare",
+    input: { name: name200, block: z.unknown() },
+    summary: (a) => `saved block "${a.name}"`,
+    async run(a) {
+      const [block] = await withNames(await readBlocks([a.block]));
+      const made = await createSavedBlock(a.name, block);
+      return { id: made.id, name: made.name, block: made.block };
+    },
+  }),
+  tool({
     name: "create_campaign",
     title: "Create a campaign",
     description:
@@ -243,7 +278,7 @@ export const prepareTools = [
       "filter: null means everyone subscribed. text is the message of an SMS or WhatsApp campaign (at most 1,600 characters, personal fields allowed). topic_id (from list_topics) leaves out people who said no to that topic; null removes it. " +
       "ab_test tests a second subject line: test_percent (10-50) of people get A or B, and after wait_hours (1-48) the rest get the one with more opens or clicks; blocks_b gives B its own content in the same format as blocks (left out, it stays as it is); null turns it off. " +
       "send_time is once (everyone at the same moment), zone (at send_hour where each person lives) or habit (at the hour each person usually opens); an A/B test needs once. ignore_message_limit sends also to people the owner's message limit would skip: the owner sees it when approving. " +
-      "coupon adds a discount code that {{coupon}} shows: type \"percent\" or \"fixed\", amount, days valid; the code is made in the WooCommerce or Shopify shop only when the owner starts or approves the sending; null removes it. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
+      "coupon adds a discount code that {{coupon}} shows: type \"percent\" or \"fixed\", amount, days valid; with each: true every person gets a code of their own, made as their email goes out and valid for that many days from then, and {{coupon_expires}} shows when it ends. Otherwise the code is made in the WooCommerce or Shopify shop only when the owner starts or approves the sending; null removes it. Only what you pass is changed. A campaign that is waiting for approval, sending or sent cannot be changed.",
     access: "prepare",
     input: {
       id: idArg("campaign"),
@@ -267,7 +302,7 @@ export const prepareTools = [
         })
         .nullable()
         .optional(),
-      coupon: z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365) }).nullable().optional(),
+      coupon: z.object({ type: z.enum(["percent", "fixed"]), amount: z.number().positive().max(100_000), days: z.number().int().min(1).max(365), each: z.literal(true).optional() }).nullable().optional(),
       send_time: z.enum(["once", "zone", "habit"]).optional(),
       send_hour: z.number().int().min(0).max(23).optional(),
       ignore_message_limit: z.boolean().optional(),
@@ -275,8 +310,8 @@ export const prepareTools = [
     summary: (a) => `campaign ${a.id}: ${Object.keys(a).filter((k) => k !== "id" && (a as Record<string, unknown>)[k] !== undefined).join(", ")}`,
     async run(a, key) {
       const current = await mustGetCampaign(a.id);
-      const blocks = a.blocks === undefined ? undefined : await withNames(readBlocks(a.blocks));
-      const blocksB = a.ab_test?.blocks_b == null ? null : await withNames(readBlocks(a.ab_test.blocks_b));
+      const blocks = a.blocks === undefined ? undefined : await withNames(await readBlocks(a.blocks));
+      const blocksB = a.ab_test?.blocks_b == null ? null : await withNames(await readBlocks(a.ab_test.blocks_b));
       const filter = a.filter === undefined ? undefined : a.filter === null ? null : await namedFilter(a.filter);
       const c = await plain(() => updateCampaign(
           a.id,
