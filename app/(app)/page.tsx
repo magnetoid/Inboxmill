@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, ChevronRight } from "lucide-react";
-import { count, inArray } from "drizzle-orm";
+import { count } from "drizzle-orm";
 import { db } from "@/db";
-import { campaigns as campaignsTable, contacts } from "@/db/schema";
+import { contacts } from "@/db/schema";
 import { Overview, type Metric } from "@/components/overview";
 import { Period } from "@/components/period";
 import { Badge, PageHeader, type Tone } from "@/components/ui";
@@ -15,7 +15,7 @@ import { listPosts } from "@/lib/social/posts";
 import { requireUser } from "@/lib/session";
 import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats, overviewStats } from "@/lib/campaigns/stats";
-import { audienceChange, comingUp, homeSales, sendingHealth, suggestions, topFlows } from "@/lib/home";
+import { audienceChange, comingUp, homeSales, homeState, sendingHealth, suggestions, topFlows } from "@/lib/home";
 import { money } from "@/lib/money";
 import { getActiveProviderRow } from "@/lib/providers";
 import { tracking } from "@/lib/tracking";
@@ -89,8 +89,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   const shortDay = (iso: string) => f.dateWith(`${iso}T00:00:00Z`, { day: "numeric", month: "short", timeZone: "UTC" });
   const when = (d: Date) => f.dateWith(d, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-  const [[{ n: startedCount }], latest, requests, posts, boosts, replies, { pending: reviews }, answers] = await Promise.all([
-    db.select({ n: count() }).from(campaignsTable).where(inArray(campaignsTable.status, ["sending", "paused", "sent"])),
+  const [{ started, figures }, latest, requests, posts, boosts, replies, { pending: reviews }, answers] = await Promise.all([
+    homeState(),
     listCampaigns(),
     waitingRequests(),
     listPosts({ statuses: ["awaiting_approval"] }),
@@ -99,7 +99,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
     reviewCounts(),
     suggestedReviewReplies(),
   ]);
-  const started = startedCount > 0;
   const approvals = latest.filter((c) => c.status === "awaiting_approval").length;
   const boostsWaiting = boosts.filter((b) => b.boost.status === "awaiting_approval").length;
   const waiting = [
@@ -120,7 +119,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
         lead={started ? undefined : t("Three steps to your first campaign.")}
         actions={
           <>
-            {started && <Period days={days} ranges={RANGES} />}
+            {figures && <Period days={days} ranges={RANGES} />}
             <NewCampaignButton />
           </>
         }
@@ -142,7 +141,8 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
         </nav>
       )}
 
-      {started ? <Figures /> : <Steps />}
+      {!started && <Steps />}
+      {figures && <Figures />}
     </>
   );
 
@@ -156,7 +156,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
     ];
     const next = steps.findIndex((s) => !s.done);
     return (
-      <ol aria-label={t("Get started")} className="divide-y divide-line rounded-2xl bg-surface px-5 sm:px-6">
+      <ol aria-label={t("Get started")} className="mb-4 divide-y divide-line rounded-2xl bg-surface px-5 sm:px-6">
         {steps.map((s, i) => (
           <li key={s.title} className="flex flex-wrap items-center gap-4 py-5">
             <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-[13px] font-semibold ${s.done ? "bg-leaf text-white" : i === next ? "bg-ink text-white" : "bg-mist text-muted"}`} aria-label={s.done ? t("Done") : t("Step {n}", { n: i + 1 })}>
@@ -241,7 +241,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
 
         <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
           <div className="space-y-4">
-            <Block title={t("Latest campaigns")} aside={<Link href="/campaigns" className={all}>{t("All campaigns")}</Link>}>
+            {top.length > 0 && <Block title={t("Latest campaigns")} aside={<Link href="/campaigns" className={all}>{t("All campaigns")}</Link>}>
               <ul>
                 {top.map((c) => {
                   const [label, tone] = statusLabel[c.status];
@@ -259,7 +259,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
                   );
                 })}
               </ul>
-            </Block>
+            </Block>}
 
             <Block title={t("Top flows")} aside={<Link href="/flows" className={all}>{t("All flows")}</Link>}>
               {flows.length ? (
