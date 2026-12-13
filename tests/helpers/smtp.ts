@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 export type ReceivedMail = { to: string; subject: string; html: string; headers: Record<string, string> };
 
 /** A local SMTP server for tests. Accepts any login. */
-export async function startFakeSmtp(opts: { rejectRecipients?: string[]; failNext?: number; rejectLogin?: boolean; dropOnData?: number } = {}) {
+export async function startFakeSmtp(opts: { rejectRecipients?: string[]; failNext?: number; rejectLogin?: boolean; dropOnData?: number; port?: number } = {}) {
   let dropOnData = opts.dropOnData ?? 0;
   const counts = { connections: 0 };
   const messages: ReceivedMail[] = [];
@@ -56,7 +56,7 @@ export async function startFakeSmtp(opts: { rejectRecipients?: string[]; failNex
       }, cb);
     },
   });
-  await new Promise<void>((res) => server.listen(0, "127.0.0.1", res));
+  await new Promise<void>((res) => server.listen(opts.port ?? 0, "127.0.0.1", res));
   const port = (server.server.address() as AddressInfo).port;
   return { port, messages, counts, stop: () => new Promise<void>((res) => server.close(() => res())) };
 }

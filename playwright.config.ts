@@ -4,6 +4,8 @@ import { defineConfig } from "@playwright/test";
 // The end-to-end run uses its own database and port, so it never touches development data.
 export const E2E = {
   port: 3998,
+  // Always the same: after a failed test Playwright starts over, and the app still has the old address of the mail server.
+  smtpPort: 3993,
   env: {
     DATABASE_URL: process.env.E2E_DATABASE_URL ?? "postgres://localhost:5432/inboxmill_test",
     APP_URL: "http://localhost:3998",
@@ -32,6 +34,7 @@ export default defineConfig({
     baseURL: E2E.env.APP_URL,
     // A click on something that never appears fails after a minute instead of waiting out the whole test.
     actionTimeout: 60_000,
+    navigationTimeout: 3 * 60_000,
     // Set E2E_CHROMIUM to use a browser that is already installed instead of Playwright's own.
     launchOptions: { executablePath: process.env.E2E_CHROMIUM || undefined },
   },

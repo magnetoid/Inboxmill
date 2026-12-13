@@ -19,13 +19,22 @@ let smtp: Awaited<ReturnType<typeof startFakeSmtp>>;
 let worker: ChildProcess;
 
 test.beforeAll(async () => {
-  smtp = await startFakeSmtp();
+  smtp = await startFakeSmtp({ port: E2E.smtpPort });
   worker = spawn("pnpm", ["exec", "tsx", "worker/index.ts"], { env: { ...process.env, ...E2E.env }, stdio: "inherit" });
 });
 
 test.afterAll(async () => {
   worker?.kill("SIGTERM");
   await smtp?.stop();
+});
+
+// The app lets one address sign in ten times a minute, and a fast machine runs more tests than that in a minute.
+// So each test signs in from an address of its own, as different people would.
+let visitorNumber = Date.now() % 60_000;
+test.beforeEach(async ({ page }) => {
+  visitorNumber++;
+  const address = `10.9.${visitorNumber >> 8}.${visitorNumber & 255}`;
+  await page.route(/\/sign-in(\?|$)/, (route) => (route.request().method() === "POST" ? route.continue({ headers: { ...route.request().headers(), "x-forwarded-for": address } }) : route.fallback()));
 });
 
 async function createAndSend(page: Page, name: string, expectPeople: string) {
