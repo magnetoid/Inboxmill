@@ -15,6 +15,8 @@ export const media = pgTable(
     height: integer("height"),
     storageKey: text("storage_key").notNull().unique(),
     alt: text("alt").notNull().default(""),
+    /** owner: uploaded to the library. review: a customer's picture, which the library does not show. */
+    origin: text("origin").notNull().default("owner"),
     createdAt: createdAt(),
   },
   (t) => [index("media_created").on(t.createdAt)],
