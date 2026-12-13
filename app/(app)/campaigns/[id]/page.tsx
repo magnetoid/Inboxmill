@@ -2,7 +2,7 @@ import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import Link from "next/link";
 import { ApprovalButtons } from "./approval";
 import { Preview } from "./edit/preview";
-import { parseFilter } from "@/lib/contacts/filter";
+import { freezeFilter, parseFilter } from "@/lib/contacts/filter";
 import { abResults } from "@/lib/campaigns/ab";
 import { listTopics } from "@/lib/contacts/topics";
 import { describeFilter } from "@/lib/contacts/filter-types";
@@ -89,7 +89,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
   if (c.status === "draft") redirect(`/campaigns/${id}/edit`);
 
   if (c.status === "awaiting_approval") {
-    const filter = c.filter == null ? null : parseFilter(c.filter);
+    const filter = c.filter == null ? null : await freezeFilter(parseFilter(c.filter));
     const [now, keys, html, words, topics] = await Promise.all([countCampaignRecipients(c), listKeys(), campaignHtml(c), campaignWords(c), listTopics()]);
     const rules = await sendingRules();
     const findings = await preflight(c);
