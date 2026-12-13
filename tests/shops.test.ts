@@ -8,12 +8,16 @@ import {
   MEDUSA_KEY,
   medusaOrder,
   medusaProduct,
+  PAYLOAD_KEY,
+  payloadOrder,
+  payloadProduct,
   SHOPIFY_ID,
   SHOPIFY_SECRET,
   shopifyOrder,
   shopifyProduct,
   shopifySign,
   startFakeMedusa,
+  startFakePayload,
   startFakeShopify,
   startFakeVendure,
   VENDURE_KEY,
@@ -314,6 +318,104 @@ describe("more shops", () => {
       await connectShop({ platform: "medusa", url: m.url, key: "", secret: MEDUSA_KEY });
       const res = await webhook(new Request("http://localhost:3999/api/webhooks/shop", { method: "POST", body: "{}", headers: { "x-shopify-topic": "orders/create", "x-shopify-hmac-sha256": shopifySign("{}", MEDUSA_KEY) } }));
       expect(res.status).toBe(401);
+    });
+  });
+
+  describe("Payload", () => {
+    async function payload(opts: Parameters<typeof startFakePayload>[0] = {}) {
+      const p = await startFakePayload(opts);
+      stops.push(p.stop);
+      return p;
+    }
+    const join = (url: string, over: object = {}) => connectShop({ platform: "payload", url, key: "", secret: PAYLOAD_KEY, ...over });
+
+    it("connects with the website's address, copies products and orders, and reads only what changed next time", async () => {
+      const p = await payload({
+        products: [
+          payloadProduct(1, { categories: [{ id: 1, title: "Green tea" }, 7] }),
+          payloadProduct(2, { _status: "draft", gallery: [], inventory: 0 }),
+          payloadProduct(3, { updatedAt: "2026-11-02T10:00:00.000Z", enableVariants: true, priceInEUREnabled: false, priceInEUR: 1, inventory: 0, gallery: undefined, meta: { image: { url: "https://cdn.example.com/3.jpg" } }, variants: { docs: [{ id: 9, priceInEUREnabled: true, priceInEUR: 1900, inventory: 3 }] } }),
+        ],
+        orders: [
+          payloadOrder(1, "Pat@Example.com", { shippingAddress: { firstName: "Pat", city: "Berlin", country: "DE" } }),
+          payloadOrder(2, null, { status: "completed", customer: { id: 4, email: "pat@example.com" }, shippingAddress: { city: "Novi Sad", country: "Serbia" } }),
+          payloadOrder(3, "pat@example.com", { status: "refunded" }),
+          payloadOrder(4, "pat@example.com", { status: "cancelled" }),
+        ],
+      });
+      expect(await join(`${p.url}/admin/`)).toEqual({ ok: true });
+      expect(await getShop()).toMatchObject({ kind: "payload", url: p.url, currency: "EUR", webhooks: false });
+      expect(await syncShop()).toMatchObject({ ok: true, products: 3, orders: 4, more: false });
+      const r = await rows();
+      expect(r.products).toEqual([
+        { id: "1", name: "Tea 1", sku: null, price: 1250, url: `${p.url}/products/tea-1`, image: `${p.url}/api/media/file/tea-1.jpg` },
+        { id: "2", name: "Tea 2", sku: null, price: 1250, url: `${p.url}/products/tea-2`, image: null },
+        { id: "3", name: "Tea 3", sku: null, price: 1900, url: `${p.url}/products/tea-3`, image: "https://cdn.example.com/3.jpg" },
+      ]);
+      const kept = await db.select().from(products).orderBy(products.externalId);
+      expect(kept.map((x) => [x.status, x.inStock, x.categories])).toEqual([["publish", true, ["Green tea"]], ["draft", false, null], ["publish", true, null]]);
+      expect(r.orders.map((o) => [o.id, o.email, o.status, o.total, o.currency])).toEqual([["1", "pat@example.com", "processing", 2500, "EUR"], ["2", "pat@example.com", "completed", 2500, "EUR"], ["3", "pat@example.com", "refunded", 2500, "EUR"], ["4", "pat@example.com", "cancelled", 2500, "EUR"]]);
+      expect(r.orders[0].items).toEqual([{ productId: "1", name: "Tea 1", quantity: 2, totalCents: 2500 }]);
+      expect((await places()).orders).toEqual([["DE", "Berlin"], [null, null], [null, null], [null, null]]);
+      expect((await db.select().from(orders).orderBy(orders.externalId)).map((o) => [o.stage, o.refundedCents])).toEqual([["none", 0], ["shipped", 0], ["none", 2500], ["none", 0]]);
+
+      p.state.orders = [...p.state.orders, payloadOrder(5, "pat@example.com", { updatedAt: "2026-11-21T10:00:00.000Z" })];
+      expect(await syncShop()).toMatchObject({ ok: true, orders: 1 });
+      expect(p.state.requests.at(-1)).toContain(encodeURIComponent("2026-11-20T09:59:59.000Z"));
+    });
+
+    it("says nothing about a line's price when the order does not", async () => {
+      const p = await payload({ orders: [payloadOrder(1, "pat@example.com", { amount: 3000, items: [{ quantity: 2, product: payloadProduct(1) }, { quantity: 1, product: payloadProduct(2), variant: { id: 3, title: "Tea 2, 100 g" } }, { quantity: 1, product: null }] })] });
+      await join(p.url);
+      await syncShop();
+      expect((await rows()).orders[0].items).toEqual([{ productId: "1", name: "Tea 1", quantity: 2 }, { productId: "2", name: "Tea 2, 100 g", quantity: 1 }]);
+    });
+
+    it("pages through many changed in the same second", async () => {
+      const p = await payload({ orders: Array.from({ length: 120 }, (_, i) => payloadOrder(i + 1, "bulk@example.com")) });
+      await join(p.url);
+      await syncShop({ maxPages: 2 });
+      while (((await syncShop({ maxPages: 2 })) as { more?: boolean }).more);
+      expect((await rows()).orders).toHaveLength(120);
+    });
+
+    it("reads amounts of currencies without hundredths as they are", async () => {
+      const p = await payload({ products: [payloadProduct(1, { priceInJPY: 900, priceInJPYEnabled: true })], orders: [payloadOrder(1, "a@example.com", { currency: "JPY", amount: 900 })] });
+      await join(p.url);
+      await syncShop();
+      const r = await rows();
+      expect([r.products[0].price, r.orders[0].total, r.orders[0].currency]).toEqual([90_000, 90_000, "JPY"]);
+    });
+
+    it("takes the currency from the prices while there are no orders", async () => {
+      const p = await payload({ products: [payloadProduct(1, { priceInEUREnabled: false, priceInEUR: null, priceInGBPEnabled: true, priceInGBP: 800 })] });
+      await join(p.url);
+      expect(await getShop()).toMatchObject({ currency: "GBP" });
+    });
+
+    it("says what is wrong: the key, the rights of its user, or the website", async () => {
+      const p = await payload();
+      expect(await join(p.url, { secret: "wrong" })).toEqual({ ok: false, error: "Payload does not know this API key. Check the key, and the collection it belongs to." });
+      expect(await join(p.url, { key: "../users" })).toEqual({ ok: false, error: "Enter the collection's slug, for example users." });
+      const buyer = await payload({ customer: true });
+      expect(await join(buyer.url)).toEqual({ ok: false, error: "This key belongs to someone who may not read all orders. Use the key of an admin." });
+      const blog = await payload({ plugin: false });
+      expect(await join(blog.url)).toEqual({ ok: false, error: "This Payload website has no orders or products. Inboxmill reads those of Payload's ecommerce plugin." });
+      const m = await startFakeMedusa();
+      stops.push(m.stop);
+      expect(await connectShop({ platform: "payload", url: "https://", key: "", secret: PAYLOAD_KEY })).toMatchObject({ ok: false });
+      expect(await getShop()).toBeNull();
+    });
+
+    it("uses the collection the key belongs to, and an agent may ask for it", async () => {
+      const p = await payload({ collection: "staff", orders: [payloadOrder(1, "pat@example.com")] });
+      expect(await join(p.url)).toMatchObject({ ok: false });
+      const { key } = await createKey({ name: "Janus", access: "prepare" });
+      const asked = await createRequest(key.id, "shop", { platform: "payload", address: p.url, consumer_key: "staff", consumer_secret: PAYLOAD_KEY });
+      expect(asked.summary).toContain("Payload shop at");
+      expect(asked.summary).not.toContain(PAYLOAD_KEY);
+      expect(await join(p.url, { key: "staff" })).toEqual({ ok: true });
+      expect(await syncShop()).toMatchObject({ ok: true, orders: 1 });
     });
   });
 });

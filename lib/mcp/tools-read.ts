@@ -469,7 +469,7 @@ export const readTools = [
           currency: o.currency,
           contact_id: o.contactId,
           campaign_id: o.campaignId,
-          items: o.items.map((i) => ({ product_id: i.productId, name: i.name, quantity: i.quantity, total: i.totalCents / 100 })),
+          items: o.items.map((i) => ({ product_id: i.productId, name: i.name, quantity: i.quantity, total: i.totalCents === undefined ? null : i.totalCents / 100 })),
         })),
       };
     },

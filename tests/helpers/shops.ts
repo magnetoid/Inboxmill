@@ -215,3 +215,60 @@ export async function startFakeMedusa(opts: { products?: ReturnType<typeof medus
   });
   return { ...srv, state };
 }
+
+// ---------------------------------------------------------------- Payload (CMS) with its ecommerce plugin
+
+export const PAYLOAD_KEY = "fake-payload-key";
+
+export const payloadProduct = (id: number, over: Record<string, unknown> = {}) => ({
+  id,
+  title: `Tea ${id}`,
+  slug: `tea-${id}`,
+  _status: "published",
+  updatedAt: "2026-11-01T10:00:00.000Z",
+  priceInEUREnabled: true,
+  priceInEUR: 1250,
+  inventory: 5,
+  gallery: [{ image: { id: 1, url: `/api/media/file/tea-${id}.jpg` } }],
+  ...over,
+});
+export const payloadOrder = (id: number, email: string | null, over: Record<string, unknown> = {}) => ({
+  id,
+  status: "processing",
+  amount: 2500,
+  currency: "EUR",
+  customerEmail: email,
+  createdAt: "2026-11-20T10:00:00.000Z",
+  updatedAt: "2026-11-20T10:00:00.000Z",
+  items: [{ id: "a", quantity: 2, product: payloadProduct(1) }],
+  ...over,
+});
+
+/** Like Payload: a key it does not know is no error, the caller is only nobody and sees what is public. */
+export async function startFakePayload(opts: { products?: object[]; orders?: object[]; customer?: boolean; plugin?: boolean; collection?: string } = {}) {
+  const state = { products: opts.products ?? [], orders: opts.orders ?? [], requests: [] as string[] };
+  const users = opts.collection ?? "users";
+  const srv = await listen((req, _body, res) => {
+    const u = new URL(req.url ?? "/", "http://x");
+    state.requests.push(`${u.pathname}${u.search}`);
+    const known = req.headers.authorization === `${users} API-Key ${PAYLOAD_KEY}`;
+    const refuse = () => json(res, 403, { errors: [{ message: "You are not allowed to perform this action." }] });
+    const page = (all: object[]) => {
+      const limit = Number(u.searchParams.get("limit") ?? 10);
+      const n = Number(u.searchParams.get("page") ?? 1);
+      return json(res, 200, { docs: all.slice((n - 1) * limit, n * limit), totalDocs: all.length, limit, page: n, hasNextPage: n * limit < all.length });
+    };
+    if (u.pathname === `/api/${users}/me`) return json(res, 200, { user: known ? { id: 1, email: "owner@example.com", collection: users } : null, message: "Account" });
+    const kind = u.pathname === "/api/orders" ? "orders" : u.pathname === "/api/products" ? "products" : null;
+    if (u.pathname === "/api/transactions" && opts.plugin !== false) return known && !opts.customer ? page([]) : refuse();
+    if (!kind || opts.plugin === false) return json(res, 404, { message: "Route not found" });
+    if (kind === "orders" && !known) return refuse();
+    const after = u.searchParams.get("where[updatedAt][greater_than]");
+    const sort = u.searchParams.get("sort") ?? "-createdAt";
+    const by = sort.split(",")[0];
+    const field = by.replace("-", "") as "updatedAt";
+    const all = (state[kind] as { updatedAt: string }[]).filter((r) => !after || r.updatedAt > after).sort((a, b) => String(a[field]).localeCompare(String(b[field])) * (by.startsWith("-") ? -1 : 1));
+    return page(all);
+  });
+  return { ...srv, state };
+}

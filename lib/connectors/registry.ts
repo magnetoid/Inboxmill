@@ -20,6 +20,7 @@ export const CONNECTORS: ConnectorDef[] = [
   { id: "shopify", kind: "shop", label: "Shopify", group: m("Shop"), detail: m("Orders and products, reported as they change"), panel: "shop" },
   { id: "vendure", kind: "shop", label: "Vendure", group: m("Shop"), detail: m("Orders and products, every 15 minutes"), panel: "shop" },
   { id: "medusa", kind: "shop", label: "Medusa", group: m("Shop"), detail: m("Orders and products, every 15 minutes"), panel: "shop" },
+  { id: "payload", kind: "shop", label: "Payload", group: m("Shop"), detail: m("Orders and products, every 15 minutes"), panel: "shop" },
   { id: "twilio", kind: "text", label: "Twilio", group: m("SMS and WhatsApp"), detail: m("Text messages in flows"), panel: "text" },
   zernio,
   metaAds,

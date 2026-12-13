@@ -2,11 +2,11 @@
 import type { OrderItem } from "@/db/schema";
 import { m } from "@/lib/i18n/translate";
 
-export type ShopPlatform = "woocommerce" | "shopify" | "vendure" | "medusa";
-export const PLATFORMS: ShopPlatform[] = ["woocommerce", "shopify", "vendure", "medusa"];
+export type ShopPlatform = "woocommerce" | "shopify" | "vendure" | "medusa" | "payload";
+export const PLATFORMS: ShopPlatform[] = ["woocommerce", "shopify", "vendure", "medusa", "payload"];
 export const isPlatform = (v: unknown): v is ShopPlatform => typeof v === "string" && (PLATFORMS as string[]).includes(v);
 
-/** What the owner pasted. `key` is the WooCommerce consumer key or the Shopify client ID; the others have none. */
+/** What the owner pasted. `key` is the WooCommerce consumer key, the Shopify client ID, or the collection of a Payload key; the others have none. */
 export type ShopKeys = { url: string; key: string; secret: string; storefront?: string };
 
 export type ShopProduct = { externalId: string; name: string; sku: string | null; priceCents: number | null; url: string | null; image: string | null; status: string; /** Left out when the shop does not say. */ inStock?: boolean; /** Names of the categories or collections it is in. Left out when the shop does not say. */ categories?: string[] };
