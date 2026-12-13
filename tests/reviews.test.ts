@@ -113,6 +113,18 @@ describe("writing a review", () => {
     expect(await db.$count(media)).toBe(0);
     expect(await fileSize(kept.storageKey)).toBeNull();
   });
+  it("a picture taken away in another window does not come back", async () => {
+    await writeReview(link, { product: "1", rating: 5, photos: [await picture(), await picture()] });
+    const r = await written();
+    let late!: ReturnType<typeof writeReview>;
+    await db.transaction(async (tx) => {
+      await tx.update(reviews).set({ photos: [r.photos[0]] }).where(eq(reviews.id, r.id));
+      late = writeReview(link, { product: "1", rating: 4, keep: r.photos });
+      await new Promise((ok) => setTimeout(ok, 1000)); // it has read the review and waits for this change
+    });
+    expect(await late).toMatchObject({ ok: true });
+    expect(await written()).toMatchObject({ rating: 4, photos: [r.photos[0]] });
+  });
   it("stays without a name when the person is deleted", async () => {
     await writeReview(link, { product: "1", rating: 5, author: "Ana P." });
     await deleteContact(person.id);
@@ -184,6 +196,16 @@ describe("the thank-you code", () => {
     expect(shop.state.coupons[0]).toMatchObject({ usage_limit: 1 });
     expect(await db.$count(reviewThanks)).toBe(1);
     expect(await getReviewSettings()).toEqual({ publish: "wait", thanks });
+  });
+  it("is one for an order when two reviews come at the same moment", async () => {
+    await connectShop({ url: shop.url, key: WOO_KEY, secret: WOO_SECRET });
+    await setUpAgain();
+    await saveReviewSettings({ publish: "wait", thanks });
+    await writeReview(link, { product: "1", rating: 5 });
+    const got = await Promise.all([thankFor(link.orderId), thankFor(link.orderId), thankFor(link.orderId)]);
+    expect(new Set(got.map((g) => g?.code)).size).toBe(1);
+    expect(got[0]!.code).toBe((await thankFor(link.orderId))!.code);
+    expect(shop.state.coupons).toHaveLength(1);
   });
   async function setUpAgain() {
     for (let i = 1; i <= 2; i++) await storeProduct(wooProduct(i, { stock_status: "instock" }));

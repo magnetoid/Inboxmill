@@ -48,6 +48,7 @@ export async function reviewable(orderId: string, contactId: string): Promise<Re
   return { orderId, contactId, number: row.o.number, name: [row.c.firstName?.trim(), last && `${[...last][0].toUpperCase()}.`].filter(Boolean).join(" ").slice(0, AUTHOR_MAX), items };
 }
 
+class TooMany extends Error {}
 export type Written = { product: string; rating: number; title?: string; text?: string; author?: string; /** Pictures to add. */ photos?: Buffer[]; /** Ids of earlier pictures to keep. */ keep?: string[] };
 
 /** One person writes about one product of their order, or changes what they wrote. */
@@ -56,8 +57,8 @@ export async function writeReview(link: { orderId: string; contactId: string }, 
   const item = order?.items.find((i) => i.product === w.product);
   if (!order || !item) return { ok: false, error: m("This product cannot be reviewed.") };
   if (!Number.isInteger(w.rating) || w.rating < 1 || w.rating > 5) return { ok: false, error: m("Choose how many stars you give.") };
-  const kept = (item.mine?.photos ?? []).filter((id) => w.keep?.includes(id));
-  if (kept.length + (w.photos?.length ?? 0) > PHOTOS) return { ok: false, error: m("That is too many pictures.") };
+  const keeping = (had: string[]) => had.filter((id) => w.keep?.includes(id));
+  if (keeping(item.mine?.photos ?? []).length + (w.photos?.length ?? 0) > PHOTOS) return { ok: false, error: m("That is too many pictures.") };
   const added: string[] = [];
   const undo = () => Promise.all(added.map((id) => deleteMedia(id)));
   for (const p of w.photos ?? []) {
@@ -76,7 +77,6 @@ export async function writeReview(link: { orderId: string; contactId: string }, 
     title: words(w.title, TITLE_MAX),
     text: words(w.text, TEXT_MAX, true),
     author: words(w.author, AUTHOR_MAX),
-    photos: [...kept, ...added],
     status: now ? "published" : "pending",
     publishedAt: now ? new Date() : null,
     writtenAt: new Date(),
@@ -89,16 +89,20 @@ export async function writeReview(link: { orderId: string; contactId: string }, 
     ({ saved, dropped } = await db.transaction(async (tx) => {
       const mine = and(eq(reviews.contactId, order.contactId), eq(reviews.product, item.product));
       const [before] = await tx.select().from(reviews).where(mine).for("update");
+      // What is kept is read here, under the lock: another window may have taken a picture away meanwhile.
+      const photos = [...keeping(before?.photos ?? []), ...added];
+      if (photos.length > PHOTOS) throw new TooMany();
       const [row] = await tx
         .insert(reviews)
-        .values({ product: item.product, contactId: order.contactId, ...said })
-        .onConflictDoUpdate({ target: [reviews.contactId, reviews.product], set: said })
+        .values({ product: item.product, contactId: order.contactId, ...said, photos })
+        .onConflictDoUpdate({ target: [reviews.contactId, reviews.product], set: { ...said, photos } })
         .returning();
       if (before?.suggestedReply) await tx.update(approvals).set({ status: "declined", reason: OUTDATED, decidedAt: new Date() }).where(and(eq(approvals.kind, REVIEW_REPLY), eq(approvals.subjectId, row.id), inArray(approvals.status, ["pending", "applying"])));
-      return { saved: row, dropped: (before?.photos ?? []).filter((id) => !said.photos.includes(id)) };
+      return { saved: row, dropped: (before?.photos ?? []).filter((id) => !photos.includes(id)) };
     }));
   } catch (e) {
     await undo();
+    if (e instanceof TooMany) return { ok: false, error: m("That is too many pictures.") };
     throw e;
   }
   for (const id of dropped) await deleteMedia(id);
