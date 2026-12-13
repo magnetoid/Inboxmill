@@ -68,7 +68,7 @@ function ConfirmBox({ question, onAnswer }: { question: Question; onAnswer: (yes
       // Escape answers this question only; a dialog under it stays open.
       onKeyDown={(e) => e.key === "Escape" && e.stopPropagation()}
       onClick={(e) => e.target === e.currentTarget && onAnswer(false)}
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/40"
+      className="pop-in m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-surface p-0 text-ink shadow-xl backdrop:bg-ink/40"
     >
       <div className="p-6">
         <h2 id={`${id}-title`} className="break-words font-display text-lg font-semibold leading-snug">{title}</h2>

@@ -451,10 +451,25 @@ test("the owner connects a shop, sees a contact's orders and filters on them", a
     await expect(page.getByText("Buyers").first()).toBeVisible();
 
     await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Sales and automation" })).toBeVisible();
-    await expect(page.getByText("Sales from Inboxmill")).toBeVisible();
+    const sales = page.getByRole("tab", { name: /^Sales from Inboxmill/ });
+    await expect(sales).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("img", { name: "Sales from Inboxmill per day" })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/home.png`, fullPage: true });
+    // A figure is also the switch of the chart, by mouse and by keyboard
+    await page.getByRole("tab", { name: /^Emails sent/ }).click();
+    await expect(page.getByRole("img", { name: "Emails sent per day" })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/home-sent.png` });
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: /^Subscribers/ })).toBeFocused();
+    await expect(page.getByRole("img", { name: "Subscribers per day" })).toBeVisible();
+    if (shots) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: `${shots}/home-phone.png`, fullPage: true });
+      await page.setViewportSize({ width: 1280, height: 720 });
+    }
     await expect(page.getByText("Preview", { exact: true })).toHaveCount(0);
-    await page.goto("/?days=7");
+    await page.getByRole("link", { name: "7 days" }).click();
+    await page.waitForURL(/days=7$/);
     await expect(page.getByRole("link", { name: "7 days" })).toHaveAttribute("aria-current", "page");
   } finally {
     await woo.stop();

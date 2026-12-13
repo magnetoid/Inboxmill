@@ -1,10 +1,9 @@
 "use client";
 
-import { LogoMark } from "@/components/logo";
 import Link from "next/link";
 import { can, ROLE_LABEL, type Role } from "@/lib/roles";
 import { usePathname } from "next/navigation";
-import { createContext, use, useEffect, useRef, useState } from "react";
+import { createContext, use, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { signOutAction } from "@/app/(auth)/actions";
 import { m } from "@/lib/i18n/translate";
 import { useT } from "@/components/i18n";
@@ -58,12 +57,7 @@ const groups = [
 ] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string }[] }[];
 
 function Logo() {
-  return (
-    <div className="flex items-center gap-2.5">
-      <LogoMark />
-      <span className="font-display text-[19px] font-semibold tracking-tight text-white">Inboxmill</span>
-    </div>
-  );
+  return <span className="font-display text-[21px] font-semibold tracking-tight text-white">Inboxmill</span>;
 }
 
 /** A workspace the person may switch to. `url` is its own address: each workspace lives at one. */
@@ -99,24 +93,42 @@ function Switcher({ workspaces }: { workspaces: WorkspaceLink[] }) {
 
 type Active = (href: string) => boolean;
 const row = "flex items-center gap-2.5 rounded-lg px-3 text-[13.5px] font-medium";
-const rowTone = (active: boolean) => (active ? "bg-white text-ink shadow-sm" : "text-white/72 hover:bg-white/8 hover:text-white");
+/** `marked`: the sliding mark is behind it, so it needs no ground of its own. */
+const rowTone = (active: boolean, marked = false) => (active ? (marked ? "text-ink" : "bg-white text-ink shadow-sm") : "text-white/72 hover:bg-white/8 hover:text-white");
 
 /** The pages of the app, in their groups. `roomy` gives each a taller row, for fingers. */
 function Nav({ owner, isActive, roomy = false }: { owner: OwnerInfo; isActive: Active; roomy?: boolean }) {
   const t = useT();
   const tall = roomy ? "py-2.5" : "py-[7px]";
+  const box = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
+  // Where the mark behind the current page is. Until it is measured the row has its own ground, so nothing flashes.
+  const [mark, setMark] = useState<{ top: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const measure = () => {
+      const row = el.querySelector<HTMLElement>("[aria-current=page]");
+      setMark(row ? { top: row.offsetTop, height: row.offsetHeight } : null);
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [pathname]);
   return (
     // Settings scrolls with the rest: pinned below, it covered the last page on a short screen.
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div ref={box} className="relative flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {mark && <span aria-hidden="true" className="glide absolute inset-x-0 top-0 rounded-lg bg-white shadow-sm" style={{ height: mark.height, transform: `translateY(${mark.top}px)` }} />}
       <nav className="flex flex-1 shrink-0 flex-col" aria-label={t("Main")}>
         {groups.filter((g) => g.label !== "Assistant" || can(owner.role, "manage")).map((g) => (
-          <div key={g.label ?? "top"} className={roomy ? "mb-2.5" : "mb-4"}>
+          <div key={g.label ?? "top"} className={roomy ? "mb-2.5" : "mb-3"}>
             {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/55">{t(g.label)}</p>}
             <div className="flex flex-col gap-0.5">
               {g.items.map(({ href, label, icon: Icon, count }) => {
                 const active = isActive(href);
                 return (
-                  <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`${row} ${tall} ${rowTone(active)}`}>
+                  <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`relative ${row} ${tall} ${rowTone(active, !!mark)}`}>
                     <Icon size={17} strokeWidth={1.9} className={label === "Janus" && !active ? "text-wheat" : ""} />
                     {t(label)}
                     {count && <span className={`num ml-auto text-[11.5px] font-normal ${active ? "text-muted" : "text-white/55"}`}>{count}</span>}
@@ -127,7 +139,7 @@ function Nav({ owner, isActive, roomy = false }: { owner: OwnerInfo; isActive: A
           </div>
         ))}
       </nav>
-      <Link href="/settings" aria-current={isActive("/settings") ? "page" : undefined} className={`mb-3 shrink-0 ${row} ${tall} ${rowTone(isActive("/settings"))}`}>
+      <Link href="/settings" aria-current={isActive("/settings") ? "page" : undefined} className={`relative mb-3 shrink-0 ${row} ${tall} ${rowTone(isActive("/settings"), !!mark)}`}>
         <Settings size={17} strokeWidth={1.9} /> {t("Settings")}
       </Link>
     </div>
@@ -202,7 +214,7 @@ function PhoneMenu({ owner, workspaces, isActive }: { owner: OwnerInfo; workspac
           }}
           // A link in it goes to its page; the empty space beside it just closes it.
           onClick={(e) => (e.target === e.currentTarget || (e.target as Element).closest("a")) && close()}
-          className="m-0 h-dvh max-h-none w-[300px] max-w-[85vw] bg-ink p-0 text-white backdrop:bg-ink/40"
+          className="slide-in m-0 h-dvh max-h-none w-[300px] max-w-[85vw] bg-ink p-0 text-white backdrop:bg-ink/40"
         >
           <div className="flex h-full flex-col px-3 py-3">
             <div className="flex items-center justify-between pb-3 pl-2">
@@ -251,7 +263,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
 
         <div className="relative border-t border-white/10 pt-3">
           {menu && (
-            <form action={signOutAction} className="absolute bottom-full left-0 right-0 mb-2 rounded-lg bg-white p-1 shadow-lg">
+            <form action={signOutAction} className="pop-in absolute bottom-full left-0 right-0 mb-2 rounded-lg bg-white p-1 shadow-lg">
               <p className="truncate px-3 py-1.5 text-xs text-muted">{owner.email}</p>
               <button className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-[13px] font-medium text-ink hover:bg-mist">
                 <LogOut size={15} /> {t("Sign out")}
@@ -271,12 +283,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-14 shrink-0 items-center gap-3 border-b border-line bg-surface px-4 md:px-6">
           <PhoneMenu owner={owner} workspaces={workspaces} isActive={isActive} />
-          <span className="flex items-center gap-2 font-display text-lg font-semibold md:hidden">
-            <span className="rounded-md bg-ink p-1">
-              <LogoMark width={20} />
-            </span>
-            Inboxmill
-          </span>
+          <span className="font-display text-lg font-semibold tracking-tight md:hidden">Inboxmill</span>
           <ContactSearch className="hidden w-full max-w-sm md:block" />
           <div className="ml-auto flex items-center gap-2">
             {sending ? (

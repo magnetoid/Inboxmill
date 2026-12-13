@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { PageHeader, Panel, Stat, td, th } from "@/components/ui";
 import { Legend, LineChart, MillStream } from "@/components/charts";
+import { GrowthBars } from "@/components/dashboard-charts";
+import { growth } from "@/lib/home";
 import { requireUser } from "@/lib/session";
 import { cohorts, report } from "@/lib/reports";
 import { platformLabel } from "@/lib/social/platforms";
@@ -38,7 +40,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const { int, pct } = helpers(f);
   const shortDay = (iso: string) => f.dateWith(`${iso}T00:00:00Z`, { day: "numeric", month: "short", timeZone: "UTC" });
   const days = (await searchParams).days === "90" ? 90 : 30;
-  const [r, shop, risk, social, zernio, rules, delivery] = await Promise.all([report(days), getShop(), predictionCounts(), socialReport(days), zernioConnection(), tracking(), deliveryByProvider(days)]);
+  const [r, shop, risk, social, zernio, rules, delivery, weeks] = await Promise.all([report(days), getShop(), predictionCounts(), socialReport(days), zernioConnection(), tracking(), deliveryByProvider(days), growth(12)]);
   const predicted = risk.low + risk.medium + risk.high;
   const last = r.daily.length - 1;
   const labels = [0, 0.25, 0.5, 0.75, 1].map((x) => shortDay(r.daily[Math.round(x * last)].day));
@@ -100,6 +102,15 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           <p className="mt-3 text-[13px] text-muted">{t("The emails that went out in these {days} days, and what happened to them since. A click counts as an open too, because some mail apps hide opens.", { days })}</p>
         </Panel>
       )}
+
+      <Panel title={t("Audience growth")} className="mb-5" aside={<Legend items={[{ name: t("Joined"), color: "#2347e6" }, { name: t("Left"), color: "#d3887c" }]} />}>
+        {weeks.some((w) => w.joined || w.left) ? (
+          <GrowthBars weeks={weeks.map((w) => ({ ...w, week: shortDay(w.week) }))} />
+        ) : (
+          <p className="text-[13px] text-muted">{t("Nobody joined or left in the last 12 weeks.")}</p>
+        )}
+        <p className="mt-3 text-xs text-muted">{t("Per week, the last 12 weeks. Left means unsubscribed, bounced or marked as spam.")}</p>
+      </Panel>
 
       {delivery.length > 0 && (
         <Panel title={t("How mail services treat your emails")} className="mb-5" flush>

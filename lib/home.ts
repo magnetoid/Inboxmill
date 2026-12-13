@@ -179,6 +179,18 @@ export async function sendingHealth(days: number): Promise<Health> {
   return { sent: Number(x.sent), delivered: Number(x.delivered), bounced: Number(x.bounced), complained: Number(x.complained), sleepers: sleeping };
 }
 
+/**
+ * Whether Home has figures to show, and whether the first steps are behind the owner. Looks at what was really sent: the emails of
+ * a paused flow are drafts again, but what they did still counts.
+ */
+export async function homeState(): Promise<{ started: boolean; figures: boolean }> {
+  const [r] = (
+    await db.execute<{ started: boolean; shop: boolean }>(sql`
+      select exists (select 1 from sends where sent_at is not null) or exists (select 1 from campaigns where status in ('sending', 'paused', 'sent')) as started, exists (select 1 from orders) as shop`)
+  ).rows;
+  return { started: r.started, figures: r.started || r.shop };
+}
+
 export type Upcoming = { kind: "campaign" | "social"; id: string; name: string; at: Date; detail: string };
 
 const CHANNEL: Record<string, string> = { email: m("Email campaign"), sms: m("SMS campaign"), whatsapp: m("WhatsApp campaign") };

@@ -58,8 +58,36 @@ body {
   from, to { visibility: hidden; }
 }
 
+/*
+ * Motion. It answers what a person does: a press gives way, a menu comes from its button, a mark slides to the new choice.
+ * Short, and nothing waits for it. All of it is off for people who ask for less motion.
+ */
+@layer base {
+  :root { --ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+  a, button, summary, input, select, textarea, [role="tab"] {
+    transition: color 140ms, background-color 140ms, border-color 140ms, box-shadow 140ms, opacity 140ms, scale 140ms var(--ease);
+  }
+  button:not(:disabled):active, a.inline-flex:active, [role="tab"]:active { scale: 0.97; }
+}
+.glide { transition: transform 260ms var(--ease), height 260ms var(--ease); }
+.nudge { transition: translate 180ms var(--ease); }
+.group:hover > .nudge, .group:focus-visible > .nudge { translate: 3px 0; }
+.pop-in { animation: pop-in 160ms var(--ease) backwards; }
+.slide-in { animation: slide-in 220ms var(--ease) backwards; }
+.fade-in, dialog[open]::backdrop { animation: fade-in 160ms ease-out backwards; }
+details[open] > summary + * { animation: drop-in 140ms var(--ease) backwards; }
+.draw-in { animation: draw-in 700ms var(--ease) backwards; }
+.morph { transition: d 380ms var(--ease); }
+.grow-in { transform-origin: left; animation: grow-in 600ms var(--ease) backwards; transition: width 380ms var(--ease); }
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } }
+@keyframes drop-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes slide-in { from { transform: translateX(-100%); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes draw-in { from { clip-path: inset(-5% 100% -5% 0); } to { clip-path: inset(-5% 0 -5% 0); } }
+@keyframes grow-in { from { transform: scaleX(0); } }
+
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *, ::backdrop {
     animation: none !important;
     transition: none !important;
   }

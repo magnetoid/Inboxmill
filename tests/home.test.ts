@@ -5,7 +5,7 @@ import { campaigns, contacts, flows, orders, predictions, sends, shops, socialPo
 import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
 import { createCampaign } from "@/lib/campaigns/service";
-import { audienceChange, comingUp, growth, homeSales, sendingHealth, suggestions, topFlows } from "@/lib/home";
+import { audienceChange, comingUp, growth, homeSales, homeState, sendingHealth, suggestions, topFlows } from "@/lib/home";
 import { topPredictions } from "@/lib/predictions/compute";
 
 const DAY = 86_400_000;
@@ -24,6 +24,23 @@ async function flowWith(name: string, trigger: unknown, status = "live") {
   return { flow: f, campaign: c };
 }
 const sent = (campaignId: string, email: string, extra: Partial<typeof sends.$inferInsert> = {}) => ({ campaignId, email, status: "sent" as const, sentAt: ago(1), ...extra });
+
+describe("home: what to show", () => {
+  beforeEach(resetDb);
+  it("starts with the first steps, and shows the shop's sales beside them", async () => {
+    expect(await homeState()).toEqual({ started: false, figures: false });
+    await shop();
+    await db.insert(orders).values(order({}));
+    expect(await homeState()).toEqual({ started: false, figures: true });
+  });
+  it("keeps the figures when the only flow that sent is paused", async () => {
+    const { campaign } = await flowWith("Welcome", { type: "subscribed" }, "paused");
+    await db.update(campaigns).set({ status: "draft" }).where(eq(campaigns.id, campaign.id));
+    expect((await homeState()).started).toBe(false);
+    await db.insert(sends).values(sent(campaign.id, "a@example.com"));
+    expect(await homeState()).toEqual({ started: true, figures: true });
+  });
+});
 
 describe("home: sales", () => {
   beforeEach(async () => {
