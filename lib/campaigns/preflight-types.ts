@@ -2,12 +2,13 @@
 import { m, type T } from "@/lib/i18n/translate";
 
 export type Finding = {
-  id: "address" | "preview" | "alt" | "size" | "test" | "warmup" | "countdown";
+  id: "address" | "preview" | "alt" | "size" | "test" | "warmup" | "countdown" | "feed";
   /** stop: it cannot be sent like this. look: it can, but the owner may want to change it. */
   level: "stop" | "look";
   n?: number;
 };
 
+export const NO_POSTS = m("The blog in this email could not be read, or has no posts. Check its address in the design step, or try again in a few minutes.");
 export const NO_ADDRESS = m("Add your business name and postal address first, in Settings under Brand. It goes under every email: the law asks for it in most countries, and spam filters look for it.");
 
 export function findingText(t: T, f: Finding): string {
@@ -20,6 +21,8 @@ export function findingText(t: T, f: Finding): string {
       return t("{n, plural, one {# picture has} other {# pictures have}} no description. Many people see an email without pictures first.", { n: f.n ?? 0 });
     case "size":
       return t("This email is {n, number} KB. Gmail cuts emails off at 102 KB, and the unsubscribe link with it.", { n: f.n ?? 0 });
+    case "feed":
+      return t(NO_POSTS);
     case "countdown":
       return t("A countdown in this email has ended already. People would see zeros.");
     case "test":

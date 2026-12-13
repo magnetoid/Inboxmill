@@ -11,6 +11,7 @@ import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings"
 import { sendText, STOPPED } from "@/lib/channels/twilio";
 import { mayGetOrderEmail, withdrawByPhone } from "@/lib/channels/consent";
 import { applyMerge, couponEnds, fillProductLink, usesProduct } from "@/lib/email/merge";
+import { feedsIn } from "@/lib/email/feed";
 import { usesOrder } from "@/lib/email/order";
 import { blocksFor, isPersonal } from "@/lib/email/personal";
 import { productFinder, type Who } from "@/lib/shop/personal";
@@ -24,7 +25,7 @@ import { hasAddress, NO_ADDRESS } from "./preflight";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
 import { emit } from "@/lib/events/emit";
-import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, NO_PROVIDER, WAITING, type Campaign } from "./service";
+import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, keepPosts, NO_PROVIDER, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 5;
@@ -207,6 +208,10 @@ export async function startCampaign(
   const seen = opts.seen;
   // The content read above is the content of this request only if it is still the request the owner saw.
   if (seen && c.requestedAt?.getTime() !== seen.requestedAt.getTime()) return { ok: false, error: REQUEST_CHANGED };
+  // The blog posts in it are the ones seen now.
+  const kept = await keepPosts(c);
+  if (kept.error) return { ok: false, error: kept.error };
+  c.posts = kept.campaign.posts;
   // The discount code is made now, the owner's start or approval being the yes to it. Nothing is sent if the shop says no.
   const coupon = await ensureCoupon(id, opts.at);
   if (!coupon.ok) return coupon;
@@ -444,6 +449,8 @@ async function sendLoop(
     return v === "b" && testing(c) ? { subject: c.abTest.subjectB, previewText: c.abTest.previewTextB.trim() ? c.abTest.previewTextB : c.previewText, blocks: otherBlocks ?? c.blocks } : { subject: c.subject, previewText: c.previewText, blocks: c.blocks };
   };
   const personal = c.mode === "blocks" && isPersonal([...c.blocks, ...(otherBlocks ?? [])]);
+  /** A flow's email shows the newest blog posts, whose addresses nobody knew when the flow was turned on. */
+  const live = !!c.flowId && c.mode === "blocks" && feedsIn(c.blocks).length > 0;
   // The words Inboxmill adds to each email (the footer, prices) are in the customer language, read once for the run.
   const [locale, footer, zone] = [await customerLocale(), await customerT(), await quietZone()];
   const finder = productFinder(new Date(), locale);
@@ -533,7 +540,7 @@ async function sendLoop(
         const linked = fillProductLink(html, product?.url);
         const changed = linked !== html;
         html = linked;
-        if (personal || changed) await addLinks(id, html, linkIds);
+        if (personal || changed || live) await addLinks(id, html, linkIds);
         email = prepareForRecipient({
           base: await baseUrl(),
           t: footer,

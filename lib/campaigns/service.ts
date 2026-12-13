@@ -5,7 +5,7 @@ import { baseUrl } from "@/lib/workspace/context";
 import { isNull, and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { campaigns, flows, testSends } from "@/db/schema";
+import { campaigns, flows, testSends, type FeedPost } from "@/db/schema";
 import { parseFilter } from "@/lib/contacts/filter";
 import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { getBrand } from "@/lib/email/brand";
@@ -21,6 +21,7 @@ import { quietZone, textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
 import { applyMerge, couponEnds, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT, sampleEnds } from "@/lib/email/merge";
 import { SAMPLE_ORDER } from "@/lib/email/order";
+import { feedsIn, NO_POSTS, readFeed, withPosts } from "@/lib/email/feed";
 import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
 import { productFinder } from "@/lib/shop/personal";
 import { HOLDOUT_INVALID, isHoldout } from "./holdout";
@@ -156,7 +157,27 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   // The status is checked again in the update itself, so an edit cannot slip in beside a send request.
   const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, allowed))).returning();
   if (!row) throw new Error(allowed.includes("scheduled") ? WAITING : DRAFT_ONLY);
+  // A scheduled email goes out as it looks now, so the blog posts of a block put in since are kept too.
+  if (row.status === "scheduled" && set.blocks) return (await keepPosts(toCampaign(row))).campaign;
   return toCampaign(row);
+}
+
+/** Keeps the blog posts a campaign shows, so what was seen is what goes out. Says why not when a blog cannot be read. */
+export async function keepPosts(c: Campaign): Promise<{ campaign: Campaign; error?: string }> {
+  const feeds = c.mode === "blocks" && c.channel === "email" ? feedsIn([...c.blocks, ...(blocksOfB(c) ?? [])]) : [];
+  if (!feeds.length) return { campaign: c };
+  const had = c.status === "draft" ? {} : (c.posts ?? {});
+  const posts: Record<string, FeedPost[]> = {};
+  for (const feed of feeds) {
+    if (had[feed]) posts[feed] = had[feed];
+    else {
+      const r = await readFeed(feed);
+      if (!r.ok) return { campaign: c, error: NO_POSTS };
+      posts[feed] = r.posts;
+    }
+  }
+  const [row] = await db.update(campaigns).set({ posts }).where(and(eq(campaigns.id, c.id), eq(campaigns.status, c.status))).returning();
+  return { campaign: row ? toCampaign(row) : { ...c, posts } };
 }
 
 export async function duplicateCampaign(id: string): Promise<Campaign> {
@@ -174,6 +195,9 @@ export async function resendDraft(id: string): Promise<Campaign> {
   const c = await mustGet(id);
   if (c.status !== "sent" || c.flowId || c.channel !== "email") throw new Error(RESEND_ONLY_SENT);
   const b = c.abWinner === "b" ? c.abTest : null;
+  // The blog posts they got, not newer ones.
+  const got = c.mode === "blocks" && b?.blocksB ? (b.blocksB as Block[]) : c.blocks;
+  const blocks = await withPosts(got, c).catch(() => got);
   const [row] = await db
     .insert(campaigns)
     .values({
@@ -181,7 +205,7 @@ export async function resendDraft(id: string): Promise<Campaign> {
       subject: b?.subjectB || c.subject,
       previewText: b?.previewTextB?.trim() ? b.previewTextB : c.previewText,
       mode: c.mode,
-      blocks: c.mode === "blocks" && b?.blocksB ? b.blocksB : c.blocks,
+      blocks,
       html: c.html,
       styles: c.styles,
       topicId: c.topicId,
@@ -227,10 +251,11 @@ function withFooter(html: string, footer: string): string {
  * `blocks: "shared"` leaves them out, and `blocks` as a list is what one person gets.
  */
 /** `locale`: the customer language, read once by a caller that renders many emails. */
-export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & { styles?: ThemePatch | null }, opts: { blocks?: Block[] | "shared"; locale?: Locale } = {}): Promise<string> {
+export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" | "previewText"> & Partial<Pick<Campaign, "status" | "posts" | "flowId">> & { styles?: ThemePatch | null }, opts: { blocks?: Block[] | "shared"; locale?: Locale } = {}): Promise<string> {
   if (c.mode === "html") return withFooter(c.html, (await getBrand()).footer);
   const locale = opts.locale ?? (await customerLocale());
-  const blocks = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder(new Date(), locale));
+  const chosen = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder(new Date(), locale));
+  const blocks = await withPosts(chosen, c);
   return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand(), locale, base: await baseUrl(), zone: await quietZone() });
 }
 

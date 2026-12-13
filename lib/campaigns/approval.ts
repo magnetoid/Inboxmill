@@ -5,7 +5,7 @@ import { campaigns, contacts } from "@/db/schema";
 import { recipientsWhere, type Filter } from "@/lib/contacts/filter";
 import { campaignRecipientsWhere } from "./audience";
 import { checkReady, startCampaign } from "./send";
-import { blocksOfB, campaignHtml, getCampaign, WAITING, type Campaign } from "./service";
+import { blocksOfB, campaignHtml, getCampaign, keepPosts, WAITING, type Campaign } from "./service";
 
 export { WAITING };
 
@@ -21,6 +21,9 @@ const cleared = { requestedSendAt: null, requestNote: null, requestedByKeyId: nu
 export async function requestSend(campaignId: string, opts: { keyId: string; at?: Date; note?: string }): Promise<R<{ recipients: number }>> {
   const ready = await checkReady(await getCampaign(campaignId), ["draft"], opts.at);
   if (!ready.ok) return ready;
+  // The owner approves the blog posts they see, not whatever is newest by then.
+  const kept = await keepPosts((await getCampaign(campaignId))!);
+  if (kept.error) return { ok: false, error: kept.error };
   const [row] = await db
     .update(campaigns)
     .set({

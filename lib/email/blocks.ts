@@ -57,6 +57,8 @@ const leaves = [
   z.object({ id, type: z.literal("products"), source: z.enum(PRODUCT_SOURCES), max: z.number().int().min(1).max(9).default(3), perRow: z.number().int().min(1).max(3).default(1), label: z.string().max(100).default("Shop now"), ...common }),
   /** The person's order: what they bought and the total. Filled in when the email is sent. */
   z.object({ id, type: z.literal("order"), pictures: z.boolean().default(true), ...common }),
+  /** The newest posts of a blog, read from its feed. See lib/email/feed.ts. */
+  z.object({ id, type: z.literal("posts"), feed: url, max: z.number().int().min(1).max(6).default(3), pictures: z.boolean().default(true), label: z.string().max(100).default("Read more"), ...common }),
   /** The discount code in a box, with when it ends. */
   z.object({ id, type: z.literal("coupon"), text: z.string().max(200).default(""), ...common }),
   /** Time left until a moment, a number of hours after each person's email is made, or the end of the person's own code. */
