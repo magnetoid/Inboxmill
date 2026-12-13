@@ -1,4 +1,6 @@
 "use server";
+import { reviewCards } from "@/lib/reviews/email";
+import { listReviews } from "@/lib/reviews/service";
 import type { CouponSettings, AbTest } from "@/db/schema";
 import { countCampaignRecipients, countQuietLeftOut } from "@/lib/campaigns/audience";
 
@@ -134,6 +136,16 @@ export async function findBlogAction(address: string): Promise<{ url: string; ne
   const given = String(address ?? "").trim();
   const r = await readFeed(/^https?:\/\//i.test(given) ? given : `https://${given}`, { fresh: true });
   return r.ok ? { url: r.url, newest: r.posts[0].title } : { error: showMessage(t, r.error) };
+}
+
+export type ReviewChoice = { id: string; rating: number; product: string; words: string };
+/** Published reviews to choose from: the ones already in the email, then the newest. */
+export async function reviewsToShowAction(chosen: string[]): Promise<ReviewChoice[]> {
+  await requireUser("edit");
+  const ids = (Array.isArray(chosen) ? chosen : []).map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 6);
+  const [mine, newest] = await Promise.all([reviewCards(ids), listReviews({ status: "published", limit: 100 })]);
+  const words = (r: { title: string; text: string }) => [r.title, r.text].filter(Boolean).join(". ").slice(0, 200);
+  return [...mine.map((r) => ({ id: r.id, rating: r.rating, product: r.product, words: words(r) })), ...newest.filter((r) => !ids.includes(r.id)).map((r) => ({ id: r.id, rating: r.rating, product: r.productName, words: words(r) }))];
 }
 
 export async function productCategoriesAction(): Promise<string[]> {

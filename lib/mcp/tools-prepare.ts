@@ -1,3 +1,4 @@
+import { reviewCards, reviewsIn } from "@/lib/reviews/email";
 import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
@@ -11,7 +12,7 @@ import { FilterError, getSavedFilter, runningUses, upsertSavedFilter } from "@/l
 import { ALREADY_SENT, COUPON_INVALID, COUPON_MADE, FLOW_EMAIL_OWNER_ONLY, campaignHtml, DRAFT_ONLY, createCampaign, listCampaigns, duplicateCampaign, NO_PROVIDER, FLOW_TIMING, TEXT_TIMING, RESEND_ONLY_SENT, resendDraft, sendTest, updateCampaign, WAITING } from "@/lib/campaigns/service";
 import { cancelCampaign, pauseCampaign } from "@/lib/campaigns/send";
 import { requestSend, withdrawRequest } from "@/lib/campaigns/approval";
-import { parseBlocks } from "@/lib/email/blocks";
+import { parseBlocks, type Block } from "@/lib/email/blocks";
 import { createSavedBlock, getSavedBlock } from "@/lib/email/saved-blocks";
 import { copyBlock } from "@/lib/email/tree";
 import { personalFields } from "@/lib/email/merge";
@@ -48,8 +49,10 @@ const BLOCK_SHAPES =
   '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://..." }, { "type": "divider" }, ' +
   '{ "type": "spacer", "size": "s" | "m" | "l" }, { "type": "product", "name": "...", "price": "...", "image": "https://...", "href": "https://...", "label": "Shop now" }, ' +
   '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]] } (two or three columns, no columns inside), ' +
-  '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out: what they left in the cart, the product a back-in-stock or price-drop flow is about, picks from what people like them buy, what they looked at, best sellers, new ones; left out for someone with nothing to show), ' +
-  '{ "type": "order", "pictures": true } (what the person bought and the total: the order a flow is about, or their last one; left out for someone without an order), ' +
+  '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out; subject is the product a back-in-stock or price-drop flow is about; left out for someone with nothing to show), ' +
+  '{ "type": "order", "pictures": true } (what they bought and the total: the order a flow is about, or their last one), ' +
+  '{ "type": "ask_review", "pictures": true } (the products of that order not reviewed yet, with stars to click), ' +
+  '{ "type": "reviews", "reviews": ["<id from list_reviews>"], "pictures": true } (up to 6 published reviews), ' +
   '{ "type": "coupon", "text": "..." } (the discount code, boxed), ' +
   '{ "type": "countdown", "ends": "date", "at": "2026-12-24T18:00:00Z" } or { "type": "countdown", "ends": "hours", "hours": 1-720 } (from when each person gets the email) or { "type": "countdown", "ends": "coupon" } (a picture with the time left), ' +
   '{ "type": "posts", "feed": "https://...", "max": 1-6, "pictures": true, "label": "Read more" } (newest blog posts), ' +
@@ -58,7 +61,7 @@ const BLOCKS_HELP =
   BLOCK_SHAPES +
   'A "products" block with the source for_you, viewed, best_sellers or newest may add "only": { "category": "...", "min": 10, "max": 50, "sale": true }: prices in the shop\'s currency, sale for what went down in price. ' +
   'Any block may add "showTo": { "name": "VIPs", "filter": {...} }, in the same filter format as elsewhere: only people matching it get the block. ' +
-  'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://, or be {{product_url}} or {{product_url|https://…}}, where the address after the bar is for people without such a product. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}. {{product|your pick}} and {{product_url}} are the product a flow is about, or the first one in the cart. {{order_number}}, {{order_total}}, {{order_date}}, {{order_refund}}, {{tracking_number}}, {{carrier}} and {{tracking_url}} are about that order; a button that links to {{tracking_url}} is left out when the shop gave no link.';
+  'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://, or be {{product_url}} or {{product_url|https://…}}, where the address after the bar is for people without such a product. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}. {{product|your pick}} and {{product_url}} are the product a flow is about, or the first one in the cart. {{order_number}}, {{order_total}}, {{order_date}}, {{order_refund}}, {{tracking_number}}, {{carrier}} and {{tracking_url}} are about that order; {{review_url}} is the page where they review that order. A button that links only to {{tracking_url}} or {{review_url}} is left out when there is none.';
 
 async function readBlocks(raw: unknown) {
   if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCK_SHAPES}`);
@@ -82,12 +85,16 @@ async function readBlocks(raw: unknown) {
       }),
     );
   const withIds = name(await copies(raw), "b");
+  let blocks: Block[];
   try {
-    return parseBlocks(withIds);
+    blocks = parseBlocks(withIds);
   } catch (e) {
     const where = e instanceof z.ZodError && typeof e.issues[0]?.path[0] === "number" ? ` Block ${e.issues[0].path[0] + 1} is not valid.` : "";
     throw new ToolError(`Those blocks are not valid.${where} ${BLOCK_SHAPES}`);
   }
+  const shown = reviewsIn(blocks);
+  if ((await reviewCards(shown)).length < shown.length) throw new ToolError("One of those reviews is not there or not published. See list_reviews with status published.");
+  return blocks;
 }
 
 const LISTED = "This person is on the list of an approved campaign that is not finished. Their details cannot be changed until it is sent.";

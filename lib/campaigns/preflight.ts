@@ -7,6 +7,7 @@ import type { Block } from "@/lib/email/blocks";
 import { feedsIn, readFeed } from "@/lib/email/feed";
 import { everyBlock } from "@/lib/email/tree";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
+import { reviewCards, reviewsIn } from "@/lib/reviews/email";
 import { baseUrl } from "@/lib/workspace/context";
 import { probeUrl } from "@/lib/net/safe-post";
 import { countCampaignRecipients } from "./audience";
@@ -55,6 +56,9 @@ export async function preflight(c: Campaign): Promise<Finding[]> {
   const goes = Math.max(Date.now(), (c.requestedSendAt ?? c.scheduledAt)?.getTime() ?? 0);
   if (versions.some((v) => v.mode === "blocks" && everyBlock(v.blocks).some((b) => b.type === "countdown" && b.ends === "date" && !!b.at && Date.parse(b.at) <= goes))) out.push({ id: "countdown", level: "look" });
   if (c.mode === "blocks" && c.status === "draft" && (await Promise.all(feedsIn(versions.flatMap((v) => v.blocks)).map((f) => readFeed(f)))).some((r) => !r.ok)) out.push({ id: "feed", level: "stop" });
+  const chosen = reviewsIn(versions.flatMap((v) => (v.mode === "blocks" ? v.blocks : [])));
+  const withdrawn = chosen.length - (await reviewCards(chosen)).length;
+  if (withdrawn) out.push({ id: "reviews", level: "look", n: withdrawn });
   if (!tested.length) out.push({ id: "test", level: "look" });
   if (!c.flowId && !(await warmupToday())) {
     const people = await countCampaignRecipients(c);

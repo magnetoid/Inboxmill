@@ -9,7 +9,7 @@ import type { Block, BlockStyle } from "@/lib/email/blocks";
 import type { Theme, ThemePatch } from "@/lib/email/theme";
 import { findProductsAction } from "../../actions";
 import type { TrackBlock } from "./canvas";
-import { CountdownFields, CouponBlockFields, OnlyFields, PostsFields } from "./block-fields";
+import { CountdownFields, CouponBlockFields, OnlyFields, PostsFields, ReviewsFields } from "./block-fields";
 import { blockMeta, putIn, SOURCES } from "./blank";
 import type { Filter } from "@/lib/contacts/filter-types";
 import { useT } from "@/components/i18n";
@@ -157,6 +157,16 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters, saved 
       )}
       {b.type === "countdown" && <CountdownFields b={b} onChange={onChange} />}
       {b.type === "coupon" && <CouponBlockFields b={b} onChange={onChange} />}
+      {b.type === "ask_review" && (
+        <>
+          <p className="text-xs text-muted">{t("The products of their order they have not reviewed yet, each with five stars. A click opens a page where they write the rest. In a flow about an order it is that order, elsewhere their last one.")}</p>
+          <label className="flex items-center gap-2 text-[13px] font-medium">
+            <input type="checkbox" checked={b.pictures} onChange={(e) => onChange({ ...b, pictures: e.target.checked })} className="h-4 w-4 accent-blue" />
+            {t("Show pictures")}
+          </label>
+        </>
+      )}
+      {b.type === "reviews" && <ReviewsFields b={b} onChange={onChange} />}
       {b.type === "posts" && <PostsFields b={b} onChange={onChange} />}
       {b.type === "social" && (
         <>

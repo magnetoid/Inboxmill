@@ -3,7 +3,7 @@ import { customerLocale } from "@/lib/i18n/server";
 import { db } from "@/db";
 import { contacts, messages } from "@/db/schema";
 import { applyMerge, usesProduct } from "@/lib/email/merge";
-import { usesOrder } from "@/lib/email/order";
+import { asksForReview, usesOrder } from "@/lib/email/order";
 import { productFinder } from "@/lib/shop/personal";
 import type { Step } from "@/lib/flows/types";
 import { withdrawByPhone } from "./consent";
@@ -32,6 +32,8 @@ export async function deliverStep(input: { runId: string; contactId: string; ste
   // A spam complaint ends every channel, and someone who has not confirmed their signup is not a contact yet.
   if (c.status === "complained" || c.status === "pending") return "skipped";
   const person = await personFor(c, input.entryKey ?? "", [step.text, step.type === "push" ? step.title : ""], input.now);
+  // Everything in the order has been reviewed since: there is nothing to ask.
+  if (input.entryKey?.startsWith("order:") && asksForReview(step.text) && !person.order?.toReview.length) return "skipped";
 
   if (step.type === "push") {
     // A notification has no consent switch of its own in Inboxmill, so it follows the email status, unless it is about their order.

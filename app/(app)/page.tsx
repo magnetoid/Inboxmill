@@ -8,6 +8,7 @@ import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { LineChart, Legend } from "@/components/charts";
 import { Funnel } from "@/components/dashboard-charts";
 import { listBoosts } from "@/lib/social/boosts";
+import { reviewCounts, suggestedReviewReplies } from "@/lib/reviews/service";
 import { suggestedReplies } from "@/lib/social/inbox";
 import { listPosts } from "@/lib/social/posts";
 import { requireUser } from "@/lib/session";
@@ -58,6 +59,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   const socialWaiting = (await listPosts({ statuses: ["awaiting_approval"] })).length;
   const boostsWaiting = (await listBoosts()).filter((b) => b.boost.status === "awaiting_approval").length;
   const repliesWaiting = await suggestedReplies();
+  const [{ pending: reviewsWaiting }, reviewAnswers] = await Promise.all([reviewCounts(), suggestedReviewReplies()]);
 
   const steps = [
     { done: !!provider, title: t("Connect a mail provider"), body: t("SMTP or Amazon SES. Nothing is sent until you do."), href: "/settings", action: t("Open Settings") },
@@ -94,6 +96,16 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
       {repliesWaiting > 0 && (
         <Link href="/social/inbox" className="mb-5 block rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] font-semibold hover:underline">
           {t("{n, plural, one {1 suggested answer waits} other {{count} suggested answers wait}} for your approval", { n: repliesWaiting, count: int(repliesWaiting) })}
+        </Link>
+      )}
+      {reviewsWaiting > 0 && (
+        <Link href="/reviews" className="mb-5 block rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] font-semibold hover:underline">
+          {t("{n, plural, one {1 product review waits} other {{count} product reviews wait}} for your decision", { n: reviewsWaiting, count: int(reviewsWaiting) })}
+        </Link>
+      )}
+      {reviewAnswers > 0 && (
+        <Link href="/reviews?answers=waiting" className="mb-5 block rounded-2xl border border-wheat bg-wheat-soft px-5 py-3.5 text-[13.5px] font-semibold hover:underline">
+          {t("{n, plural, one {1 suggested answer to a review waits} other {{count} suggested answers to reviews wait}} for your approval", { n: reviewAnswers, count: int(reviewAnswers) })}
         </Link>
       )}
       {boostsWaiting > 0 && (

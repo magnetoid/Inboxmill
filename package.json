@@ -39,6 +39,7 @@
     "react-dom": "19.3.1",
     "sanitize-html": "^2.18.2",
     "server-only": "^0.0.1",
+    "sharp": "0.35.6",
     "tsx": "^4.23.15",
     "web-push": "^4.0.0",
     "zod": "^4.6.7"

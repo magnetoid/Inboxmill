@@ -21,6 +21,7 @@ import { quietZone, textCredentials } from "@/lib/channels/settings";
 import { sendText } from "@/lib/channels/twilio";
 import { applyMerge, couponEnds, escapeHtml, SAMPLE_COUPON, SAMPLE_PRODUCT, sampleEnds } from "@/lib/email/merge";
 import { SAMPLE_ORDER } from "@/lib/email/order";
+import { withReviews } from "@/lib/reviews/email";
 import { feedsIn, NO_POSTS, readFeed, withPosts } from "@/lib/email/feed";
 import { isPersonal, sampleBlocks, sharedBlocks } from "@/lib/email/personal";
 import { productFinder } from "@/lib/shop/personal";
@@ -269,7 +270,7 @@ export async function campaignHtml(c: Pick<Campaign, "mode" | "html" | "blocks" 
   if (c.mode === "html") return withFooter(c.html, (await getBrand()).footer);
   const locale = opts.locale ?? (await customerLocale());
   const chosen = Array.isArray(opts.blocks) ? opts.blocks : !isPersonal(c.blocks) ? c.blocks : opts.blocks === "shared" ? await sharedBlocks(c.blocks) : await sampleBlocks(c.blocks, productFinder(new Date(), locale));
-  const blocks = await withPosts(chosen, c);
+  const blocks = await withReviews(await withPosts(chosen, c));
   return renderBlocks(blocks, { previewText: c.previewText, styles: c.styles, brand: await getBrand(), locale, base: await baseUrl(), zone: await quietZone() });
 }
 

@@ -1,3 +1,4 @@
+import { asksForReview } from "@/lib/email/order";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -193,6 +194,7 @@ export async function updateFlow(id: string, patch: { name?: string; trigger?: T
   return toFlow(r);
 }
 
+const NO_ASKING = m("asking for a review counts as advertising in many countries. Take it out, or turn off “About an order”.");
 /** Products chosen to sell have no place in a message that goes to people who never agreed to advertising. */
 const advertises = (blocks: Block[]): boolean => blocks.some((b) => b.type === "products" || b.type === "coupon" || (b.type === "columns" && b.columns.some(advertises)));
 
@@ -236,6 +238,7 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
       : s.type === "change" && s.what === "topic_stop" && !topics.some((x) => x.id === s.name) ? t("the topic is gone. Choose another one.")
       : s.type === "split" && s.about && !can.includes(s.about.what) ? t("what starts this flow does not say that. Change the split or the start.")
       : s.type === "split" && s.test && s.test.metric !== "orders" && (!branchEmails(s.yes).length || !branchEmails(s.no).length) ? t("a test by opens or clicks needs an email in both branches.")
+      : f.transactional && (s.type === "sms" || s.type === "whatsapp" || s.type === "push") && asksForReview(s.text) ? t(NO_ASKING)
       : null;
     if (wrong) return { ok: false, error: t("{where}: {error}", { where, error: wrong }) };
   }
@@ -243,13 +246,14 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
   const emails = all.flatMap(({ step: s, where }) => (s.type === "email" ? [{ campaignId: s.campaignId, where }] : []));
   const emailIds = emails.map((e) => e.campaignId);
   if (emailIds.length) {
-    const rows = await db.select({ id: campaigns.id, subject: campaigns.subject, blocks: campaigns.blocks, coupon: campaigns.coupon }).from(campaigns).where(inArray(campaigns.id, emailIds));
+    const rows = await db.select({ id: campaigns.id, subject: campaigns.subject, blocks: campaigns.blocks, mode: campaigns.mode, html: campaigns.html, coupon: campaigns.coupon }).from(campaigns).where(inArray(campaigns.id, emailIds));
     for (const e of emails) {
       const c = rows.find((r) => r.id === e.campaignId);
       if (!c) return { ok: false, error: t("{where}: the email is missing. Remove the step and add it again.", { where: e.where }) };
       if (!c.subject.trim()) return { ok: false, error: t("{where}: the email needs a subject line.", { where: e.where }) };
       if (unfinished(c.blocks as Block[])) return { ok: false, error: t("{where}: a link still leads to example.com. Put your own address there.", { where: e.where }) };
       if (f.transactional && (c.coupon || advertises(c.blocks as Block[]))) return { ok: false, error: t("{where}: product picks and discount codes are advertising. Take them out, or turn off “About an order”.", { where: e.where }) };
+      if (f.transactional && asksForReview(c.subject, c.mode === "html" ? c.html : JSON.stringify(c.blocks))) return { ok: false, error: t("{where}: {error}", { where: e.where, error: t(NO_ASKING) }) };
     }
     if (!(await getActiveProvider())) return { ok: false, error: t(NO_PROVIDER) };
     if (!(await hasAddress())) return { ok: false, error: t(NO_ADDRESS) };

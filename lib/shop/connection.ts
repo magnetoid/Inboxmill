@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { db } from "@/db";
-import { orders, products, settings, shops } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { orders, products, reviews, settings, shops } from "@/db/schema";
+import { eq, sql } from "drizzle-orm";
 import { getConnection, removeConnection, saveConnection, secretOf } from "@/lib/connectors/store";
 import { getEnv } from "@/lib/env";
 import { publicUrl } from "@/lib/workspace/context";
@@ -75,6 +75,8 @@ export async function connectShop(input: ConnectInput): Promise<{ ok: true } | {
       // Another shop: its order and product numbers mean something else, so what the old shop gave us goes.
       await tx.delete(orders);
       await tx.delete(products);
+      // What customers wrote stays, but belongs to no product of this shop.
+      await tx.update(reviews).set({ product: sql`'gone:' || ${reviews.id}` });
     }
     const config = { url: n.url, ...(platform === "woocommerce" ? { consumerKey: key } : platform === "shopify" ? { clientId: key } : {}), ...(storefront ? { storefront } : {}) };
     const connection = await saveConnection({ kind: "shop", connector: platform, config, secret }, tx);

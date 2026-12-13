@@ -105,6 +105,7 @@ const BODY = String.raw`
   function first(v) {
     return Array.isArray(v) ? v[0] : v;
   }
+  var pageNode = null;
   function productFrom(node) {
     if (!node || typeof node !== "object") return null;
     if (Array.isArray(node)) {
@@ -116,6 +117,7 @@ const BODY = String.raw`
     }
     var type = node["@type"];
     if (type === "Product" || (Array.isArray(type) && type.indexOf("Product") >= 0)) {
+      pageNode = node;
       var offer = first(node.offers) || {};
       var image = first(node.image);
       // Sold out only when every way to buy it says so.
@@ -137,6 +139,7 @@ const BODY = String.raw`
     if (!p || (!p.id && !p.name)) return;
     var key = String(p.id || p.name) + "|" + location.pathname;
     shownProduct = p;
+    shownAt = location.pathname;
     soldOut = !!p.out;
     placeStock();
     if (key === lastProduct) return;
@@ -148,6 +151,7 @@ const BODY = String.raw`
   // Abandoned-cart flows need to know a cart was filled. Any shop can say so with inboxmill.push(["cart", product]);
   // WooCommerce is recognised by itself: its "added to cart" event, its add-to-cart form, and its checkout page.
   var shownProduct = null;
+  var shownAt = "";
   var lastCart = 0;
   var lastCartKey = "";
   function sendCart(p) {
@@ -189,7 +193,8 @@ const BODY = String.raw`
     if (body && body.contains("woocommerce-checkout") && !body.contains("woocommerce-order-received")) send({ kind: "checkout", url: location.href, title: doc.title });
   }
   function findProduct() {
-    var nodes = doc.querySelectorAll('script[type="application/ld+json"]');
+    pageNode = null;
+    var nodes = doc.querySelectorAll('script[type="application/ld+json"]:not([data-inboxmill-ld])');
     for (var i = 0; i < nodes.length; i++) {
       try {
         var p = productFrom(JSON.parse(nodes[i].textContent || ""));
@@ -668,6 +673,195 @@ const BODY = String.raw`
     } catch (e) {}
   }
 
+  // ---- reviews ----
+  // Fills data-inboxmill-stars and data-inboxmill-reviews with what customers wrote about the product of the page, or the one
+  // data-product names. Asks the server only when such a place is there, and tells it nothing about the visitor.
+  // The look is the page's own: its font and its colour of text.
+  var REVIEW_CSS =
+    ":host{display:block}" +
+    "*{box-sizing:border-box}" +
+    ".s{position:relative;display:inline-block;font-size:1.15em;line-height:1;letter-spacing:1px;color:#c9ced8;white-space:nowrap;vertical-align:-.05em}" +
+    ".s i{position:absolute;left:0;top:0;overflow:hidden;font-style:normal;color:#e8a317}" +
+    ".sum{display:inline-flex;align-items:center;gap:.5em;padding:0;font:inherit;color:inherit;background:none;border:0;text-align:left}" +
+    "button.sum,.more{cursor:pointer}" +
+    "button:focus-visible,a:focus-visible{outline:3px solid currentColor;outline-offset:2px}" +
+    "ul{list-style:none;margin:1em 0 0;padding:0}" +
+    "li{padding:1.1em 0;border-top:1px solid rgba(128,128,128,.3)}" +
+    "p{margin:.35em 0 0;white-space:pre-line;overflow-wrap:anywhere}" +
+    ".t{font-weight:700}" +
+    ".by{font-size:.87em;opacity:.75}" +
+    ".pics{display:flex;flex-wrap:wrap;gap:8px;margin-top:.6em}" +
+    ".pics img{display:block;width:84px;height:84px;object-fit:cover;border-radius:8px}" +
+    ".re{margin-top:.7em;padding:.1em 0 .1em .9em;border-left:3px solid rgba(128,128,128,.4)}" +
+    ".more{margin-top:.6em;padding:.6em 1.1em;font:inherit;color:inherit;background:none;border:1px solid currentColor;border-radius:8px}";
+  var asked = {};
+  function starRow(value, label) {
+    var s = el("span", "s", "\u2605\u2605\u2605\u2605\u2605");
+    var on = el("i", "", "\u2605\u2605\u2605\u2605\u2605");
+    on.style.width = Math.max(0, Math.min(100, value * 20)) + "%";
+    s.appendChild(on);
+    s.setAttribute("role", "img");
+    s.setAttribute("aria-label", label);
+    return s;
+  }
+  // Which product a place is about, as the address to ask.
+  function aboutOf(spot) {
+    var named = spot.getAttribute("data-product");
+    var p = named ? (/^https?:/i.test(named) ? { url: named } : { id: named }) : shownAt === location.pathname && shownProduct ? shownProduct : {};
+    var url = p.url || (named ? "" : location.href);
+    var parts = [];
+    if (p.id) parts.push("id=" + encodeURIComponent(p.id));
+    if (url) parts.push("url=" + encodeURIComponent(String(url).split("#")[0].split("?")[0]));
+    if (p.name) parts.push("name=" + encodeURIComponent(p.name));
+    return BASE + "/reviews?" + parts.join("&");
+  }
+  function askReviews(about, page) {
+    var key = about + "&page=" + page;
+    if (!asked[key])
+      asked[key] = fetch(key, { mode: "cors", credentials: "omit" })
+        .then(function (r) {
+          return r.json();
+        })
+        .catch(function (e) {
+          // Not remembered: a second click asks again.
+          delete asked[key];
+          throw e;
+        });
+    return asked[key];
+  }
+  function oneReview(r, words) {
+    var li = el("li");
+    li.appendChild(starRow(r.rating, r.label));
+    if (r.title) li.appendChild(el("p", "t", r.title));
+    if (r.text) li.appendChild(el("p", "", r.text));
+    if (r.photos.length) {
+      var pics = el("div", "pics");
+      for (var i = 0; i < r.photos.length; i++) {
+        var a = el("a");
+        a.href = r.photos[i];
+        a.target = "_blank";
+        a.rel = "noopener";
+        var img = el("img");
+        img.src = r.photos[i];
+        img.alt = r.author;
+        img.loading = "lazy";
+        a.appendChild(img);
+        pics.appendChild(a);
+      }
+      li.appendChild(pics);
+    }
+    li.appendChild(el("p", "by", r.author + ", " + r.date + " \u00b7 " + words.verified));
+    if (r.reply) {
+      var re = el("div", "re");
+      re.appendChild(el("p", "by", words.answer));
+      re.appendChild(el("p", "", r.reply));
+      li.appendChild(re);
+    }
+    return li;
+  }
+  function drawReviews(spot, got, about, whole) {
+    spot.textContent = "";
+    if (!got || !got.count) return;
+    var host = el("div");
+    var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
+    var style = el("style");
+    style.textContent = REVIEW_CSS;
+    root.appendChild(style);
+    var list = doc.querySelector("[data-inboxmill-reviews]");
+    var jump = !whole && list && !spot.getAttribute("data-product");
+    var sum = el(jump ? "button" : "div", "sum");
+    if (jump) {
+      sum.type = "button";
+      sum.onclick = function () {
+        list.scrollIntoView({ behavior: still ? "auto" : "smooth" });
+      };
+    }
+    sum.appendChild(starRow(got.average, got.words.label));
+    sum.appendChild(el("span", "", got.words.average + " (" + got.words.count + ")"));
+    root.appendChild(sum);
+    if (whole) {
+      var ul = el("ul");
+      var page = 1;
+      var add = function (part) {
+        for (var i = 0; i < part.reviews.length; i++) ul.appendChild(oneReview(part.reviews[i], part.words));
+        more.style.display = part.more ? "" : "none";
+      };
+      var more = el("button", "more", got.words.more);
+      more.type = "button";
+      more.onclick = function () {
+        more.disabled = true;
+        askReviews(about, page + 1)
+          .then(function (next) {
+            page++;
+            if (next && next.reviews) add(next);
+            else more.style.display = "none";
+          })
+          .catch(noop)
+          .then(function () {
+            more.disabled = false;
+          });
+      };
+      add(got);
+      root.appendChild(ul);
+      root.appendChild(more);
+    }
+    spot.appendChild(host);
+  }
+  // The same for search engines, unless the page has a rating already.
+  function tellSearch(got) {
+    var old = doc.querySelector("script[data-inboxmill-ld]");
+    if (old) old.parentNode.removeChild(old);
+    if (!got || !got.count || doc.querySelector('[itemprop="aggregateRating"]')) return;
+    var nodes = doc.querySelectorAll('script[type="application/ld+json"]');
+    for (var i = 0; i < nodes.length; i++) if (/"aggregateRating"/.test(nodes[i].textContent || "")) return;
+    var here = shownAt === location.pathname ? shownProduct : null;
+    var name = (pageNode && pageNode.name) || (here && here.name) || doc.title;
+    var node = {
+      "@context": "https://schema.org",
+      "@type": "Product",
+      name: name,
+      aggregateRating: { "@type": "AggregateRating", ratingValue: got.average, reviewCount: got.count, bestRating: 5, worstRating: 1 },
+      review: got.reviews.map(function (r) {
+        var one = { "@type": "Review", reviewRating: { "@type": "Rating", ratingValue: r.rating, bestRating: 5, worstRating: 1 }, author: { "@type": "Person", name: r.author }, datePublished: r.day };
+        if (r.title) one.name = r.title;
+        if (r.text) one.reviewBody = r.text;
+        return one;
+      })
+    };
+    // The same id as the page's own product: search engines read the two as one.
+    if (pageNode && pageNode["@id"]) node["@id"] = pageNode["@id"];
+    var s = el("script");
+    s.type = "application/ld+json";
+    s.setAttribute("data-inboxmill-ld", "");
+    s.textContent = JSON.stringify(node);
+    doc.head.appendChild(s);
+  }
+  function placeReviews() {
+    try {
+      var spots = doc.querySelectorAll("[data-inboxmill-stars],[data-inboxmill-reviews]");
+      var told = false;
+      var each = function (spot) {
+        var about = aboutOf(spot);
+        var whole = spot.hasAttribute("data-inboxmill-reviews");
+        // Stars in a list of products say nothing about the page itself.
+        var ours = !told && (whole || !spot.getAttribute("data-product"));
+        if (ours) told = true;
+        if (spot.getAttribute("data-inboxmill-done") === about) return;
+        spot.setAttribute("data-inboxmill-done", about);
+        askReviews(about, 1)
+          .then(function (got) {
+            // The page moved on to another product meanwhile.
+            if (spot.getAttribute("data-inboxmill-done") !== about) return;
+            drawReviews(spot, got, about, whole);
+            if (ours) tellSearch(got);
+          })
+          .catch(noop);
+      };
+      for (var i = 0; i < spots.length && i < 60; i++) each(spots[i]);
+      if (!spots.length) tellSearch(null);
+    } catch (e) {}
+  }
+
   // ---- notifications ----
   // The page calls this from a click, for example on a "Notify me" button. The browser then asks the visitor.
   // The shop keeps a one-line file at /inboxmill-sw.js (or the path given) on its own site.
@@ -723,7 +917,11 @@ const BODY = String.raw`
         lastProduct = "";
         pageView();
         findProduct();
-      } else if (what === "product") sendProduct(c[1]);
+        placeReviews();
+      } else if (what === "product") {
+        sendProduct(c[1]);
+        placeReviews();
+      }
       else if (what === "cart") sendCart(c[1]);
       else if (what === "uncart") sendUncart(c[1]);
       else if (what === "checkout") send({ kind: "checkout", url: location.href, title: doc.title });
@@ -741,6 +939,7 @@ const BODY = String.raw`
     if (tag && tag.getAttribute("data-mode") === "preview") return;
     pageView();
     findProduct();
+    placeReviews();
     watchCart();
     loadForms();
   }
