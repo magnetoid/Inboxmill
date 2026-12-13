@@ -371,6 +371,21 @@ describe("more shops", () => {
       expect((await rows()).orders[0].items).toEqual([{ productId: "1", name: "Tea 1", quantity: 2 }, { productId: "2", name: "Tea 2, 100 g", quantity: 1 }]);
     });
 
+    it("does not give what was paid for a product that is gone to the one that is left", async () => {
+      const p = await payload({ orders: [payloadOrder(1, "pat@example.com", { amount: 3000, items: [{ quantity: 1, product: payloadProduct(1) }, { quantity: 1, product: null }] })] });
+      await join(p.url);
+      await syncShop();
+      expect((await rows()).orders[0].items).toEqual([{ productId: "1", name: "Tea 1", quantity: 1 }]);
+    });
+
+    it("looks at every variant before it says sold out", async () => {
+      const variants = Array.from({ length: 130 }, (_, i) => ({ id: i + 1, product: 1, inventory: i === 129 ? 2 : 0, priceInEUREnabled: true, priceInEUR: 1900, _status: "published" }));
+      const p = await payload({ variants, products: [payloadProduct(1, { enableVariants: true, priceInEUREnabled: false, inventory: 0, variants: { docs: variants.slice(0, 10), hasNextPage: true } })] });
+      await join(p.url);
+      await syncShop();
+      expect((await db.select().from(products)).map((x) => [x.priceCents, x.inStock])).toEqual([[1900, true]]);
+    });
+
     it("pages through many changed in the same second", async () => {
       const p = await payload({ orders: Array.from({ length: 120 }, (_, i) => payloadOrder(i + 1, "bulk@example.com")) });
       await join(p.url);

@@ -245,7 +245,7 @@ export const payloadOrder = (id: number, email: string | null, over: Record<stri
 });
 
 /** Like Payload: a key it does not know is no error, the caller is only nobody and sees what is public. */
-export async function startFakePayload(opts: { products?: object[]; orders?: object[]; customer?: boolean; plugin?: boolean; collection?: string } = {}) {
+export async function startFakePayload(opts: { products?: object[]; orders?: object[]; variants?: object[]; customer?: boolean; plugin?: boolean; collection?: string } = {}) {
   const state = { products: opts.products ?? [], orders: opts.orders ?? [], requests: [] as string[] };
   const users = opts.collection ?? "users";
   const srv = await listen((req, _body, res) => {
@@ -261,6 +261,7 @@ export async function startFakePayload(opts: { products?: object[]; orders?: obj
     if (u.pathname === `/api/${users}/me`) return json(res, 200, { user: known ? { id: 1, email: "owner@example.com", collection: users } : null, message: "Account" });
     const kind = u.pathname === "/api/orders" ? "orders" : u.pathname === "/api/products" ? "products" : null;
     if (u.pathname === "/api/transactions" && opts.plugin !== false) return known && !opts.customer ? page([]) : refuse();
+    if (u.pathname === "/api/variants" && opts.variants) return known ? page(opts.variants.filter((v) => String((v as { product: unknown }).product) === u.searchParams.get("where[product][equals]"))) : refuse();
     if (!kind || opts.plugin === false) return json(res, 404, { message: "Route not found" });
     if (kind === "orders" && !known) return refuse();
     const after = u.searchParams.get("where[updatedAt][greater_than]");

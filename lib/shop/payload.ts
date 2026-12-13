@@ -80,10 +80,22 @@ function picture(k: ShopKeys, upload: unknown): string | null {
   }
 }
 
+/** Payload puts only the first ten variants in a product. The others are asked for, so the last size in stock counts too. */
+async function withVariants(k: ShopKeys, r: Row, timeoutMs?: number): Promise<Row> {
+  if (!r.enableVariants || !row(r.variants)?.hasNextPage) return r;
+  const docs: Row[] = [];
+  for (let page = 1; page <= 10; page++) {
+    const more = await find(k, "variants", { "where[product][equals]": String(r.id), depth: 0, sort: "id", limit: 100, page }, timeoutMs);
+    docs.push(...more);
+    if (more.length < 100) break;
+  }
+  return { ...r, variants: { docs } };
+}
+
 function productOf(r: Row, k: ShopKeys, currency: string): ShopProduct | null {
   const id = idOf(r.id);
   if (!id) return null;
-  const variants = r.enableVariants ? rows(row(r.variants)?.docs) : [];
+  const variants = r.enableVariants ? rows(row(r.variants)?.docs).filter((v) => (v._status ?? "published") === "published") : [];
   const stock = (variants.length ? variants : [r]).map((x) => x.inventory).filter((n): n is number => typeof n === "number");
   const price = [r, ...variants].map((x) => priceOf(x, currency)).find((p) => p !== null) ?? null;
   const status = r._status ?? "published";
@@ -107,7 +119,8 @@ function orderOf(r: Row): ShopOrder | null {
   const currency = codeOf(r.currency) ?? "USD";
   const totalCents = amount(r.amount, currency);
   if (!id || !placedAt || totalCents === null) return null;
-  const lines = (Array.isArray(r.items) ? rows(r.items) : []).slice(0, 200).flatMap((i) => {
+  const all = Array.isArray(r.items) ? r.items : [];
+  const lines = rows(all).slice(0, 200).flatMap((i) => {
     const p = row(i.product);
     const v = row(i.variant);
     const product = idOf(p?.id ?? i.product);
@@ -120,7 +133,8 @@ function orderOf(r: Row): ShopOrder | null {
     return [{ item, now: each === null ? null : each * n }];
   });
   // An order says what was paid, not for what. Today's prices are the ones paid when they add up to it.
-  const known = lines.length === 1 || lines.reduce((sum, l) => sum + (l.now ?? NaN), 0) === totalCents;
+  // With a product gone from the shop nothing is certain.
+  const known = lines.length === all.length && (lines.length === 1 || lines.reduce((sum, l) => sum + (l.now ?? NaN), 0) === totalCents);
   const to = row(r.shippingAddress) ?? {};
   const status = STATUS.includes(String(r.status)) ? String(r.status) : "pending";
   return {
@@ -162,6 +176,7 @@ export const payload: ShopConnector = {
     let currency = currencies.get(k.url);
     if (kind === "products" && !currency) currencies.set(k.url, (currency = await shopCurrency(k)));
     const docs = await find(k, kind, { depth: 1, sort: "updatedAt,id", limit, page: Math.floor(offset / limit) + 1, ...(cursor ? { "where[updatedAt][greater_than]": secondBefore(cursor) } : {}) }, timeoutMs);
-    return docs.map((r) => ({ item: kind === "products" ? productOf(r, k, currency ?? "USD") : orderOf(r), modified: typeof r.updatedAt === "string" ? r.updatedAt : "" }));
+    const full = kind === "products" ? await Promise.all(docs.map((r) => withVariants(k, r, timeoutMs))) : docs;
+    return full.map((r) => ({ item: kind === "products" ? productOf(r, k, currency ?? "USD") : orderOf(r), modified: typeof r.updatedAt === "string" ? r.updatedAt : "" }));
   },
 };
