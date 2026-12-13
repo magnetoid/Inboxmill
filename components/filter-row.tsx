@@ -98,7 +98,7 @@ function Did({ c, onChange, options }: { c: Extract<Condition, { type: "did" }>;
     <>
       <select
         aria-label={t("What they did")}
-        className={input}
+        className={`${input} max-w-44`}
         value={c.what}
         onChange={(e) => {
           const what = e.target.value as Thing;
@@ -137,7 +137,7 @@ function Did({ c, onChange, options }: { c: Extract<Condition, { type: "did" }>;
         }}
       />
       {where.map((w, i) => (
-        <span key={i} className="flex basis-full flex-wrap items-center gap-1.5 pl-4">
+        <span key={i} className="order-1 flex basis-full flex-wrap items-center gap-1.5 pl-4">
           <span className="text-[13px] text-muted">{i ? t("and") : t("where")}</span>
           {c.what === "custom" ? (
             <>
@@ -174,7 +174,7 @@ function Did({ c, onChange, options }: { c: Extract<Condition, { type: "did" }>;
           </button>
         </span>
       ))}
-      <span className="flex basis-full flex-wrap items-center gap-x-3 pl-4 text-xs text-muted">
+      <span className="order-1 flex basis-full flex-wrap items-center gap-x-3 pl-4 text-xs text-muted">
         {where.length < 3 && (
           <button type="button" onClick={() => put([...where, { property: properties[0] ?? "", op: opsOf(properties[0] ?? "", c.what)[0], value: "" }])} className="inline-flex items-center gap-1 font-semibold text-blue hover:underline">
             <Plus size={13} /> {t("Add detail")}
@@ -219,7 +219,7 @@ export function ConditionRow({ c, onChange, onRemove, fields, options }: { c: Co
   );
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <select aria-label={t("Condition type")} className={input} value={c.type} onChange={(e) => onChange(KINDS.find((k) => k[0] === e.target.value)![2]())}>
+      <select aria-label={t("Condition type")} className={`${input} max-w-48`} value={c.type} onChange={(e) => onChange(KINDS.find((k) => k[0] === e.target.value)![2]())}>
         {SHELVES.map(([shelf, types]) => (
           <optgroup key={shelf} label={t(shelf)}>
             {types.map((v) => (

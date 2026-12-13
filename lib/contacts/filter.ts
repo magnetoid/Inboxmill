@@ -27,17 +27,22 @@ const compare = (op: "at_least" | "at_most" | "exactly", n: number) => (op === "
 const SHOP_CURRENCY = sql`coalesce((select currency from shops limit 1), o.currency)`;
 const same = (a: SQL, b: string) => sql`lower(coalesce(${a}, '')) = lower(${b})`;
 
+/** Compares as numbers what is written as a number; false for anything else. */
+const asNumber = (value: SQL, op: ">=" | "<=" | "=", n: string) => sql`case when (${value}) ~ '^-?[0-9]{1,15}(\\.[0-9]+)?$' then (${value})::numeric ${sql.raw(op)} ${n}::numeric else false end`;
+/** The same words, or the same number: an order of 20.00 is one of 20. */
+const equals = (value: SQL, w: string) => (/^-?\d{1,15}(\.\d+)?$/.test(w) ? sql`(${same(value, w)} or ${asNumber(value, "=", w)})` : same(value, w));
+
 /** Does a property of what happened fit? A value that is no number fits no comparison of numbers, and breaks none. */
 function fits(value: SQL, w: Where): SQL {
   switch (w.op) {
     case "is":
-      return same(value, w.value);
+      return equals(value, w.value);
     case "is_not":
-      return sql`not ${same(value, w.value)}`;
+      return sql`not ${equals(value, w.value)}`;
     case "contains":
       return sql`coalesce(${value}, '') ilike ${`%${escapeLike(w.value)}%`}`;
     default:
-      return sql`case when (${value}) ~ '^-?[0-9]{1,15}(\\.[0-9]+)?$' then (${value})::numeric ${sql.raw(w.op === "at_least" ? ">=" : "<=")} ${w.value}::numeric else false end`;
+      return asNumber(value, w.op === "at_least" ? ">=" : "<=", w.value);
   }
 }
 

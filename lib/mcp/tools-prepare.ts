@@ -276,6 +276,7 @@ export const prepareTools = [
     async run(a, key) {
       const current = await mustGetCampaign(a.id);
       const blocks = a.blocks === undefined ? undefined : await withNames(readBlocks(a.blocks));
+      const blocksB = a.ab_test?.blocks_b == null ? null : await withNames(readBlocks(a.ab_test.blocks_b));
       const filter = a.filter === undefined ? undefined : a.filter === null ? null : await namedFilter(a.filter);
       const c = await plain(() => updateCampaign(
           a.id,
@@ -298,7 +299,7 @@ export const prepareTools = [
                 ? undefined
                 : a.ab_test === null
                   ? null
-                  : { subjectB: a.ab_test.subject_b, previewTextB: a.ab_test.preview_text_b ?? "", testPercent: a.ab_test.test_percent ?? 20, waitHours: a.ab_test.wait_hours ?? 4, metric: a.ab_test.metric ?? "opens", blocksB: a.ab_test.blocks_b === undefined ? (current.abTest?.blocksB ?? null) : a.ab_test.blocks_b === null ? null : readBlocks(a.ab_test.blocks_b) },
+                  : { subjectB: a.ab_test.subject_b, previewTextB: a.ab_test.preview_text_b ?? "", testPercent: a.ab_test.test_percent ?? 20, waitHours: a.ab_test.wait_hours ?? 4, metric: a.ab_test.metric ?? "opens", blocksB: a.ab_test.blocks_b === undefined ? (current.abTest?.blocksB ?? null) : blocksB },
           },
           { allowed: ["draft"], byAgent: true },
         )).catch((e) => {

@@ -58,6 +58,20 @@ describe("what people did", () => {
     expect(words({ type: "did", what: "add_to_cart", op: "exactly", count: 0, days: 7 })).toBe("put a product in the cart: never in the last 7 days");
   });
 
+  it("a number is the same number however it is written", async () => {
+    await storeOrder(wooOrder(1, "ana@example.com", { total: "20.00" }));
+    await storeOrder(wooOrder(2, "ben@example.com", { total: "20.50" }));
+    const total = (op: "is" | "is_not", value: string) => who({ type: "did", what: "order", op: "at_least", count: 1, where: [{ property: "total", op, value }] });
+    expect(await total("is", "20")).toEqual(["ana"]);
+    expect(await total("is", "20.5")).toEqual(["ben"]);
+    expect(await total("is_not", "20")).toEqual(["ben"]);
+    await trackEvent({ email: "ana@example.com", name: "Booked", properties: { guests: "4.0", room: "04" } });
+    const booked = (property: string, value: string) => who({ type: "did", what: "custom", name: "Booked", op: "at_least", count: 1, where: [{ property, op: "is", value }] });
+    expect(await booked("guests", "4")).toEqual(["ana"]);
+    expect(await booked("guests", "four")).toEqual([]);
+    expect(await booked("room", "04")).toEqual(["ana"]);
+  });
+
   it("emails: which campaign, which link", async () => {
     const camp = await createCampaign("Spring sale");
     const [ana, ben] = [await idOf("ana"), await idOf("ben")];
