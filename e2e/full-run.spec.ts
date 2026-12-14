@@ -608,7 +608,7 @@ test("the owner reads the report and talks to Janus inside the app", async ({ pa
     // Reports shows real numbers from the earlier legs, for 30 and 90 days
     await page.goto("/reports");
     await expect(page.getByRole("heading", { name: "Reports" })).toBeVisible();
-    await expect(page.getByText("What worked best")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "What worked best" })).toBeVisible();
     await expect(page.getByRole("table").getByRole("link").first()).toBeVisible();
     await page.getByRole("link", { name: "90 days" }).click();
     await expect(page.getByText(/last 90 days/)).toBeVisible();
