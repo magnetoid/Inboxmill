@@ -67,16 +67,21 @@ export const cartEmptied = (contact: SQL, since: SQL) => sql`(
     where last.kind = 'add_to_cart'))`;
 
 /** What a person did lately, each product once with the last thing that happened to it. One person can look at a page a hundred times. */
-const latestEvents = (contactId: string, kinds: SQL, since: SQL, now: Date, and = sql`true`) => sql`
+const latestEvents = (who: SQL, kinds: SQL, since: SQL, now: Date, and = sql`true`) => sql`
   (select * from (
     select distinct on (coalesce(e.product ->> 'id', ''), coalesce(e.product ->> 'url', '')) e.kind, e.product, e.contact_id, e.created_at from site_events e
-    where e.contact_id = ${contactId} and e.kind in (${kinds}) and e.product is not null and e.created_at > ${since} and e.created_at <= ${at(now)} and ${and}
+    where ${who} and e.kind in (${kinds}) and e.product is not null and e.created_at > ${since} and e.created_at <= ${at(now)} and ${and}
     order by coalesce(e.product ->> 'id', ''), coalesce(e.product ->> 'url', ''), e.created_at desc) x
    order by created_at desc limit 60)`;
 
 type Row = { id: string; external_id: string; name: string; price_cents: string | null; image: string | null; url: string };
 type OrderRow = { id: string; status: string; stage: string | null; number: string; total_cents: string; refunded_cents: string | null; currency: string; placed_at: string; items: { productId: string; name: string; quantity: number; totalCents?: number }[]; tracking: { number?: string; url?: string; carrier?: string } | null };
 const COLUMNS = sql`p.id, p.external_id, p.name, p.price_cents, p.image, p.url`;
+
+/** What a place on the shop's pages can show. */
+export const SITE_SOURCES = ["for_you", "viewed", "best_sellers", "newest"] as const;
+export type SiteSource = (typeof SITE_SOURCES)[number];
+const of = (contactId: string) => sql`e.contact_id = ${contactId}`;
 
 /** Looks products and orders up for people, one run at a time: what is the same for everyone is read once. `locale`: the customer language, for prices. */
 export function productFinder(now: Date = new Date(), locale: Locale = "en") {
@@ -120,16 +125,16 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
     show(sql`
       with seen as (
         select distinct on (p.id) ${COLUMNS}, e.kind, e.created_at as at
-        from ${latestEvents(contactId, sql`'add_to_cart', 'remove_from_cart'`, sql`${at(now)} - ${days(CART_DAYS)}`, now, sql`not exists (select 1 from orders o where o.contact_id = e.contact_id and o.status in (${counted}) and o.placed_at >= e.created_at)`)} e
+        from ${latestEvents(of(contactId), sql`'add_to_cart', 'remove_from_cart'`, sql`${at(now)} - ${days(CART_DAYS)}`, now, sql`not exists (select 1 from orders o where o.contact_id = e.contact_id and o.status in (${counted}) and o.placed_at >= e.created_at)`)} e
         join lateral ${productOf(sql`e.product`)} p on true
         where ${sellable}
         order by p.id, e.created_at desc)
       select id, external_id, name, price_cents, image, url from seen where kind = 'add_to_cart' order by at desc limit 20`);
-  const viewed = (contactId: string, o?: OnlyProducts) =>
+  const viewed = (who: SQL, o?: OnlyProducts) =>
     show(sql`
       with seen as (
         select distinct on (p.id) ${COLUMNS}, e.created_at as at
-        from ${latestEvents(contactId, sql`'product_view'`, sql`${at(now)} - ${days(VIEWED_DAYS)}`, now)} e
+        from ${latestEvents(who, sql`'product_view'`, sql`${at(now)} - ${days(VIEWED_DAYS)}`, now)} e
         join lateral ${productOf(sql`e.product`)} p on true
         where ${fits(o)}
         order by p.id, e.created_at desc)
@@ -143,10 +148,21 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
         select i ->> 'productId' as pid from orders o, jsonb_array_elements(o.items) i
           where o.contact_id = ${contactId} and o.status in (${counted}) and o.placed_at > ${at(now)} - ${days(BOUGHT_DAYS)}
         union
-        select p.external_id from ${latestEvents(contactId, sql`'product_view', 'add_to_cart'`, sql`${at(now)} - ${days(VIEWED_DAYS)}`, now)} e join lateral ${productOf(sql`e.product`)} p on true)
+        select p.external_id from ${latestEvents(of(contactId), sql`'product_view', 'add_to_cart'`, sql`${at(now)} - ${days(VIEWED_DAYS)}`, now)} e join lateral ${productOf(sql`e.product`)} p on true)
       select ${COLUMNS} from products p
       join (select other, sum(people) as score from product_pairs where product in (select pid from mine) group by other) s on s.other = p.external_id
       where ${fits(o)} order by s.score desc, p.name limit 100`);
+
+  /** The same for a browser nobody knows: from what it looked at, and the product of the page it is on. */
+  const pairedFor = (visitorId: string | null, about: string | null) =>
+    show(sql`
+      with mine as (
+        select p.external_id as pid from products p where p.id = ${about}::uuid
+        union
+        select p.external_id from ${latestEvents(sql`e.visitor_id = ${visitorId}::uuid`, sql`'product_view', 'add_to_cart'`, sql`${at(now)} - ${days(VIEWED_DAYS)}`, now)} e join lateral ${productOf(sql`e.product`)} p on true)
+      select ${COLUMNS} from products p
+      join (select other, sum(people) as score from product_pairs where product in (select pid from mine) group by other) s on s.other = p.external_id
+      where ${sellable} order by s.score desc, p.name limit 100`);
 
   /** The product a flow is about. Outside such a flow: the first in the cart, else the last one looked at. */
   async function subject(who: Who): Promise<Shown | null> {
@@ -154,8 +170,8 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
     if (kind === "stock" && id) return (await show(sql`select ${COLUMNS} from stock_alerts a join products p on p.id = a.product_id where a.id = ${id} and a.contact_id = ${who.contactId} and ${sellable}`))[0] ?? null;
     if ((kind === "price" || kind === "refill") && id) return (await show(sql`select ${COLUMNS} from products p where p.id = ${id} and ${sellable}`))[0] ?? null;
     if ((kind === "wish" || kind === "wishlow") && id) return (await show(sql`select ${COLUMNS} from wishlist_items w join products p on p.id = w.product_id where w.id = ${id} and w.contact_id = ${who.contactId} and ${sellable}`))[0] ?? null;
-    if (kind === "browse") return (await viewed(who.contactId))[0] ?? null;
-    return (await cart(who.contactId))[0] ?? (kind === "cart" ? null : ((await viewed(who.contactId))[0] ?? null));
+    if (kind === "browse") return (await viewed(of(who.contactId)))[0] ?? null;
+    return (await cart(who.contactId))[0] ?? (kind === "cart" ? null : ((await viewed(of(who.contactId)))[0] ?? null));
   }
 
   let last: { key: string; order: Promise<OrderShown | null> } | null = null;
@@ -235,7 +251,7 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
         return p ? [p] : [];
       }
       if (source === "cart") take(await cart(who.contactId));
-      else if (source === "viewed") take(await viewed(who.contactId, only));
+      else if (source === "viewed") take(await viewed(of(who.contactId), only));
       else if (source === "wishlist") take(await wished(who.contactId, only));
       else {
         const mine = await bought(who.contactId);
@@ -244,6 +260,19 @@ export function productFinder(now: Date = new Date(), locale: Locale = "en") {
         if (source !== "best_sellers") take(await newest(only), mine);
       }
       return out;
+    },
+    /** What to show on the shop's own pages. `about`: the product of the page, which is never shown to itself. */
+    async onSite(source: SiteSource, who: { contactId: string | null; visitorId: string | null; about: string | null }, max: number, skip: ReadonlySet<string> = new Set()): Promise<Shown[]> {
+      const not = new Set([...skip, ...(who.about ? [who.about] : [])]);
+      if (who.contactId) return this.find(source, { contactId: who.contactId, entryKey: "" }, max, not);
+      const lists = source === "viewed" ? [who.visitorId ? await viewed(sql`e.visitor_id = ${who.visitorId}::uuid`) : []] : source === "newest" ? [await newest()] : [...(source === "for_you" ? [await pairedFor(who.visitorId, who.about)] : []), await bestSellers(), ...(source === "for_you" ? [await newest()] : [])];
+      return lists.flat().filter((p, i, l) => !not.has(p.id) && l.findIndex((x) => x.id === p.id) === i).slice(0, max);
+    },
+    /** These products, in this order. Leaves out what cannot be bought today. */
+    async named(ids: string[]): Promise<Shown[]> {
+      if (!ids.length) return [];
+      const found = await show(sql`select ${COLUMNS} from products p where p.id in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}) and ${sellable}`);
+      return ids.flatMap((i) => found.filter((p) => p.id === i));
     },
     /** Real products for previews and tests, where there is no person. */
     async sample(max: number, skip: ReadonlySet<string> = new Set(), only?: OnlyProducts): Promise<Shown[]> {

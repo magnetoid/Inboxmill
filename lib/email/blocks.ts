@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { sanitizeBlockHtml, sanitizeRich } from "./sanitize";
 import { isPersonalLink } from "./merge";
+import { everyBlock } from "./tree";
+import { ONLY_IN_EMAILS } from "./sources";
 import { SOCIAL_NAMES } from "./social-names";
 import { parseFilter } from "@/lib/contacts/filter-schema";
 import type { Filter } from "@/lib/contacts/filter-types";
@@ -39,6 +41,8 @@ const showTo = z
   .optional();
 /** What every block may have. `saved`: the saved block this is a copy of (lib/email/saved-blocks.ts). */
 const common = { style, showTo, saved: z.uuid().optional() };
+export const SURVEY_KINDS = ["nps", "stars", "choice"] as const;
+export type SurveyKind = (typeof SURVEY_KINDS)[number];
 export const PRODUCT_SOURCES = ["cart", "subject", "for_you", "viewed", "wishlist", "best_sellers", "newest"] as const;
 export type ProductSource = (typeof PRODUCT_SOURCES)[number];
 
@@ -78,6 +82,21 @@ const leaves = [
   z
     .object({ id, type: z.literal("countdown"), ends: z.enum(["date", "hours", "coupon"]).default("date"), at: z.iso.datetime({ offset: true }).optional(), hours: z.number().int().min(1).max(720).default(48), ...common })
     .refine((b) => b.ends !== "date" || !!b.at, m("Choose when the countdown ends.")),
+  /** A question answered with one click: 0 to 10, stars, or a few words. See lib/surveys. */
+  z
+    .object({
+      id,
+      type: z.literal("survey"),
+      question: z.string().trim().max(200),
+      kind: z.enum(SURVEY_KINDS).default("nps"),
+      options: z.array(z.string().trim().min(1, m("Write every answer.")).max(60)).max(5).default([]),
+      /** The answer also goes to the contact's field survey_<field>. */
+      field: z.string().regex(/^[a-z0-9_]{1,30}$/, m("Name each answer with small letters, numbers and _ only.")).optional().or(z.literal("").transform(() => undefined)),
+      ...common,
+    })
+    .refine((b) => b.kind !== "choice" || b.options.length >= 2, m("Each question needs at least two answers.")),
+  /** One of the owner's embedded forms. Only on landing pages. */
+  z.object({ id, type: z.literal("form"), form: z.uuid(), ...common }),
 ] as const;
 const leaf = z.discriminatedUnion("type", leaves);
 const block = z.discriminatedUnion("type", [...leaves, z.object({ id, type: z.literal("columns"), columns: z.array(z.array(leaf).max(20)).min(2).max(3), ...common })]);
@@ -88,7 +107,16 @@ export type BlockStyle = NonNullable<z.infer<typeof style>>;
 
 /** Validates editor content. Throws on anything that is not a known block or uses a non-http link. */
 export function parseBlocks(input: unknown): Block[] {
-  return z.array(block).max(200).parse(input);
+  return z.array(block).max(200).refine((l) => !has(l, ["form"]), m("A form fits only on a landing page.")).parse(input);
+}
+const has = (list: Block[], types: string[]) => everyBlock(list).some((b) => types.includes(b.type));
+/** The same for a landing page: nothing that differs from person to person. */
+export function parsePageBlocks(input: unknown): Block[] {
+  return z
+    .array(block)
+    .max(200)
+    .refine((l) => !has(l, ONLY_IN_EMAILS) && !everyBlock(l).some((b) => b.showTo || (b.type === "countdown" && b.ends !== "date") || ((b.type === "button" || b.type === "product") && isPersonalLink(b.href))), m("A landing page is the same for everyone: leave out blocks made for emails or for one person."))
+    .parse(input);
 }
 
 export const isHttpUrl = (u: string) => /^https?:\/\/[^\s]+$/i.test(u);

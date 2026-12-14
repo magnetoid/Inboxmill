@@ -14,6 +14,8 @@ import { copyBlock, findBlock, insertBlock, moveBlock, removeBlock, replaceBlock
 import { blank, blockMeta, putIn, missing, newId, SOURCES } from "./blank";
 import { RichText, textToHtml } from "./rich-text";
 import { Chipped } from "./chipped";
+import { fitsHere, usePageForms } from "./page-context";
+import { answersOf } from "@/lib/surveys/types";
 import { useT } from "@/components/i18n";
 
 type Drop = { place: string; index: number; line: { id: string; after: boolean } | null };
@@ -24,6 +26,7 @@ const PAD = { s: 8, m: 16, l: 32 };
 
 export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, track, trackBlock, onSaved }: { blocks: Block[]; theme: Theme; brand: Brand; selected: string | null; onSelect: (id: string | null) => void; onChange: (blocks: Block[]) => void; track: Track; trackBlock: TrackBlock; /** Opens the list of saved blocks. */ onSaved: () => void }) {
   const t = useT();
+  const page = !!usePageForms();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const [dragging, setDragging] = useState<Block["type"] | null>(null);
@@ -121,14 +124,16 @@ export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, tra
       <div className="mb-3 rounded-xl border border-line bg-surface p-3">
         <p className="mb-2 text-xs font-medium text-muted">{t("Add a block")}</p>
         <div className="flex flex-wrap gap-1.5">
-          {(Object.keys(blank) as Block["type"][]).map((k) => (
+          {(Object.keys(blank) as Block["type"][]).filter((k) => fitsHere(k, page)).map((k) => (
             <PaletteItem key={k} type={k} onClick={() => add(k)} />
           ))}
-          <button type="button" onClick={onSaved} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-line bg-surface px-2.5 text-[13px] font-medium hover:border-blue hover:text-blue">
-            <Bookmark size={14} /> {t("Saved blocks")}
-          </button>
+          {!page && (
+            <button type="button" onClick={onSaved} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-dashed border-line bg-surface px-2.5 text-[13px] font-medium hover:border-blue hover:text-blue">
+              <Bookmark size={14} /> {t("Saved blocks")}
+            </button>
+          )}
         </div>
-        <p className="mt-2 text-xs text-muted">{t("Drag one into the email, or click to add it at the end.")}</p>
+        <p className="mt-2 text-xs text-muted">{page ? t("Drag one into the page, or click to add it at the end.") : t("Drag one into the email, or click to add it at the end.")}</p>
       </div>
       <div className="rounded-xl border border-line p-4" style={{ background: theme.background, fontFamily: FONTS[theme.font] }} onClick={() => onSelect(null)}>
         <div className="mx-auto max-w-[600px]" style={{ background: theme.surface, borderRadius: theme.corners === "square" ? 0 : 12, padding: 24 }}>
@@ -138,7 +143,7 @@ export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, tra
           </Place>
         </div>
         {brand.footer && <p className="mx-auto mt-4 max-w-[600px] whitespace-pre-line text-center text-xs text-[#6b7689]">{brand.footer}</p>}
-        <p className="mt-3 text-center text-xs text-[#6b7689]">{t("The unsubscribe link goes here by itself.")}</p>
+        {!page && <p className="mt-3 text-center text-xs text-[#6b7689]">{t("The unsubscribe link goes here by itself.")}</p>}
       </div>
       <DragOverlay dropAnimation={null}>{dragging && <span className="inline-flex h-8 items-center rounded-lg border border-blue bg-surface px-3 text-[13px] font-medium text-blue shadow-lg">{t(blockMeta[dragging][0])}</span>}</DragOverlay>
     </DndContext>
@@ -219,6 +224,7 @@ function left(b: Extract<Block, { type: "countdown" }>): [string, string][] {
 /** A block as the email shows it. The exact email is in the preview. */
 function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b: Exclude<Block, { type: "columns" }>; t: Theme; small: boolean; editing: boolean; onChange: (b: Block) => void; track: Track; trackBlock: TrackBlock }) {
   const t = useT();
+  const forms = usePageForms();
   const color = b.style?.color ?? theme.ink;
   const r = theme.corners === "square" ? 0 : 8;
   const background = b.type === "button" ? undefined : b.style?.background;
@@ -315,6 +321,30 @@ function Look({ b, t: theme, small, editing, onChange, track, trackBlock }: { b:
                 {b.pictures && <ImageIcon size={16} />} <span className="flex-1">{l.name}</span> <span aria-hidden className="text-[18px] text-[#e8a317]">{stars(5)}</span>
               </p>
             ))}
+          </div>
+        );
+      case "survey":
+        return (
+          <div className="font-sans" style={{ textAlign: centre, color }}>
+            <p className="mb-2 text-[18px] font-semibold leading-6">{b.question || t("Your question")}</p>
+            {b.kind === "stars" ? (
+              <span aria-hidden className="text-[28px] tracking-[6px] text-[#e8a317]">{stars(5)}</span>
+            ) : b.kind === "nps" ? (
+              <span aria-hidden className="grid grid-cols-11 gap-0.5 text-[13px] font-semibold text-white">
+                {answersOf(b).map((a) => <span key={a.n} className="py-2 text-center" style={{ background: theme.accent, borderRadius: r ? 4 : 0 }}>{a.label}</span>)}
+              </span>
+            ) : (
+              <span className="mx-auto flex max-w-[360px] flex-col gap-2">
+                {b.options.map((o, i) => <span key={i} className="px-4 py-2 text-center font-semibold" style={{ border: `1px solid ${theme.accent}`, borderRadius: r, color: theme.accent }}>{o || t("An answer")}</span>)}
+              </span>
+            )}
+          </div>
+        );
+      case "form":
+        return (
+          <div className="rounded-md border border-dashed border-line p-5 text-center font-sans">
+            <p className="text-[13px] font-semibold text-ink">{forms?.find((f) => f.id === b.form)?.name ?? t("Signup form")}</p>
+            <p className="mt-1 text-xs text-muted">{t("The form stands here, as you made it under Forms.")}</p>
           </div>
         );
       case "reviews":

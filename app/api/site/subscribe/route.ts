@@ -26,6 +26,7 @@ export async function POST(req: Request): Promise<Response> {
       product: body.product,
       timeZone: body.tz,
       side: body.side,
+      answers: body.answers,
       url: typeof body.url === "string" ? body.url : undefined,
     });
     return r.ok ? json(200, r) : json(400, { error: r.error });

@@ -27,9 +27,9 @@ curl https://your-address/api/v1/contacts?query=ana \
 | Account | `GET /overview`, `GET /setup`, `GET /domains` |
 | Contacts | `GET /contacts` (`query`, `filter`, `page`), `POST /contacts`, `GET` and `PATCH /contacts/{id}`, `PUT /contacts/{id}/tags`, `POST /contacts/{id}/unsubscribe`, `GET /contacts/{id}/events`, `GET /tags`, `GET /fields`, `GET` and `POST /filters`, `POST /filters/count` |
 | Events | `POST /events` |
-| Campaigns | `GET` and `POST /campaigns`, `GET` and `PATCH /campaigns/{id}`, `GET /campaigns/{id}/preview`, `GET /campaigns/{id}/report`, `POST /campaigns/{id}/duplicate`, `POST /campaigns/{id}/test`, `POST` and `DELETE /campaigns/{id}/send-request`, `POST /campaigns/{id}/pause`, `POST /campaigns/{id}/cancel-schedule`, `GET /templates`, `GET` and `POST /saved-blocks` |
+| Campaigns | `GET` and `POST /campaigns`, `GET` and `PATCH /campaigns/{id}`, `GET /campaigns/{id}/preview`, `GET /campaigns/{id}/report`, `GET /campaigns/{id}/survey`, `POST /campaigns/{id}/duplicate`, `POST /campaigns/{id}/test`, `POST` and `DELETE /campaigns/{id}/send-request`, `POST /campaigns/{id}/pause`, `POST /campaigns/{id}/cancel-schedule`, `GET /templates`, `GET` and `POST /saved-blocks` |
 | Shop | `GET /shop`, `GET /products`, `GET /orders` |
-| Flows and forms | `GET` and `POST /flows`, `GET` and `PATCH /flows/{id}`, `POST /flows/{id}/pause`, the same for `/forms` |
+| Flows and forms | `GET` and `POST /flows`, `GET` and `PATCH /flows/{id}`, `POST /flows/{id}/pause`, the same for `/forms`, `GET` and `POST /landing-pages`, `GET` and `PATCH /landing-pages/{id}` |
 | Social | `GET /social/channels`, `GET` and `POST /social/posts`, `GET` and `PATCH /social/posts/{post_id}`, `POST` and `DELETE /social/posts/{post_id}/request`, `GET /social/inbox`, `POST /social/inbox/{item_id}/reply-request`, `GET /social/report`, `GET /media` |
 | Anything else | `POST /tools/{name}` calls any agent tool by its name, with its input as the body |
 

@@ -128,7 +128,7 @@ describe("forms and audience", () => {
       await expect(set(f.id, [{ label: "A", weight: 0 }, { label: "B", weight: 0 }])).rejects.toThrow("above 0");
       await expect(set(f.id, [{ label: "A", weight: 1 }])).rejects.toThrow("at least two");
       const bar = await createForm({ name: "B", kind: "bar" });
-      await expect(set(bar.id, PRIZES)).rejects.toThrow("fits only in");
+      await expect(set(bar.id, PRIZES)).rejects.toThrow("fit only in");
     });
   });
 

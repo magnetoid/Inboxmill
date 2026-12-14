@@ -7,10 +7,11 @@ import { field, primary, quiet } from "./styles";
 import { addSiteAction, createFormAction, removeSiteAction } from "./actions";
 import { useFormat, useT } from "@/components/i18n";
 import { m } from "@/lib/i18n/translate";
+import { KIND_LABEL } from "@/lib/site/form-content";
+import { FORM_DESIGNS, type FormDesign } from "@/lib/site/form-designs";
 
-export { field, primary, quiet };
+export { field, primary, quiet, KIND_LABEL };
 
-export const KIND_LABEL: Record<string, string> = { popup: m("Popup"), slide_in: m("Slide-in"), bar: m("Bar"), embedded: m("Embedded"), stock: m("Back in stock") };
 const KIND_HELP: Record<string, string> = {
   popup: m("Opens in the middle of the page, over everything else."),
   slide_in: m("A small box that slides into the bottom corner."),
@@ -41,26 +42,56 @@ export function Dialog({ label, title, onClose, wide, children }: { label: strin
   );
 }
 
+/** A design in small: its colours, its words and what it does. */
+function DesignTile({ d, checked, onChoose }: { d: FormDesign; checked: boolean; onChoose: () => void }) {
+  const t = useT();
+  const { background, ink, accent, wheel, quiz } = d.content;
+  return (
+    <label className="relative block cursor-pointer text-[13px]">
+      <input type="radio" name="design" value={d.id} checked={checked} onChange={onChoose} className="peer sr-only" />
+      <span aria-hidden className="relative mb-2 block h-32 overflow-hidden rounded-xl bg-mist ring-1 ring-line transition-shadow peer-checked:ring-2 peer-checked:ring-blue peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue">
+        <span
+          className={`absolute flex flex-col items-center justify-center gap-2 px-3 text-center shadow-sm ${d.kind === "bar" ? "inset-x-0 bottom-0 h-11 flex-row justify-between" : d.kind === "slide_in" ? "bottom-2 right-2 h-[88px] w-[68%] rounded-lg" : d.kind === "embedded" ? "inset-x-0 bottom-0 h-[84px]" : "inset-x-4 inset-y-3 rounded-lg"}`}
+          style={{ background, color: ink }}
+        >
+          {wheel?.game === "wheel" && <span className="h-7 w-7 shrink-0 rounded-full" style={{ background: `conic-gradient(${accent} 0 25%, ${ink}33 0 50%, ${accent} 0 75%, ${ink}33 0)` }} />}
+          {wheel?.game === "scratch" && <span className="h-5 w-16 shrink-0 rounded" style={{ background: `linear-gradient(100deg, ${accent} 45%, #c3c9d4 45%)` }} />}
+          {wheel?.game === "gift" && <span className="flex shrink-0 gap-1.5">{[0, 1, 2].map((i) => <span key={i} className="h-5 w-5 rounded-sm" style={{ background: `linear-gradient(90deg, ${accent} 40%, ${ink} 40% 60%, ${accent} 60%)` }} />)}</span>}
+          <span className="line-clamp-2 font-display text-[12.5px] font-semibold leading-tight">{t(d.content.heading)}</span>
+          {quiz ? (
+            <span className="flex gap-1">{[0, 1].map((i) => <span key={i} className="h-3.5 w-10 rounded-sm border" style={{ borderColor: accent }} />)}</span>
+          ) : (
+            <span className="h-3.5 w-14 shrink-0 rounded-sm" style={{ background: accent }} />
+          )}
+        </span>
+      </span>
+      <span className="font-medium">{t(d.name)}</span>
+      <span className="block text-xs text-muted">{t(d.about)}</span>
+    </label>
+  );
+}
+
 export function NewFormButton() {
   const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [design, setDesign] = useState("");
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   return (
     <>
-      <button onClick={() => setOpen(true)} className={primary}>
+      <button onClick={() => (setDesign(""), setError(null), setOpen(true))} className={primary}>
         <Plus size={15} /> {t("New form")}
       </button>
       {open && (
-        <Dialog label={t("New form")} title={t("New form")} onClose={() => setOpen(false)}>
+        <Dialog wide label={t("New form")} title={t("New form")} onClose={() => setOpen(false)}>
           <form
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
               const data = new FormData(e.currentTarget);
               start(async () => {
-                const r = await createFormAction(String(data.get("name") ?? ""), String(data.get("kind") ?? ""));
+                const r = await createFormAction(String(data.get("name") ?? ""), String(data.get("kind") ?? ""), design);
                 if ("error" in r) setError(r.error);
                 else router.push(`/forms/${r.id}`);
               });
@@ -71,6 +102,23 @@ export function NewFormButton() {
               <input name="name" autoFocus placeholder={t("Welcome popup")} className={field} />
               <span className="mt-1 block text-xs text-muted">{t("Only you see this name.")}</span>
             </label>
+            <fieldset>
+              <legend className="mb-2 text-[13px] font-medium">{t("Start from")}</legend>
+              <div className="grid max-h-[46vh] grid-cols-2 gap-x-3 gap-y-4 overflow-y-auto p-1 sm:grid-cols-3">
+                <label className="relative block cursor-pointer text-[13px]">
+                  <input type="radio" name="design" value="" checked={!design} onChange={() => setDesign("")} className="peer sr-only" />
+                  <span aria-hidden className="mb-2 grid h-32 place-items-center rounded-xl border border-dashed border-line text-muted peer-checked:border-transparent peer-checked:ring-2 peer-checked:ring-blue peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue">
+                    <Plus size={20} />
+                  </span>
+                  <span className="font-medium">{t("An empty form")}</span>
+                  <span className="block text-xs text-muted">{t("Choose its kind below and write your own words.")}</span>
+                </label>
+                {FORM_DESIGNS.map((d) => (
+                  <DesignTile key={d.id} d={d} checked={design === d.id} onChoose={() => setDesign(d.id)} />
+                ))}
+              </div>
+            </fieldset>
+            {!design && (
             <fieldset className="space-y-2">
               <legend className="mb-1 text-[13px] font-medium">{t("Kind")}</legend>
               {Object.keys(KIND_LABEL).map((k, i) => (
@@ -83,6 +131,7 @@ export function NewFormButton() {
                 </label>
               ))}
             </fieldset>
+            )}
             {error && <p role="alert" className="text-[13px] text-stamp">{error}</p>}
             <div className="flex gap-2">
               <button disabled={pending} className={primary}>{pending ? t("Creating") : t("Create and edit")}</button>

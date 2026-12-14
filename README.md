@@ -73,7 +73,7 @@ WooCommerce, Shopify, Vendure, Medusa or Payload: products and orders, kept up t
 <td valign="top">
 
 ### Forms and site tracking
-Popups, slide-ins, bars and embedded forms from one script tag. Confirmation by email, and page and product views after the visitor agrees.
+Popups, slide-ins, bars and embedded forms from one script tag, started from ready designs and shown to the visitors you choose. Prize wheels, scratch cards, gift boxes and product quizzes. Landing pages Inboxmill hosts for you, and products picked for each visitor on your own pages. Confirmation by email, and page and product views after the visitor agrees.
 
 </td>
 </tr>

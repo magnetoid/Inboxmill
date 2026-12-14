@@ -55,7 +55,7 @@ export const SAMPLE_COUPON = "SAMPLE-CODE";
  * Each recipient gets their own value there, so a preview cannot show what everyone will see.
  */
 export function personalFields(subject: string, html: string): { used: string[]; inLinks: string[] } {
-  const names = (text: string) => [...text.matchAll(TAG)].map((m) => m[1]).filter((n) => !OWN_TAGS.has(n));
+  const names = (text: string) => [...text.matchAll(TAG)].map((m) => m[1]).filter((n) => !OWN_TAGS.has(n) && !n.startsWith("survey."));
   const inLinks = [...html.matchAll(/\b(?:href|src)\s*=\s*("[^"]*"|'[^']*')/gi)].flatMap((m) => names(m[1]));
   const uniq = (a: string[]) => [...new Set(a)].sort();
   return { used: uniq([...names(subject), ...names(html)]), inLinks: uniq(inLinks) };
@@ -66,4 +66,4 @@ export const sampleEnds = (locale: Locale = "en", zone = "UTC") => couponEnds(ne
 
 /** An email as the sample person, Alex, would get it. */
 export const sampleHtml = (html: string, couponExpires: string | null = sampleEnds()): string =>
-  applyMerge(html.replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON, couponExpires, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER, account: SAMPLE_ACCOUNT }, "html");
+  applyMerge(html.replace(/\{\{survey\.[\w.-]+\}\}/g, "#").replace(/\{\{\s*unsubscribe_url\s*\}\}/g, "#"), { email: "alex@example.com", firstName: "Alex", lastName: "Sample", fields: {}, coupon: SAMPLE_COUPON, couponExpires, product: SAMPLE_PRODUCT, order: SAMPLE_ORDER, account: SAMPLE_ACCOUNT }, "html");

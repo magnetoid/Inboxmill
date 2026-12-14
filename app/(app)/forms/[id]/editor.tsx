@@ -4,17 +4,20 @@ import { SEND_ONLY, useCan } from "@/components/role";
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import type { FormContent, FormTrigger } from "@/db/schema";
+import type { FormContent, FormGame, FormQuiz, FormTrigger } from "@/db/schema";
 import { Badge, Panel } from "@/components/ui";
-import { ahead, MAX_PRIZES, odds, publicContent, type FormSide, type SideNumbers } from "@/lib/site/form-content";
+import { ahead, GAMES, MAX_PRIZES, odds, publicContent, type FormSide, type SideNumbers } from "@/lib/site/form-content";
 import { deleteFormAction, saveFormAction, setFormStatusAction } from "../actions";
 import { CopyBox, Dialog, field, KIND_LABEL, primary, quiet } from "../forms-client";
 import { useFormat, useT } from "@/components/i18n";
+import { m } from "@/lib/i18n/translate";
+import { QuizPanel } from "./quiz-panel";
+import { WhoPanel } from "./who-panel";
 
 type EditForm = { id: string; name: string; kind: "popup" | "slide_in" | "bar" | "embedded" | "stock"; status: "draft" | "live" | "paused"; content: FormContent; trigger: FormTrigger; tags: string[]; confirm: boolean; contentB: FormContent | null };
 
 /** Words a form starts with when the owner turns something on, in the language of the shop's customers. The page makes them. */
-export type Starts = { phoneNote: string; stepHeading: string; prizes: { label: string; code: string; weight: number }[] };
+export type Starts = { phoneNote: string; stepHeading: string; prizes: { label: string; code: string; weight: number }[]; quiz: FormQuiz };
 
 const label = "mb-1 block text-[13px] font-medium";
 const hint = "mt-1 block text-xs text-muted";
@@ -33,10 +36,10 @@ function LivePreview({ form }: { form: Pick<EditForm, "id" | "kind" | "content">
       `<script src="/s.js" data-mode="preview"></script></body></html>`
     );
   }, [form.id, form.kind, form.content, shopPage]);
-  return <iframe title={t("Form preview")} srcDoc={srcDoc} sandbox="allow-scripts" className={`${form.content.wheel ? "h-[700px]" : "h-[460px]"} w-full rounded-xl border border-line bg-mist`} />;
+  return <iframe title={t("Form preview")} srcDoc={srcDoc} sandbox="allow-scripts" className={`${form.content.wheel || form.content.quiz ? "h-[700px]" : "h-[460px]"} w-full rounded-xl border border-line bg-mist`} />;
 }
 
-export function FormEditor({ form, hasProvider, test, starts }: { form: EditForm; hasProvider: boolean; /** Numbers of a running A/B test. */ test: Record<FormSide, SideNumbers> | null; starts: Starts }) {
+export function FormEditor({ form, hasProvider, test, starts, productNames }: { productNames: Record<string, string>; form: EditForm; hasProvider: boolean; /** Numbers of a running A/B test. */ test: Record<FormSide, SideNumbers> | null; starts: Starts }) {
   const canSend = useCan("send");
   const t = useT();
   const ask = useConfirm();
@@ -207,7 +210,12 @@ export function FormEditor({ form, hasProvider, test, starts }: { form: EditForm
             </div>
           </Panel>
 
-          {form.kind !== "bar" && form.kind !== "stock" && <WheelPanel value={content.wheel ?? null} onChange={(v) => c("wheel", v)} startPrizes={starts.prizes} />}
+          {form.kind !== "bar" && form.kind !== "stock" && (
+            <>
+              <PrizePanel value={content.wheel ?? null} onChange={(v) => touch(setContent)({ ...content, wheel: v, quiz: v ? null : content.quiz })} startPrizes={starts.prizes} />
+              <QuizPanel value={content.quiz ?? null} onChange={(v) => touch(setContent)({ ...content, quiz: v, wheel: v ? null : content.wheel })} start={starts.quiz} names={productNames} />
+            </>
+          )}
 
           <Panel title={t("Colours")}>
             <div className="grid grid-cols-3 gap-3">
@@ -254,9 +262,16 @@ export function FormEditor({ form, hasProvider, test, starts }: { form: EditForm
                   <input type="number" min={0} max={365} value={trigger.againAfterDays} onChange={(e) => setTriggerField("againAfterDays", Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0))))} className={field} />
                   <span className={hint}>{t("Someone who signed up never sees it again in that browser.")}</span>
                 </label>
+                <label className="block">
+                  <span className={label}>{t("Tab that stays after closing")}</span>
+                  <input value={content.teaser ?? ""} onChange={(e) => c("teaser", e.target.value)} maxLength={40} placeholder={t("No tab")} className={field} />
+                  <span className={hint}>{t("A few words, for example “10% off”. They stay in the corner and open the form again.")}</span>
+                </label>
               </div>
             </Panel>
           )}
+
+          {overlay && <WhoPanel value={trigger.who ?? {}} onChange={(w) => setTriggerField("who", w)} />}
 
           <Panel title={t("What happens to a signup")}>
             <div className="space-y-4">
@@ -384,24 +399,32 @@ function TestPanel({ running, numbers, side, onSide, onStart, onEnd, pending }: 
   );
 }
 
-/** Everyone who signs up spins once and gets one of these. */
-function WheelPanel({ value, onChange, startPrizes }: { value: FormContent["wheel"]; onChange: (v: FormContent["wheel"]) => void; startPrizes: Starts["prizes"] }) {
+const GAME_LABEL: Record<FormGame, string> = { wheel: m("Wheel"), scratch: m("Scratch card"), gift: m("Gift box") };
+/** Everyone who signs up plays once and gets one of these. */
+function PrizePanel({ value, onChange, startPrizes }: { value: FormContent["wheel"]; onChange: (v: FormContent["wheel"]) => void; startPrizes: Starts["prizes"] }) {
   const t = useT();
   const f = useFormat();
   const prizes = value?.prizes ?? [];
   const chance = odds(prizes);
-  const set = (i: number, p: Partial<(typeof prizes)[number]>) => onChange({ prizes: prizes.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+  const set = (i: number, p: Partial<(typeof prizes)[number]>) => onChange({ ...value, prizes: prizes.map((x, j) => (j === i ? { ...x, ...p } : x)) });
   return (
-    <Panel title={t("Prize wheel")}>
+    <Panel title={t("Prizes")}>
       <label className="flex items-start gap-2 text-[13px]">
         <input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked ? { prizes: startPrizes } : null)} className="mt-0.5 accent-blue" />
         <span>
-          {t("Let people spin a wheel when they sign up")}
+          {t("Let people win something when they sign up")}
           <span className="block text-xs text-muted">{t("Each person gets one prize, drawn by Inboxmill. Signing up again shows the same one.")}</span>
         </span>
       </label>
       {value && (
         <div className="mt-4 space-y-3">
+          <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label={t("Game")}>
+            {GAMES.map((g) => (
+              <button key={g} type="button" role="radio" aria-checked={(value.game ?? "wheel") === g} onClick={() => onChange({ ...value, game: g })} className={`rounded-md px-3 py-1 text-xs font-semibold ${(value.game ?? "wheel") === g ? "bg-surface shadow-sm" : "text-muted"}`}>
+                {t(GAME_LABEL[g])}
+              </button>
+            ))}
+          </div>
           {prizes.map((p, i) => (
             <div key={i} className="grid grid-cols-[1fr_1fr_64px_auto] items-end gap-2">
               <label className="block text-xs font-medium">
@@ -418,14 +441,14 @@ function WheelPanel({ value, onChange, startPrizes }: { value: FormContent["whee
               </label>
               <div className="flex h-9 items-center gap-2">
                 <span className="num w-10 text-right text-xs text-muted">{f.percent(chance[i] / 100, 0)}</span>
-                <button type="button" disabled={prizes.length <= 2} aria-label={t("Remove prize {n}", { n: i + 1 })} onClick={() => onChange({ prizes: prizes.filter((_, j) => j !== i) })} className="text-xs font-semibold text-stamp hover:underline disabled:opacity-40">
+                <button type="button" disabled={prizes.length <= 2} aria-label={t("Remove prize {n}", { n: i + 1 })} onClick={() => onChange({ ...value, prizes: prizes.filter((_, j) => j !== i) })} className="text-xs font-semibold text-stamp hover:underline disabled:opacity-40">
                   {t("Remove")}
                 </button>
               </div>
             </div>
           ))}
           {prizes.length < MAX_PRIZES && (
-            <button type="button" className={quiet} onClick={() => onChange({ prizes: [...prizes, { label: "", code: "", weight: 1 }] })}>
+            <button type="button" className={quiet} onClick={() => onChange({ ...value, prizes: [...prizes, { label: "", code: "", weight: 1 }] })}>
               {t("Add a prize")}
             </button>
           )}

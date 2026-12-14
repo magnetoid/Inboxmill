@@ -35,6 +35,7 @@ export const ROUTES: Route[] = [
   r("PATCH", "/campaigns/:id", "update_campaign", "Campaigns"),
   r("GET", "/campaigns/:id/preview", "preview_campaign", "Campaigns"),
   r("GET", "/campaigns/:id/report", "get_campaign_report", "Campaigns"),
+  r("GET", "/campaigns/:id/survey", "get_survey_results", "Campaigns"),
   r("POST", "/campaigns/:id/duplicate", "duplicate_campaign", "Campaigns"),
   r("POST", "/campaigns/:id/resend", "resend_to_non_openers", "Campaigns"),
   r("POST", "/campaigns/:id/test", "send_test", "Campaigns"),
@@ -63,6 +64,10 @@ export const ROUTES: Route[] = [
   r("GET", "/forms/:id", "get_form", "Flows and forms"),
   r("PATCH", "/forms/:id", "update_form", "Flows and forms"),
   r("POST", "/forms/:id/pause", "pause_form", "Flows and forms"),
+  r("GET", "/landing-pages", "list_landing_pages", "Flows and forms"),
+  r("POST", "/landing-pages", "create_landing_page", "Flows and forms"),
+  r("GET", "/landing-pages/:id", "get_landing_page", "Flows and forms"),
+  r("PATCH", "/landing-pages/:id", "update_landing_page", "Flows and forms"),
 
   r("GET", "/social/channels", "list_social_channels", "Social"),
   r("GET", "/social/posts", "list_social_posts", "Social"),

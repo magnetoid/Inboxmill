@@ -70,6 +70,8 @@ Setup → **Add a discount code**: a percentage or a fixed amount off the whole 
 
 ## Export contacts
 
+**Ask a question.** The **Question** block asks something people answer with one click: 0 to 10, one to five stars, or words of your own. The page that opens thanks them and asks for a few words. A mail scanner that opens the links answers nothing. The campaign's report shows how often each answer was given, the score and what people wrote. Give the block a name under "Kept on the contact as" to use the answer in filters, as the field `survey_<name>`.
+
 Audience → **Export CSV** downloads every contact. On **Saved filters**, **Export** downloads the contacts that filter keeps (whatever their status). The file has email, name, status, phone, SMS and WhatsApp consent, tags, date added and one column per custom field. Cells that start like a spreadsheet formula get a leading `'`, so opening the file never runs anything.
 
 ---

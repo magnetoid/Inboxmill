@@ -4,6 +4,7 @@ import { register } from "./tool";
 import { prepareTools } from "./tools-prepare";
 import { readTools } from "./tools-read";
 import { buildTools } from "./tools-build";
+import { pageTools } from "./tools-pages";
 import { reviewTools } from "./tools-reviews";
 import { hubTools } from "./tools-hub";
 import { socialTools } from "./tools-social";
@@ -11,7 +12,7 @@ import { adsTools } from "./tools-ads";
 import { eventTools } from "./tools-events";
 
 /** Every tool, for agents and for the REST API alike. */
-export const ALL_TOOLS = [...readTools, ...prepareTools, ...buildTools, ...socialTools, ...reviewTools, ...hubTools, ...eventTools, ...adsTools];
+export const ALL_TOOLS = [...readTools, ...prepareTools, ...buildTools, ...pageTools, ...socialTools, ...reviewTools, ...hubTools, ...eventTools, ...adsTools];
 
 /** An MCP server for one request, acting for one key. */
 export function buildServer(key: AgentKey): McpServer {

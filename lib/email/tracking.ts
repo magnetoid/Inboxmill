@@ -1,6 +1,7 @@
 import { signToken } from "@/lib/crypto";
 import { applyMerge, escapeHtml, type MergeContact } from "./merge";
 import { htmlToText } from "./render";
+import { fillSurveyLinks } from "./survey-links";
 import { makeT, type T } from "@/lib/i18n/translate";
 
 export type { MergeContact };
@@ -54,6 +55,7 @@ export function prepareForRecipient(args: {
     return `${start}${q}${app}/t/c/${signToken({ k: "c", s: args.sendId, l: linkId })}${q}`;
   });
 
+  html = fillSurveyLinks(html, (reply) => `${app}/q/${signToken({ k: "q", s: args.sendId, l: reply })}`);
   html = applyMerge(html, args.contact, "html");
 
   if (!hasUnsub && !args.transactional) {

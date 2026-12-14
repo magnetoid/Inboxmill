@@ -423,9 +423,22 @@ export type FormContent = {
   steps?: boolean;
   stepHeading?: string;
   /** A wheel that gives everyone who signs up one prize. Codes and odds never leave the server before the draw. */
-  wheel?: { prizes: { label: string; code?: string; weight: number }[] } | null;
+  wheel?: { /** How the prize is shown; a wheel when left out. */ game?: FormGame; prizes: { label: string; code?: string; weight: number }[] } | null;
+  /** Questions before the email. The products named most often by the answers are the result. */
+  quiz?: FormQuiz | null;
+  /** Words on the small tab that stays after somebody closed the form. Without them there is no tab. */
+  teaser?: string;
 };
-export type FormTrigger = { when: "delay" | "scroll" | "exit"; seconds: number; percent: number; pages: string; againAfterDays: number };
+export type FormGame = "wheel" | "scratch" | "gift";
+export type FormQuiz = {
+  questions: { /** The answer goes to the contact's field quiz_<key>. */ key: string; text: string; options: { label: string; /** Inboxmill's product ids. */ products?: string[] }[] }[];
+  /** Above the email field, and above the result. */
+  ask?: string;
+  result?: string;
+};
+/** Who sees a form: whatever is set must all be true. */
+export type FormWho = { visitor?: "new" | "returning"; device?: "phone" | "computer"; source?: string; cartMin?: number; cartMax?: number; countries?: string[] };
+export type FormTrigger = { when: "delay" | "scroll" | "exit"; seconds: number; percent: number; pages: string; againAfterDays: number; who?: FormWho };
 
 /** A signup form shown on the shop's website by the script. */
 export const forms = pgTable("forms", {

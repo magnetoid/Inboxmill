@@ -9,8 +9,9 @@ import type { Block, BlockStyle } from "@/lib/email/blocks";
 import type { Theme, ThemePatch } from "@/lib/email/theme";
 import { findProductsAction } from "../../actions";
 import type { TrackBlock } from "./canvas";
-import { CountdownFields, CouponBlockFields, OnlyFields, PostsFields, ReviewsFields } from "./block-fields";
+import { CountdownFields, CouponBlockFields, OnlyFields, PageFormFields, PostsFields, ReviewsFields, SurveyFields } from "./block-fields";
 import { blockMeta, putIn, SOURCES } from "./blank";
+import { usePageForms } from "./page-context";
 import type { Filter } from "@/lib/contacts/filter-types";
 import { useT } from "@/components/i18n";
 
@@ -39,18 +40,19 @@ export function ColorField({ name, value, fallback, onChange }: { name: string; 
 /** What can be set on the chosen block. */
 export function Inspector({ b, theme, onChange, trackBlock, savedFilters, saved }: { b: Block; theme: Theme; onChange: (b: Block) => void; trackBlock: TrackBlock; savedFilters: { id: string; name: string; filter: Filter }[]; /** The part about saved blocks. */ saved?: React.ReactNode }) {
   const t = useT();
+  const page = !!usePageForms();
   const [picking, setPicking] = useState<"media" | "product" | null>(null);
   const style = (patch: Partial<BlockStyle>) => {
     const next = Object.fromEntries(Object.entries({ ...b.style, ...patch }).filter(([, v]) => v !== undefined && v !== ""));
     onChange({ ...b, style: Object.keys(next).length ? next : undefined } as Block);
   };
-  const aligned = b.type !== "divider" && b.type !== "spacer" && b.type !== "columns" && b.type !== "html";
+  const aligned = b.type !== "divider" && b.type !== "spacer" && b.type !== "columns" && b.type !== "html" && b.type !== "form";
   const alignment = b.type === "heading" ? b.align : (b.style?.align ?? (b.type === "text" ? "left" : "center"));
 
   return (
     <section aria-label={t("{block} settings", { block: t(blockMeta[b.type][0]) })} className="space-y-3">
       <h2 className="font-display text-base font-semibold">{t(blockMeta[b.type][0])}</h2>
-      {(b.type === "heading" || b.type === "text") && <p className="text-xs text-muted">{t("Click it in the email and write.")}</p>}
+      {(b.type === "heading" || b.type === "text") && <p className="text-xs text-muted">{page ? t("Click it in the page and write.") : t("Click it in the email and write.")}</p>}
 
       {b.type === "image" && (
         <>
@@ -167,6 +169,8 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters, saved 
         </>
       )}
       {b.type === "reviews" && <ReviewsFields b={b} onChange={onChange} />}
+      {b.type === "survey" && <SurveyFields b={b} onChange={onChange} />}
+      {b.type === "form" && <PageFormFields b={b} onChange={onChange} />}
       {b.type === "posts" && <PostsFields b={b} onChange={onChange} />}
       {b.type === "social" && (
         <>
@@ -238,7 +242,7 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters, saved 
           </select>
         </label>
       )}
-      {b.type !== "image" && b.type !== "spacer" && b.type !== "columns" && b.type !== "html" && b.type !== "social" && <ColorField name={b.type === "divider" ? t("Line colour") : t("Text colour")} value={b.style?.color} fallback={b.type === "button" ? "#ffffff" : b.type === "divider" ? "#e2e7ee" : theme.ink} onChange={(color) => style({ color })} />}
+      {b.type !== "image" && b.type !== "spacer" && b.type !== "columns" && b.type !== "html" && b.type !== "social" && b.type !== "form" && <ColorField name={b.type === "divider" ? t("Line colour") : t("Text colour")} value={b.style?.color} fallback={b.type === "button" ? "#ffffff" : b.type === "divider" ? "#e2e7ee" : theme.ink} onChange={(color) => style({ color })} />}
       {b.type !== "spacer" && <ColorField name={b.type === "button" ? t("Button colour") : t("Background")} value={b.style?.background} fallback={b.type === "button" ? theme.accent : theme.surface} onChange={(background) => style({ background })} />}
       {b.type !== "spacer" && b.type !== "divider" && (
         <label className={label}>
@@ -252,7 +256,7 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters, saved 
         </label>
       )}
 
-      <ShowTo b={b} savedFilters={savedFilters} onChange={onChange} />
+      {!page && <ShowTo b={b} savedFilters={savedFilters} onChange={onChange} />}
       {saved}
 
       {picking === "media" && b.type === "image" && (

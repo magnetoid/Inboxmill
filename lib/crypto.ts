@@ -18,10 +18,10 @@ export function decryptSecret(stored: string): string {
   return Buffer.concat([d.update(data), d.final()]).toString("utf8");
 }
 
-/** f: the second step of a signup form (s is the contact), o: open, c: click, u: unsubscribe, s: confirm a website signup (s is the contact), v: name a website visitor (s is the contact), d: a countdown picture (s is when it ends, l how it looks), r: the page for reviewing an order (s is the order, l the contact), a: the customer page, from an email (s is the contact, l when it was made), h: who is signed in on the customer page, only ever in its cookie (s is the contact, l how and when). */
-export type TokenPayload = { k: "o" | "c" | "u" | "s" | "v" | "f" | "d" | "r" | "a" | "h"; s: string; l?: string };
+/** f: the second step of a signup form (s is the contact), o: open, c: click, u: unsubscribe, s: confirm a website signup (s is the contact), v: name a website visitor (s is the contact), d: a countdown picture (s is when it ends, l how it looks), q: an answer to a question in an email (s is the email, l the block and which answer), r: the page for reviewing an order (s is the order, l the contact), a: the customer page, from an email (s is the contact, l when it was made), h: who is signed in on the customer page, only ever in its cookie (s is the contact, l how and when). */
+export type TokenPayload = { k: "o" | "c" | "u" | "s" | "v" | "f" | "d" | "q" | "r" | "a" | "h"; s: string; l?: string };
 
-const KINDS: unknown[] = ["o", "c", "u", "s", "v", "f", "d", "r", "a", "h"] satisfies TokenPayload["k"][];
+const KINDS: unknown[] = ["o", "c", "u", "s", "v", "f", "d", "q", "r", "a", "h"] satisfies TokenPayload["k"][];
 
 /** A hash only this app can make, for keeping something short and secret, such as a code of six digits. */
 export const keyedHash = (purpose: string, text: string) => createHmac("sha256", key(`hash:${purpose}`)).update(text).digest("base64url");
