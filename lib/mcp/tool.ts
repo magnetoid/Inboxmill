@@ -66,5 +66,6 @@ export function register(server: McpServer, key: AgentKey, def: ToolDef): void {
 }
 
 export const idArg = (what: string) => z.uuid().describe(`The ${what}'s id.`);
+export const daysArg = z.number().int().min(1).max(365).optional().describe("How many days back, with today. Default 30.");
 export const pageArg = z.number().int().min(1).max(10_000).optional().describe("Page number, starting at 1. 50 per page.");
 export const PAGE_SIZE = 50;

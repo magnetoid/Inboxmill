@@ -14,9 +14,9 @@ const EMAIL = sql`join campaigns ec on ec.id = s.campaign_id and ec.channel = 'e
 const clamp = (n: number) => Math.max(1, Math.min(366, Math.floor(n)));
 const today = sql`(now() at time zone 'utc')::date`;
 /** The start of the day `back` days before today, UTC, as a timestamp. */
-const dayStart = (back: number) => sql`((${today} - ${back}::int)::timestamp at time zone 'utc')`;
+export const dayStart = (back: number) => sql`((${today} - ${back}::int)::timestamp at time zone 'utc')`;
 
-async function paidIn() {
+export async function paidIn() {
   const shop = await getShop();
   const currency = shop?.currency ?? "EUR";
   const paid = sql`o.status in (${sql.join(COUNTED.map((s) => sql`${s}`), sql`, `)}) and o.currency = ${currency}`;

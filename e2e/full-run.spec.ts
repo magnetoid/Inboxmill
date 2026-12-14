@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -2543,5 +2544,94 @@ test("the owner starts a form from a design, makes a landing page with a quiz, a
   } finally {
     await sql.end();
     shop.close();
+  }
+});
+
+test("the owner arranges the reports, sees what sells and what a customer is worth, downloads a table and gets the week by email", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  const sql = new Db({ connectionString: E2E.env.DATABASE_URL });
+  await sql.connect();
+  try {
+    // A year of a small tea shop
+    await sql.query("insert into shops (url, consumer_key, secret, currency) select 'http://127.0.0.1:9', 'ck', 'x', 'EUR' where not exists (select 1 from shops)");
+    const currency = (await sql.query("select currency from shops limit 1")).rows[0].currency;
+    const names = ["Sencha Yabukita", "Clay teapot", "Genmaicha", "Travel mug"];
+    const cents = [1800, 6400, 1500, 2900];
+    for (const [i, name] of names.entries()) await sql.query("insert into products (external_id, name) values ($1, $2) on conflict do nothing", [`rep-${i}`, name]);
+    await sql.query("insert into product_pairs (product, other, people) values ('rep-0', 'rep-1', 14), ('rep-0', 'rep-2', 9), ('rep-1', 'rep-3', 4) on conflict do nothing");
+    let n = 0;
+    for (let who = 0; who < 60; who++) {
+      const first = who % 4;
+      for (let k = 0; k <= who % 3; k++) {
+        const what = k ? (first + k) % 4 : first;
+        const items = [{ productId: `rep-${what}`, name: names[what], quantity: 1, totalCents: cents[what] }];
+        n++;
+        await sql.query("insert into orders (external_id, number, email, status, total_cents, currency, placed_at, items) values ($1, $1, $2, 'completed', $3, $4, now() - make_interval(days => $5), $6)", [`rep-${n}`, `buyer${who}@tea.example`, cents[what], currency, Math.max(0, 350 - who * 6 - k * 25), JSON.stringify(items)]);
+      }
+    }
+
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+    await page.goto("/reports");
+    const card = (name: string) => page.getByRole("region", { name, exact: true }).first();
+    await expect(card("Where sales come from").getByText("Not from an email", { exact: true })).toBeVisible();
+    await expect(card("What sells").getByRole("row", { name: /Sencha Yabukita/ })).toBeVisible();
+    await expect(card("What a customer is worth").getByRole("row", { name: /^Q\d 20\d\d/ }).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Bought by the same people" })).toHaveCount(0);
+    if (shots) await page.screenshot({ path: `${shots}/a10-reports.png`, fullPage: true });
+
+    // Two cards more, one fewer, and the pairs on top
+    await page.getByRole("button", { name: "Arrange" }).click();
+    const arrange = page.getByRole("dialog", { name: "Arrange your reports" });
+    await arrange.getByRole("checkbox", { name: /^Bought by the same people/ }).check();
+    await arrange.getByRole("checkbox", { name: /^What a first purchase leads to/ }).check();
+    await arrange.getByRole("checkbox", { name: /^Other channels/ }).uncheck();
+    const up = arrange.getByRole("button", { name: "Move up: Bought by the same people" });
+    while (await up.isEnabled()) await up.click();
+    if (shots) await page.screenshot({ path: `${shots}/a10-arrange.png` });
+    await arrange.getByRole("button", { name: "Save" }).click();
+    await expect(arrange).toHaveCount(0);
+    await expect(card("Bought by the same people").getByText("Sencha Yabukita and Clay teapot")).toBeVisible();
+    await page.reload();
+    await expect(card("What a first purchase leads to").getByRole("row", { name: /Clay teapot/ })).toBeVisible();
+    await expect(page.locator("main h2").first()).toHaveText("Bought by the same people");
+    await expect(page.getByRole("heading", { name: "Other channels" })).toHaveCount(0);
+    if (shots) await page.screenshot({ path: `${shots}/a10-arranged.png`, fullPage: true });
+    if (shots) for (const [file, name] of [["products", "What sells"], ["value", "What a customer is worth"], ["first", "What a first purchase leads to"], ["flows", "Sales by flow"]]) await card(name).screenshot({ path: `${shots}/a10-${file}.png` });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    if (shots) await page.screenshot({ path: `${shots}/a10-phone.png`, fullPage: true });
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // A table as a file
+    const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download “What sells” as CSV" }).click()]);
+    expect(file.suggestedFilename()).toMatch(/^products-\d{4}-\d\d-\d\d\.csv$/);
+    const text = readFileSync((await file.path())!, "utf8");
+    expect(text).toMatch(/^product_id,product,pieces,/);
+    expect(text).not.toContain("@tea.example");
+
+    // The week by email: now to the one who asks, and every Monday to whoever is chosen
+    await page.getByRole("button", { name: "Weekly email" }).click();
+    const weekly = page.getByRole("dialog", { name: "Weekly email" });
+    const before = smtp.messages.length;
+    await weekly.getByRole("button", { name: "Send me last week’s now" }).click();
+    await expect(weekly.getByText(`Sent to ${OWNER.email}.`)).toBeVisible({ timeout: 20_000 });
+    const mail = smtp.messages.slice(before).find((x) => x.to === OWNER.email && x.subject.startsWith("Last week: "))!;
+    expect(mail.html).toContain("The week before");
+    await weekly.getByRole("checkbox", { name: new RegExp(OWNER.email) }).check();
+    if (shots) await page.screenshot({ path: `${shots}/a10-weekly.png` });
+    await weekly.getByRole("button", { name: "Save" }).click();
+    await expect(weekly).toHaveCount(0);
+    await page.getByRole("button", { name: "Weekly email" }).click();
+    await expect(weekly.getByRole("checkbox", { name: new RegExp(OWNER.email) })).toBeChecked();
+    if (shots) {
+      await page.setContent(mail.html);
+      await page.screenshot({ path: `${shots}/a10-weekly-mail.png`, fullPage: true });
+    }
+  } finally {
+    await sql.end();
   }
 });
