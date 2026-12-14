@@ -1293,7 +1293,7 @@ test("a visitor wins on the wheel of a two-step form, and the owner tests a seco
   await page.getByLabel("Heading", { exact: true }).fill("Spin for a treat");
   await page.getByLabel("Also ask for the first name").check();
   await page.getByLabel(/^Ask for the email first/).check();
-  await page.getByLabel(/^Let people spin a wheel/).check();
+  await page.getByLabel(/^Let people win something/).check();
   // One prize takes it all, so the test knows what comes out
   await page.getByLabel("Code of prize 1").fill("TEA10");
   await page.getByLabel("Weight of prize 2").fill("0");
@@ -2336,6 +2336,188 @@ test("a customer keeps a wish list in the shop and opens their own page with a l
     expect((await known.cookies()).filter((c) => c.name === "im_hub")).toEqual([]);
     if (shots) await customer.screenshot({ path: `${shots}/a9-signin.png`, fullPage: true });
     await known.close();
+  } finally {
+    await sql.end();
+    shop.close();
+  }
+});
+
+test("the owner starts a form from a design, makes a landing page with a quiz, and a customer answers an email's question", async ({ page, browser }) => {
+  const shots = process.env.E2E_SHOTS;
+  test.setTimeout(6 * 60_000);
+  const shop = createServer((req, res) => {
+    res.setHeader("content-type", "text/html; charset=utf-8");
+    res.end(
+      `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sencha</title><script type="application/ld+json">${JSON.stringify({ "@type": "Product", sku: "tea-1", name: "Sencha", offers: { "@type": "Offer", price: "12.50" } })}</script></head>` +
+        `<body style="font-family:Georgia,serif;margin:24px"><h1>Sencha</h1><div id="picks" data-inboxmill-picks="for_you" data-max="3"></div><div id="seen" data-inboxmill-picks="viewed"></div><div id="new" data-inboxmill-picks="newest" data-title="Just in"></div><script async src="${E2E.env.APP_URL}/s.js"></script></body></html>`,
+    );
+  });
+  await new Promise<void>((r) => shop.listen(0, "127.0.0.1", r));
+  const host = `127.0.0.1:${(shop.address() as AddressInfo).port}`;
+  Object.assign(process.env, E2E.env);
+  const sql = new Db({ connectionString: E2E.env.DATABASE_URL });
+  await sql.connect();
+  await sql.query("insert into sites (host) values ($1) on conflict do nothing", [host]);
+  // Forms of the tests before would stand in the way of this one.
+  await sql.query("update forms set status = 'paused' where kind <> 'embedded'");
+  const phone = { viewport: { width: 390, height: 844 } };
+  const problems: string[] = [];
+  const listen = (p: Page) => {
+    p.on("pageerror", (e) => problems.push(e.message));
+    p.on("console", (m) => /Content Security Policy/i.test(m.text()) && problems.push(m.text()));
+  };
+  try {
+    await page.goto("/sign-in");
+    await page.getByLabel("Email").fill(OWNER.email);
+    await page.getByLabel("Password").fill(OWNER.password);
+    await page.locator("form button").last().click();
+    await page.waitForURL((u) => u.pathname === "/");
+
+    // A ready design, shown on phones only
+    await page.goto("/forms");
+    await page.getByRole("button", { name: "New form" }).click();
+    const create = page.getByRole("dialog", { name: "New form" });
+    await create.getByPlaceholder("Welcome popup").fill("Presents");
+    await create.getByRole("radio", { name: /^Gift boxes/ }).check({ force: true });
+    await expect(create.getByText("Kind", { exact: true })).toHaveCount(0);
+    if (shots) await page.screenshot({ path: `${shots}/a7-gallery.png` });
+    await create.getByRole("button", { name: "Create and edit" }).click();
+    await page.waitForURL(/\/forms\/[0-9a-f-]{36}$/);
+    await expect(page.getByLabel("Heading", { exact: true })).toHaveValue("Pick a present");
+    await page.getByLabel("Seconds", { exact: true }).fill("1");
+    await page.getByLabel("Device").selectOption("phone");
+    await page.getByLabel("Code of prize 1").fill("GIFT10");
+    await page.getByLabel("Weight of prize 2").fill("0");
+    await page.getByLabel("Weight of prize 3").fill("0");
+    await page.getByLabel(/^Confirm by email/).uncheck();
+    await expect(page.frameLocator('iframe[title="Form preview"]').getByRole("heading", { name: "Pick a present" })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a7-form-editor.png`, fullPage: true });
+    await page.getByRole("button", { name: "Go live" }).click();
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+
+    // On a computer: no popup, but products
+    const desk = await browser.newContext();
+    const visitor = await desk.newPage();
+    listen(visitor);
+    await expect(async () => {
+      await visitor.goto(`http://${host}/`);
+      await expect(visitor.locator("#picks").getByRole("heading", { name: "Picked for you" })).toBeVisible({ timeout: 4000 });
+    }).toPass({ timeout: 60_000 });
+    await expect(visitor.locator("#picks").getByRole("link").first()).toBeVisible();
+    await expect(visitor.locator("#seen > *")).toHaveCount(0);
+    await visitor.waitForTimeout(2500);
+    await expect(visitor.getByRole("heading", { name: "Pick a present" })).toHaveCount(0);
+    if (shots) await visitor.screenshot({ path: `${shots}/a7-picks.png`, fullPage: true });
+    await desk.close();
+
+    // On a phone: closed, the tab stays; opened again, a box holds the prize
+    const pocket = await browser.newContext(phone);
+    const passer = await pocket.newPage();
+    listen(passer);
+    await passer.goto(`http://${host}/`);
+    const present = passer.getByRole("heading", { name: "Pick a present" });
+    await expect(present).toBeVisible({ timeout: 15_000 });
+    if (shots) await passer.screenshot({ path: `${shots}/a7-gift.png` });
+    await passer.getByRole("button", { name: "Close" }).click();
+    await expect(present).toHaveCount(0);
+    const tab = passer.getByRole("button", { name: "A present for you" });
+    await expect(tab).toBeVisible();
+    if (shots) await passer.screenshot({ path: `${shots}/a7-tab.png` });
+    await tab.click();
+    await expect(present).toBeVisible();
+    await passer.getByPlaceholder("Email address").fill("boxes@example.com");
+    await passer.getByRole("button", { name: "Show me the boxes" }).click();
+    await passer.getByRole("button", { name: "Box 2" }).click({ timeout: 15_000 });
+    await expect(passer.getByText("You won: 10% off")).toBeVisible();
+    await expect(passer.getByText("GIFT10", { exact: true })).toBeVisible();
+    if (shots) await passer.screenshot({ path: `${shots}/a7-gift-won.png` });
+    await pocket.close();
+
+    // A landing page with a form of its own, which asks a question first
+    await page.goto("/forms");
+    await page.getByRole("button", { name: "New page" }).click();
+    const fresh = page.getByRole("dialog", { name: "New landing page" });
+    await fresh.getByLabel("Name").fill("Which tea?");
+    await fresh.getByRole("button", { name: "Create and edit" }).click();
+    await page.waitForURL(/\/forms\/pages\/[0-9a-f-]{36}$/);
+    const editorUrl = page.url();
+    await page.getByRole("button", { name: "Put live" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Put the form on this page live first." })).toBeVisible();
+    await page.getByText("Before the page can go live, put its form live:").getByRole("link", { name: "Which tea?" }).click();
+    await page.waitForURL(/\/forms\/[0-9a-f-]{36}$/);
+    await page.getByLabel(/^Ask a few questions first/).check();
+    await page.getByLabel(/^Confirm by email/).uncheck();
+    if (shots) await page.screenshot({ path: `${shots}/a7-quiz-editor.png`, fullPage: true });
+    await page.getByRole("button", { name: "Go live" }).click();
+    await expect(page.getByText("Live", { exact: true })).toBeVisible();
+
+    await page.goto(editorUrl);
+    await page.getByLabel("Title").fill("Find your tea");
+    await page.getByLabel("Description").fill("Two clicks to the tea that suits you.");
+    await expect(page.getByText("Not saved yet")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a7-page-editor.png`, fullPage: true });
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.frameLocator('iframe[title="Page preview"]').getByRole("button", { name: "A present", exact: true })).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a7-page-preview.png`, fullPage: true });
+    await page.getByRole("button", { name: "Put live" }).click();
+    const link = page.getByRole("link", { name: "Open the page" });
+    await expect(link).toBeVisible();
+    const address = (await link.getAttribute("href"))!;
+    expect(address).toMatch(/\/p\/which-tea$/);
+
+    const walk = await browser.newContext(phone);
+    const guest = await walk.newPage();
+    listen(guest);
+    await guest.goto(address);
+    await expect(guest).toHaveTitle("Find your tea");
+    await expect(guest.getByText("What are you looking for?")).toBeVisible();
+    if (shots) await guest.screenshot({ path: `${shots}/a7-page.png`, fullPage: true });
+    await guest.getByRole("button", { name: "A present", exact: true }).click();
+    await guest.getByPlaceholder("Email address").fill("quiz@example.com");
+    await guest.getByRole("button", { name: "Subscribe" }).click();
+    await expect(guest.getByRole("link", { name: /Sencha|Teapot/ }).first()).toBeVisible({ timeout: 15_000 });
+    if (shots) await guest.screenshot({ path: `${shots}/a7-quiz-result.png`, fullPage: true });
+    expect((await walk.cookies()).filter((c) => c.name === "im_v")).toEqual([]);
+    expect((await sql.query("select fields ->> 'quiz_taste' as taste from contacts where email = 'quiz@example.com'")).rows).toEqual([{ taste: "A present" }]);
+    await page.goto("/forms");
+    const row = page.getByRole("row").filter({ hasText: "/p/which-tea" });
+    await expect(row).toContainText("100");
+    if (shots) await page.screenshot({ path: `${shots}/a7-forms.png`, fullPage: true });
+
+    // A question in an email that went out: one click answers it
+    const [sent] = (await sql.query("select s.id, s.campaign_id from sends s join contacts c on c.id = s.contact_id join campaigns k on k.id = s.campaign_id where c.email = 'visitor@example.com' and k.flow_id is null and k.ab_test is null and s.variant is null limit 1")).rows as { id: string; campaign_id: string }[];
+    await sql.query("update campaigns set blocks = blocks || $2::jsonb where id = $1", [sent.campaign_id, JSON.stringify([{ id: "ask1", type: "survey", kind: "nps", question: "Would you recommend us?" }])]);
+    const answer = await walk.newPage();
+    listen(answer);
+    const asked = (n: number) => `/q/${signToken({ k: "q", s: sent.id, l: `ask1.${n}` })}`;
+    // A mail scanner that only opens the address has answered nothing
+    expect((await page.request.get(asked(3))).ok()).toBe(true);
+    expect((await sql.query("select 1 from survey_answers")).rows).toEqual([]);
+    await answer.goto(asked(9));
+    await expect(answer.getByText("Thank you, we have your answer.")).toBeVisible();
+    await answer.getByLabel("Would you like to add something?").fill("Fast and friendly.");
+    if (shots) await answer.screenshot({ path: `${shots}/a7-answer.png`, fullPage: true });
+    await answer.getByRole("button", { name: "Send" }).click();
+    await expect(answer.getByText("Thank you. We read every word.")).toBeVisible();
+    await page.goto(`/campaigns/${sent.campaign_id}`);
+    await expect(page.getByText("Would you recommend us?")).toBeVisible();
+    await expect(page.getByText("Fast and friendly.")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a7-report.png`, fullPage: true });
+
+    // The same question in the editor of a new email
+    await page.goto("/campaigns");
+    await page.getByRole("button", { name: "New campaign" }).first().click();
+    await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill("One question");
+    await page.getByRole("button", { name: "Create and edit" }).click();
+    await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+    await page.getByRole("button", { name: "Next: design" }).click();
+    const add = page.getByText("Add a block").locator("..");
+    await expect(add.getByRole("button", { name: "Signup form", exact: true })).toHaveCount(0);
+    await add.getByRole("button", { name: "Question", exact: true }).click();
+    await expect(page.getByLabel("The question")).toBeVisible();
+    if (shots) await page.screenshot({ path: `${shots}/a7-survey-editor.png`, fullPage: true });
+    await walk.close();
+    expect(problems).toEqual([]);
   } finally {
     await sql.end();
     shop.close();

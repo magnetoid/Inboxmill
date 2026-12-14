@@ -6,6 +6,8 @@ import { makeReadyFlow, READY_FLOWS } from "@/lib/flows/library";
 import { listGaps } from "@/lib/shop/refill";
 import { describeTrigger, type Step, type Trigger } from "@/lib/flows/types";
 import { describeFilter, emptyFilter } from "@/lib/contacts/filter-types";
+import type { FormTrigger, FormWho } from "@/db/schema";
+import { FORM_DESIGNS } from "@/lib/site/form-designs";
 import { createForm, FORM_KINDS, getForm, listForms, setFormStatus, updateForm, type Form } from "@/lib/site/forms";
 import { getActiveProviderRow } from "@/lib/providers";
 import { getTextSettings, quietZone, setQuietZone } from "@/lib/channels/settings";
@@ -135,7 +137,9 @@ function stepOut(s: Step): Record<string, unknown> {
   }
 }
 
-const formOut = (f: Form) => ({ id: f.id, name: f.name, kind: f.kind, status: f.status, heading: f.content.heading, text: f.content.text, button: f.content.button, success: f.content.success, ask_first_name: f.content.askFirstName, ask_phone: !!f.content.askPhone, phone_note: f.content.phoneNote ?? null, phone_channels: f.content.phoneChannels ?? [], tags: f.tags, confirm_by_email: f.confirm });
+const whenOut = (t: FormTrigger) => ({ shows: t.when, seconds: t.seconds, percent: t.percent, pages: t.pages, again_after_days: t.againAfterDays });
+const whoOut = (w?: FormWho) => (w ? { visitor: w.visitor, device: w.device, source: w.source, cart_min: w.cartMin, cart_max: w.cartMax, countries: w.countries } : null);
+const formOut = (f: Form) => ({ id: f.id, name: f.name, kind: f.kind, status: f.status, heading: f.content.heading, text: f.content.text, button: f.content.button, success: f.content.success, ask_first_name: f.content.askFirstName, ask_phone: !!f.content.askPhone, phone_note: f.content.phoneNote ?? null, phone_channels: f.content.phoneChannels ?? [], teaser: f.content.teaser ?? null, game: f.content.wheel ? (f.content.wheel.game ?? "wheel") : null, quiz: !!f.content.quiz, when: whenOut(f.trigger), who: whoOut(f.trigger.who), tags: f.tags, confirm_by_email: f.confirm });
 
 /** Runs a service call and turns what it throws into words an agent can act on. */
 async function plain<T>(fn: () => Promise<T>): Promise<T> {
@@ -256,16 +260,19 @@ export const buildTools = [
   tool({
     name: "create_form",
     title: "Create a signup form",
-    description: `Makes a new signup form as a draft with starter texts. Kind "stock" stands on product pages and shows only while the product is sold out; pair it with a back_in_stock flow. Change it with update_form. ${OWNER_TURNS_ON}`,
+    description: `Makes a new signup form as a draft with starter texts. Kind "stock" stands on product pages and shows only while the product is sold out; pair it with a back_in_stock flow. Or give a ready design, which brings its kind, words, colours and when it shows: ${FORM_DESIGNS.map((d) => `${d.id} (${d.about})`).join(" ")} Change it with update_form. ${OWNER_TURNS_ON}`,
     access: "prepare",
-    input: { name: z.string().trim().min(1).max(120), kind: z.enum(FORM_KINDS) },
-    summary: (a) => `"${a.name}" (${a.kind})`,
-    run: async (a) => formOut(await plain(() => createForm({ name: a.name, kind: a.kind }))),
+    input: { name: z.string().trim().min(1).max(120), kind: z.enum(FORM_KINDS).optional().describe("Needed without a design."), design: z.enum(FORM_DESIGNS.map((d) => d.id) as [string, ...string[]]).optional() },
+    summary: (a) => `"${a.name}" (${a.design ?? a.kind})`,
+    async run(a) {
+      if (!a.kind && !a.design) throw new ToolError("Say which kind of form to make, or which design to start from.");
+      return formOut(await plain(() => createForm({ name: a.name, kind: a.kind, design: a.design })));
+    },
   }),
   tool({
     name: "update_form",
     title: "Change a signup form that is not live",
-    description: "Changes the texts, the tags new people get, and whether they must confirm by email. A prize wheel and an A/B test are the owner's to set up; with a test, this changes version A. Only what you pass is changed. A form that is live on the site must be paused first.",
+    description: "Changes the texts, when it shows and to whom, the tags new people get, and whether they must confirm by email. Prizes, quizzes and an A/B test are the owner's to set up; with a test, this changes version A. Only what you pass is changed. A form that is live on the site must be paused first.",
     access: "prepare",
     input: {
       id: idArg("form"),
@@ -279,6 +286,18 @@ export const buildTools = [
       phone_note: z.string().trim().max(300).optional().describe("The words people agree to by giving their number. Shown under the field; the owner answers for them."),
       phone_channels: z.array(z.enum(["sms", "whatsapp"])).max(2).optional(),
       two_steps: z.boolean().optional().describe("Ask for the email first, and for the name and phone on a second step."),
+      teaser: z.string().trim().max(40).optional().describe("Words on a small tab that stays after somebody closed a popup or slide-in. Empty for no tab."),
+      when: z
+        .object({ shows: z.enum(["delay", "scroll", "exit"]), seconds: z.number().int().min(0).max(600), percent: z.number().int().min(1).max(100), pages: z.string().trim().max(200).describe("Only on pages whose address contains this; * matches anything. Empty for every page."), again_after_days: z.number().int().min(0).max(365) })
+        .partial()
+        .optional()
+        .describe("When a popup, slide-in or bar shows: after some seconds, after scrolling down some percent, or when the visitor is about to leave."),
+      who: z
+        .object({ visitor: z.enum(["new", "returning"]), device: z.enum(["phone", "computer"]), source: z.string().trim().max(100).describe("The utm_source they came with."), cart_min: z.number().min(0), cart_max: z.number().min(0), countries: z.array(z.string()).max(60).describe("Two-letter codes, such as DE.") })
+        .partial()
+        .nullable()
+        .optional()
+        .describe("Who sees it; everything given must be true. Replaces what was set before. null for everyone."),
       tags: z.array(z.string().trim().min(1).max(50)).max(20).optional(),
       confirm: z.boolean().optional().describe("true: new people must click a link in an email before they are subscribed."),
     },
@@ -287,10 +306,13 @@ export const buildTools = [
       const f = await getForm(a.id);
       if (!f) throw new ToolError(NO_FORM);
       if (f.status === "live") throw new ToolError(FORM_LIVE);
-      const texts = { heading: a.heading, text: a.text, button: a.button, success: a.success, askFirstName: a.ask_first_name, askPhone: a.ask_phone, phoneNote: a.phone_note, phoneChannels: a.phone_channels, steps: a.two_steps };
+      const texts = { heading: a.heading, text: a.text, button: a.button, success: a.success, askFirstName: a.ask_first_name, askPhone: a.ask_phone, phoneNote: a.phone_note, phoneChannels: a.phone_channels, steps: a.two_steps, teaser: a.teaser };
       const changed = Object.fromEntries(Object.entries(texts).filter(([, v]) => v !== undefined));
       const content = Object.keys(changed).length ? { ...f.content, ...changed } : undefined;
-      return formOut(await plain(() => updateForm(a.id, { name: a.name, content, tags: a.tags?.map((t) => t.toLowerCase()), confirm: a.confirm })));
+      const time = { when: a.when?.shows, seconds: a.when?.seconds, percent: a.when?.percent, pages: a.when?.pages, againAfterDays: a.when?.again_after_days };
+      const who = a.who === undefined ? f.trigger.who : a.who ? { visitor: a.who.visitor, device: a.who.device, source: a.who.source, cartMin: a.who.cart_min, cartMax: a.who.cart_max, countries: a.who.countries } : undefined;
+      const trigger = a.when || a.who !== undefined ? { ...f.trigger, ...Object.fromEntries(Object.entries(time).filter(([, v]) => v !== undefined)), who } : undefined;
+      return formOut(await plain(() => updateForm(a.id, { name: a.name, content, trigger, tags: a.tags?.map((t) => t.toLowerCase()), confirm: a.confirm })));
     },
   }),
   tool({

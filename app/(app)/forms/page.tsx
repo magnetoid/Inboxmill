@@ -5,6 +5,8 @@ import { requireUser } from "@/lib/session";
 import { formStats, siteSeen } from "@/lib/site/events";
 import { listSites } from "@/lib/site/sites";
 import { listForms } from "@/lib/site/forms";
+import { listPages } from "@/lib/pages/service";
+import { NewPageButton } from "./pages/new-page";
 import { InstallButton, KIND_LABEL, NewFormButton } from "./forms-client";
 import { getShop } from "@/lib/shop/connection";
 import { formRevenue } from "@/lib/shop/stats";
@@ -22,7 +24,7 @@ export default async function Forms() {
   const t = await getT();
   const fmt = await getFormat();
   const int = (n: number) => fmt.number(n);
-  const [forms, stats, seen, sites] = await Promise.all([listForms(), formStats(), siteSeen(true), listSites()]);
+  const [forms, stats, seen, sites, pages] = await Promise.all([listForms(), formStats(), siteSeen(true), listSites(), listPages()]);
   const shop = await getShop();
   const earned = shop ? await formRevenue(forms.map((x) => x.id)) : null;
   return (
@@ -79,6 +81,46 @@ export default async function Forms() {
           <p className="border-t border-line px-5 py-3 text-xs text-muted">{t("“Shown” counts only visitors who agreed to cookies, so the real numbers are higher and the rate is approximate.")}</p>
         </Panel>
       )}
+      <section className="mt-10">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-semibold">{t("Landing pages")}</h2>
+            <p className="mt-1 max-w-[60ch] text-[13.5px] text-muted">{t("A page of its own for signing up, to link from an ad, a post or a QR code. Inboxmill hosts it, so it works without a shop.")}</p>
+          </div>
+          <NewPageButton forms={forms.filter((f) => f.kind === "embedded").map((f) => ({ id: f.id, name: f.name }))} />
+        </div>
+        {pages.length > 0 && (
+          <Panel flush>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[560px]">
+                <thead>
+                  <tr className="border-b border-line">
+                    <th className={th}>{t("Page")}</th>
+                    <th className={th}>{t("Status")}</th>
+                    <th className={`${th} text-right`}>{t("Opened")}</th>
+                    <th className={`${th} text-right`}>{t("Signups")}</th>
+                    <th className={`${th} text-right`}>{t("Signup rate")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {pages.map((p) => (
+                    <tr key={p.id} className="hover:bg-mist/50">
+                      <td className={td}>
+                        <Link href={`/forms/pages/${p.id}`} className="font-medium hover:text-blue">{p.name}</Link>
+                        <p className="text-xs text-muted">/p/{p.slug}</p>
+                      </td>
+                      <td className={td}><Badge tone={statusTone[p.status]}>{t(statusLabel[p.status])}</Badge></td>
+                      <td className={`${td} num text-right`}>{p.views ? int(p.views) : "–"}</td>
+                      <td className={`${td} num text-right`}>{p.signups ? int(p.signups) : "–"}</td>
+                      <td className={`${td} num text-right font-medium`}>{p.views ? fmt.percent(p.signups / p.views, 1) : "–"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Panel>
+        )}
+      </section>
     </>
   );
 }

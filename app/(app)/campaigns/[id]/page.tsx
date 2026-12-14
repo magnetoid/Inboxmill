@@ -25,6 +25,8 @@ import { usual } from "@/lib/campaigns/delivery";
 import { findingText, preflight } from "@/lib/campaigns/preflight";
 import { campaignStats, clicksBySide, funnel, linkStats, listRecipients, OUTCOMES, type Outcome } from "@/lib/campaigns/stats";
 import { MillStream } from "@/components/charts";
+import { SurveyPanels } from "@/components/survey-panel";
+import { surveyResults } from "@/lib/surveys/service";
 import { HoldoutPanel } from "@/components/holdout";
 import { campaignHoldout } from "@/lib/campaigns/holdout";
 import { heldOf } from "@/lib/campaigns/holdout-types";
@@ -278,6 +280,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
   const outcome = (OUTCOMES as readonly string[]).includes(sp.outcome ?? "") ? (sp.outcome as Outcome) : "all";
   const page = Math.max(1, Number(sp.page) || 1);
   const [s, linksClicked, recipients, earned, shop, ab, holdout] = await Promise.all([campaignStats(id), linkStats(id), listRecipients(id, outcome, page, PAGE), campaignRevenue([id]), getShop(), abResults(id), campaignHoldout(id)]);
+  const surveys = c.channel === "email" && c.mode === "blocks" ? await surveyResults(id) : [];
   const warmup = c.status === "sending" && !c.flowId && c.channel === "email" ? await warmupToday() : null;
   const live = c.status === "sending";
   // While a campaign goes out its numbers change by the second and say little.
@@ -382,6 +385,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
           )}
 
           {holdout && <HoldoutPanel r={holdout} what="campaign" className="mb-5" />}
+
+          <SurveyPanels results={surveys} className="mb-5" />
 
           {maps.map((map) => (
             <Panel key={map.title} title={t(map.title)} className="mb-5">

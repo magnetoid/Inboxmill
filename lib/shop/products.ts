@@ -1,4 +1,4 @@
-import { and, eq, ilike, sql } from "drizzle-orm";
+import { and, eq, ilike, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { products } from "@/db/schema";
 import { getShop } from "./connection";
@@ -10,6 +10,12 @@ export async function searchProducts(query: string) {
   const rows = await db.select().from(products).where(and(eq(products.status, "publish"), ilike(products.name, like))).orderBy(products.name).limit(30);
   const currency = (await getShop())?.currency ?? "EUR";
   return rows.map((p) => ({ id: p.id, name: p.name, price: p.priceCents === null ? "" : money(p.priceCents, currency), image: p.image, url: p.url }));
+}
+
+/** What chosen products are called, by their id. */
+export async function productNames(ids: string[]): Promise<Record<string, string>> {
+  const rows = ids.length ? await db.select({ id: products.id, name: products.name }).from(products).where(inArray(products.id, ids)) : [];
+  return Object.fromEntries(rows.map((r) => [r.id, r.name]));
 }
 
 /** The names of the shop's categories or collections. */

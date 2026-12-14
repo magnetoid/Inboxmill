@@ -4,6 +4,7 @@ export * from "./connections";
 export * from "./media";
 export * from "./reviews";
 export * from "./hub";
+export * from "./pages";
 export * from "./social";
 export * from "./social-inbox";
 export * from "./templates";

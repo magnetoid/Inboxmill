@@ -10,6 +10,7 @@ import { deleteMedia, getMediaList, mediaUrl } from "@/lib/media/service";
 import { COUNTED } from "@/lib/shop/link";
 import { baseUrl } from "@/lib/workspace/context";
 import { savePhoto } from "./photos";
+import { plainWords as words } from "@/lib/text";
 import { getReviewSettings } from "./settings";
 import { AUTHOR_MAX, PHOTOS, REPLY_MAX, TEXT_MAX, TITLE_MAX, type ReviewStatus } from "./types";
 
@@ -18,16 +19,6 @@ export type Review = typeof reviews.$inferSelect;
 type R = { ok: true } | { ok: false; error: string };
 const GONE = m("This review is gone.");
 const OUTDATED = m("The review was changed, so this answer may no longer fit.");
-
-/** Plain words: no control characters, and nothing that would become a personal field in an email. */
-const words = (s: unknown, most: number, lines = false): string =>
-  String(s ?? "")
-    .replace(/\r\n?/g, "\n")
-    .replace(lines ? /[\u0000-\u0009\u000b-\u001f\u007f‪-‮⁦-⁩]/g : /[\u0000-\u001f\u007f‪-‮⁦-⁩]/g, " ")
-    .replace(/\{(?=\{)/g, "{ ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
-    .slice(0, most);
 
 export type Item = { /** The shop's id. */ product: string; name: string; image: string | null; url: string | null; mine: Pick<Review, "rating" | "title" | "text" | "author" | "photos" | "status"> | null };
 export type Reviewable = { orderId: string; contactId: string; number: string; /** The name to offer: "Ana P." */ name: string; items: Item[] };

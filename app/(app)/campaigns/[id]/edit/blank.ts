@@ -1,5 +1,5 @@
 import { isPersonalLink } from "@/lib/email/merge";
-import { Code, Columns2, Heading, Image as ImageIcon, MessageSquareQuote, Minus, MoveVertical, RectangleHorizontal, Share2, Newspaper, ReceiptText, ShoppingBag, Sparkles, Star, TicketPercent, Timer, Type } from "lucide-react";
+import { ClipboardList, Code, Columns2, Heading, ListChecks, Image as ImageIcon, MessageSquareQuote, Minus, MoveVertical, RectangleHorizontal, Share2, Newspaper, ReceiptText, ShoppingBag, Sparkles, Star, TicketPercent, Timer, Type } from "lucide-react";
 import type { Block, Leaf, ProductSource } from "@/lib/email/blocks";
 import type { Template } from "@/lib/email/templates";
 import { m, type T } from "@/lib/i18n/translate";
@@ -21,6 +21,8 @@ export const blank: Record<Block["type"], (t: T) => Block> = {
   countdown: () => ({ id: newId(), type: "countdown", ends: "date", at: new Date(Math.ceil(Date.now() / 3600_000) * 3600_000 + 3 * 86_400_000).toISOString(), hours: 48 }),
   ask_review: () => ({ id: newId(), type: "ask_review", pictures: true }),
   reviews: () => ({ id: newId(), type: "reviews", reviews: [], pictures: true }),
+  survey: (t) => ({ id: newId(), type: "survey", question: t("How likely are you to recommend us to a friend?"), kind: "nps", options: [], field: "recommend" }),
+  form: () => ({ id: newId(), type: "form", form: "" }),
   posts: (t) => ({ id: newId(), type: "posts", feed: "", max: 3, pictures: true, label: t("Read more") }),
   social: () => ({ id: newId(), type: "social", links: [] }),
   divider: () => ({ id: newId(), type: "divider" }),
@@ -40,6 +42,8 @@ export const blockMeta: Record<Block["type"], [string, typeof Type]> = {
   countdown: [m("Countdown"), Timer],
   ask_review: [m("Ask for a review"), Star],
   reviews: [m("Reviews"), MessageSquareQuote],
+  survey: [m("Question"), ListChecks],
+  form: [m("Signup form"), ClipboardList],
   posts: [m("Blog posts"), Newspaper],
   social: [m("Social links"), Share2],
   divider: [m("Divider"), Minus],
@@ -73,6 +77,10 @@ export function missing(b: Block): string | null {
       return b.links.every((l) => isUrl(l.url)) ? null : m("Give every network a link that starts with https://.");
     case "reviews":
       return b.reviews.length ? null : m("Choose the reviews to show.");
+    case "survey":
+      return !b.question.trim() ? m("Write the question.") : b.kind === "choice" && b.options.length < 2 ? m("Each question needs at least two answers.") : b.kind === "choice" && b.options.some((o) => !o.trim()) ? m("Write every answer.") : null;
+    case "form":
+      return b.form ? null : m("Choose a form.");
     case "countdown":
       return b.ends === "date" && !b.at ? m("Choose when the countdown ends.") : null;
     case "posts":

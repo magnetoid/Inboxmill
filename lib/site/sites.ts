@@ -1,4 +1,4 @@
-import { currentWorkspace } from "@/lib/workspace/context";
+import { baseUrl, currentWorkspace } from "@/lib/workspace/context";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { sites } from "@/db/schema";
@@ -50,10 +50,11 @@ export async function removeSite(host: string): Promise<void> {
   cache.clear();
 }
 
-/** True if this address is on one of the owner's sites. */
+/** True if this address is on one of the owner's sites, or is a landing page of theirs here. */
 export async function isOwnSite(url: string): Promise<boolean> {
   try {
-    return (await listSites()).includes(new URL(url).host.toLowerCase());
+    const u = new URL(url);
+    return (await listSites()).includes(u.host.toLowerCase()) || (u.pathname.startsWith("/p/") && u.origin === new URL(await baseUrl()).origin);
   } catch {
     return false;
   }

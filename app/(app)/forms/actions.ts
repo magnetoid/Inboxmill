@@ -5,6 +5,8 @@ import { z } from "zod";
 import { requireUser } from "@/lib/session";
 import { addSite, listSites, removeSite } from "@/lib/site/sites";
 import { createForm, deleteForm, FORM_KINDS, getForm, setFormStatus, updateForm, type FormKind, type FormPatch } from "@/lib/site/forms";
+import { findDesign } from "@/lib/site/form-designs";
+import { searchProducts } from "@/lib/shop/products";
 import { getT } from "@/lib/i18n/server";
 import type { T } from "@/lib/i18n/translate";
 
@@ -14,12 +16,12 @@ const needFor = async (id: string) => requireUser(isId(id) && (await getForm(id)
 const msg = (t: T, e: unknown) => (e instanceof z.ZodError ? t(e.issues[0]?.message ?? "Check the form.") : e instanceof Error ? t(e.message) : t("Something went wrong."));
 const isId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id);
 
-export async function createFormAction(name: string, kind: string): Promise<{ id: string } | { error: string }> {
+export async function createFormAction(name: string, kind: string, design = ""): Promise<{ id: string } | { error: string }> {
   await requireUser("edit");
   const t = await getT();
   if (typeof name !== "string" || !name.trim()) return { error: t("Give the form a name.") };
-  if (!(FORM_KINDS as readonly string[]).includes(kind)) return { error: t("Choose what kind of form this is.") };
-  const f = await createForm({ name, kind: kind as FormKind });
+  if (design ? !findDesign(String(design)) : !(FORM_KINDS as readonly string[]).includes(kind)) return { error: t("Choose what kind of form this is.") };
+  const f = await createForm(design ? { name, design } : { name, kind: kind as FormKind });
   revalidatePath("/forms");
   return { id: f.id };
 }
@@ -54,6 +56,13 @@ export async function deleteFormAction(id: string): Promise<{ ok: true } | { err
   await deleteForm(id);
   revalidatePath("/forms");
   return { ok: true };
+}
+
+/** Products of the shop by a part of their name, to point a quiz answer at. */
+export async function findProductsAction(text: string): Promise<{ id: string; name: string }[]> {
+  await requireUser("view");
+  if (typeof text !== "string" || !text.trim()) return [];
+  return (await searchProducts(text.slice(0, 100))).slice(0, 8).map(({ id, name }) => ({ id, name }));
 }
 
 export async function addSiteAction(address: string): Promise<{ ok: true } | { error: string }> {

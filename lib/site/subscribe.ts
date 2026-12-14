@@ -1,10 +1,10 @@
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts, contactTags, formPrizes, stockAlerts, tags, visitors, type FormContent } from "@/db/schema";
+import { contacts, contactTags, formPrizes, stockAlerts, tags, visitors, type FormContent, type FormQuiz } from "@/db/schema";
 import type { FormSide } from "./form-content";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
-import { matchProduct } from "@/lib/shop/personal";
+import { matchProduct, productFinder } from "@/lib/shop/personal";
 import { signToken, verifyToken } from "@/lib/crypto";
 import { publicUrl } from "@/lib/workspace/context";
 import { escapeHtml } from "@/lib/email/merge";
@@ -16,6 +16,7 @@ import { getActiveProvider } from "@/lib/providers";
 import { emitContact } from "@/lib/events/emit";
 import { enqueue, JOBS } from "@/lib/queue";
 import { cleanProduct, identify, recordEvent, keepZone } from "./events";
+import { countSignup } from "@/lib/pages/service";
 import { enterFlows } from "@/lib/flows/enter";
 import { getForm } from "./forms";
 
@@ -92,13 +93,15 @@ export async function prunePending(days = 30): Promise<number> {
 }
 
 export type Prize = { index: number; label: string; code: string | null };
-export type SignupResult = { ok: true; prize?: Prize; ticket?: string } | { ok: false; error: string };
+/** What a quiz leads to. */
+export type Pick = { name: string; price: string; image: string | null; url: string };
+export type SignupResult = { ok: true; prize?: Prize; picks?: Pick[]; ticket?: string } | { ok: false; error: string };
 
 /**
  * A signup from a form on the shop's website. The answer is the same whoever the address belongs to,
  * so the form cannot be used to find out who is a contact.
  */
-export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string; phone?: string; /** The sold-out product of a back-in-stock form, as the page names it. */ product?: unknown; timeZone?: unknown; /** Which version of a form under an A/B test was filled in. */ side?: unknown }): Promise<SignupResult> {
+export async function subscribe(input: { formId: string; email: string; firstName?: string; visitorId?: string; url?: string; phone?: string; /** The sold-out product of a back-in-stock form, as the page names it. */ product?: unknown; timeZone?: unknown; /** Which version of a form under an A/B test was filled in. */ side?: unknown; /** Answers to a quiz: which option of each question, by its key. */ answers?: unknown }): Promise<SignupResult> {
   const email = normalizeEmail(input.email);
   if (!email) return failure(INVALID_EMAIL);
   const form = UUID.test(input.formId) ? await getForm(input.formId) : null;
@@ -142,6 +145,7 @@ export async function subscribe(input: { formId: string; email: string; firstNam
     }
   }
 
+  await countSignup(input.url);
   if (input.visitorId) {
     const tracked = await recordEvent({ visitorId: input.visitorId, kind: "form_submit", url: input.url ?? "", formId: form.id, variant: form.contentB ? side : undefined });
     // A visitor is joined to the contact only when the signup itself made or confirmed them, not for an address that merely exists.
@@ -149,9 +153,10 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   }
   await emitContact("form.submitted", contact.id, { form: { id: form.id, name: form.name }, new_contact: !before, must_confirm: form.confirm && (contact.status === "pending" || contact.status === "unsubscribed") });
   const prize = content.wheel ? await drawPrize(form.id, contact.id, content.wheel.prizes, theirs) : undefined;
+  const picks = content.quiz ? await quizResult(contact.id, content.quiz, input.answers, theirs) : undefined;
   // The ticket for the second step works only for whoever may change this contact. Others get one that looks the same and does nothing.
   const ticket = content.steps ? signToken({ k: "f", s: theirs ? contact.id : randomUUID(), l: `${form.id}.${Date.now().toString(36)}.${side}` }) : undefined;
-  return { ok: true, ...(prize ? { prize } : {}), ...(ticket ? { ticket } : {}) };
+  return { ok: true, ...(prize ? { prize } : {}), ...(picks ? { picks } : {}), ...(ticket ? { ticket } : {}) };
 }
 
 async function keepPhone(contactId: string, phone: string, content: FormContent): Promise<void> {
@@ -192,6 +197,29 @@ async function drawPrize(formId: string, contactId: string, prizes: NonNullable<
   if (theirs) await db.update(contacts).set({ fields: sql`${contacts.fields} || ${JSON.stringify({ wheel_prize: won.label, wheel_code: won.code ?? "" })}::jsonb` }).where(eq(contacts.id, contactId));
   // The owner may have changed the prizes since: the wheel then stops anywhere, and the words are what was won.
   return { index: Math.max(0, prizes.findIndex((p) => p.label === won.label && (p.code || null) === won.code)), label: won.label, code: won.code };
+}
+
+const MAX_PICKS = 3;
+/**
+ * Keeps the answers on the contact, under the rule for names: a stranger who types someone's address changes nothing.
+ * The result is the products the answers name most often; best sellers when they name none that can be bought.
+ */
+async function quizResult(contactId: string, quiz: FormQuiz, given: unknown, theirs: boolean): Promise<Pick[]> {
+  const said = given && typeof given === "object" ? (given as Record<string, unknown>) : {};
+  const fields: Record<string, string> = {};
+  const votes = new Map<string, number>();
+  for (const q of quiz.questions) {
+    const option = Object.hasOwn(said, q.key) && Number.isInteger(said[q.key]) ? q.options[said[q.key] as number] : undefined;
+    if (!option) continue;
+    fields[`quiz_${q.key}`] = option.label;
+    for (const p of option.products ?? []) votes.set(p, (votes.get(p) ?? 0) + 1);
+  }
+  if (theirs && Object.keys(fields).length) await db.update(contacts).set({ fields: sql`${contacts.fields} || ${JSON.stringify(fields)}::jsonb` }).where(eq(contacts.id, contactId));
+  const finder = productFinder(new Date(), (await customerT()).locale);
+  const order = [...votes].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const found = await finder.named(order);
+  const list = found.length ? found : await finder.sample(MAX_PICKS);
+  return list.slice(0, MAX_PICKS).map((p) => ({ name: p.name, price: p.price, image: p.image, url: p.url }));
 }
 
 const MAX_ALERTS = 50;

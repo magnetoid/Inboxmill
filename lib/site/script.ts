@@ -36,6 +36,14 @@ const BODY = String.raw`
     } catch (e) {}
     return null;
   }
+  // For this visit only: gone when the tab closes.
+  function visit(key, value) {
+    try {
+      if (value === undefined) return window.sessionStorage.getItem(key);
+      window.sessionStorage.setItem(key, value);
+    } catch (e) {}
+    return null;
+  }
   function newId() {
     if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
     var b = new Uint8Array(16);
@@ -58,7 +66,12 @@ const BODY = String.raw`
     if (!consent) return null;
     if (!vid) vid = readCookie() || newId();
     writeCookie(vid, 365);
+    // The day this browser was first seen, kept like the cookie: only with consent.
+    if (!store("im_day")) store("im_day", today());
     return vid;
+  }
+  function today() {
+    return new Date().toDateString();
   }
 
   // The token an email link carries. Taken off the address bar at once so it is not shared or bookmarked.
@@ -70,6 +83,12 @@ const BODY = String.raw`
       var rest = q.toString();
       window.history.replaceState(window.history.state, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
     }
+  } catch (e) {}
+
+  // Where this visit came from, for forms that ask.
+  try {
+    var from = new URLSearchParams(location.search).get("utm_source");
+    if (from) visit("im_src", from.slice(0, 100).toLowerCase());
   } catch (e) {}
 
   var zone;
@@ -161,10 +180,48 @@ const BODY = String.raw`
     if (now - lastCart < 2000 && (!key || key === lastCartKey)) return;
     lastCart = now;
     lastCartKey = key;
+    cartChanged();
     send({ kind: "add_to_cart", url: location.href, title: doc.title, product: p && (p.id || p.name) ? p : undefined });
   }
   function sendUncart(p) {
+    cartChanged();
     if (p && (p.id || p.name)) send({ kind: "remove_from_cart", url: location.href, title: doc.title, product: p });
+  }
+  // What is in the cart, as a number in the shop's currency, or null when nobody can say. Asked only when a form needs it.
+  var cartTold = null;
+  var cartAsked = null;
+  function cartTotal() {
+    if (cartTold !== null) return Promise.resolve(cartTold);
+    if (cartAsked) return cartAsked;
+    var body = doc.body && doc.body.classList;
+    var get = function (url, read) {
+      return fetch(url, { credentials: "same-origin" })
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (j) {
+          var n = j ? read(j) : null;
+          return typeof n === "number" && isFinite(n) ? n : null;
+        })
+        .catch(function () {
+          return null;
+        });
+    };
+    if (window.Shopify)
+      cartAsked = get("/cart.js", function (j) {
+        return j.total_price / 100;
+      });
+    else if (body && (body.contains("woocommerce-js") || body.contains("woocommerce-no-js") || body.contains("woocommerce") || window.wc_cart_fragments_params))
+      cartAsked = get("/wp-json/wc/store/v1/cart", function (j) {
+        return Number(j.totals.total_price) / Math.pow(10, j.totals.currency_minor_unit);
+      });
+    else cartAsked = Promise.resolve(null);
+    return cartAsked;
+  }
+  // A form that waits for a fuller cart gets another look. The shop needs a moment to know its own cart.
+  function cartChanged() {
+    cartAsked = null;
+    if (forms) setTimeout(armForms, 1200);
   }
   function watchCart() {
     try {
@@ -239,9 +296,34 @@ const BODY = String.raw`
     ".wheel{position:absolute;inset:0;border-radius:50%;border:4px solid var(--ink);overflow:hidden}" +
     ".slice{position:absolute;left:50%;top:50%;width:104px;height:16px;margin-top:-8px;padding-right:8px;font-size:11px;line-height:16px;font-weight:600;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform-origin:0 50%}" +
     ".pin{position:absolute;left:50%;top:-8px;margin-left:-10px;border:10px solid transparent;border-top:18px solid var(--ink);border-bottom:0;z-index:1}" +
+    ".scratch{position:relative;width:100%;max-width:300px;height:150px;margin:4px auto 16px;border-radius:12px;overflow:hidden;background:#fff;color:#14213d;border:2px solid var(--accent)}" +
+    ".under{position:absolute;inset:0;display:grid;place-items:center;padding:12px;text-align:center;font-size:20px;font-weight:700;overflow-wrap:anywhere}" +
+    ".scratch canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}" +
+    ".scratch.open canvas{opacity:0;pointer-events:none;transition:opacity .4s}" +
+    ".gifts{display:flex;justify-content:center;gap:14px;margin:4px 0 16px}" +
+    ".gift{width:84px;height:84px;padding:0;background:none;border:0;border-radius:12px;color:var(--accent)}" +
+    "button.gift{cursor:pointer}" +
+    ".gift svg{display:block;width:100%;height:100%}" +
+    ".gift .lid{transform-origin:20% 40%;transition:transform .5s ease-out}" +
+    ".gift.open .lid{transform:translate(-4px,-12px) rotate(-18deg)}" +
+    ".gifts.done .gift:not(.open){opacity:.35}" +
+    ".step{margin:0 0 4px;font-size:13px}" +
+    ".q{margin:0 0 12px;font-size:17px;font-weight:600;opacity:1}" +
+    ".answers{display:flex;flex-direction:column;gap:8px}" +
+    ".answer{min-height:44px;padding:8px 14px;font-size:15px;text-align:left;color:inherit;background:transparent;border:1.5px solid currentColor;border-radius:10px;cursor:pointer}" +
+    ".answer:hover{border-color:var(--accent)}" +
+    ".picks{display:flex;flex-direction:column;gap:10px;margin:14px 0 0;padding:0;list-style:none}" +
+    ".pick{display:flex;align-items:center;gap:12px;color:inherit;text-decoration:none;font-size:15px}" +
+    ".pick:hover b{text-decoration:underline}" +
+    ".pick b{display:block;font-weight:600}" +
+    ".pick img{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none}" +
+    ".pick:focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:8px}" +
+    ".tab{position:fixed;left:16px;bottom:16px;z-index:2147483000;display:flex;align-items:center;max-width:calc(100% - 32px);border-radius:999px;background:var(--accent);box-shadow:0 8px 24px rgba(12,18,34,.28)}" +
+    ".tab button{height:44px;padding:0 6px 0 18px;font-size:15px;font-weight:600;color:#fff;background:transparent;border:0;border-radius:999px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+    ".tab button+button{flex:none;width:40px;padding:0;font-size:20px}" +
     ".won{margin:0 0 8px;font-size:20px;font-weight:700;opacity:1}" +
     ".code{display:inline-block;margin:0 0 12px;padding:8px 14px;font-size:18px;font-weight:700;letter-spacing:.04em;border:2px dashed var(--accent);border-radius:10px;user-select:all}" +
-    "@media (prefers-reduced-motion:no-preference){.card,.slide{animation:in .25s ease-out}.bar{animation:up .25s ease-out}}" +
+    "@media (prefers-reduced-motion:no-preference){.card,.slide,.tab{animation:in .25s ease-out}.bar{animation:up .25s ease-out}}" +
     "@keyframes in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}" +
     "@keyframes up{from{transform:translateY(100%)}to{transform:none}}";
 
@@ -294,8 +376,8 @@ const BODY = String.raw`
     outer.appendChild(disc);
     return {
       node: outer,
-      spin: function (index, after) {
-        var turn = 360 * 5 - ((index % n) + 0.5) * part;
+      play: function (prize, after) {
+        var turn = 360 * 5 - ((prize.index % n) + 0.5) * part;
         disc.style.transition = still ? "none" : "transform 4s cubic-bezier(.15,.75,.2,1)";
         disc.style.transform = "rotate(" + turn + "deg)";
         setTimeout(after, still ? 0 : 4200);
@@ -303,11 +385,211 @@ const BODY = String.raw`
     };
   }
 
+  // A card to scratch. Covered until somebody has signed up; then the prize lies under it.
+  function makeScratch(labels, c) {
+    var outer = el("div", "scratch");
+    var under = el("div", "under");
+    var canvas = el("canvas");
+    var W = 600;
+    var H = 300;
+    canvas.width = W;
+    canvas.height = H;
+    canvas.setAttribute("aria-hidden", "true");
+    under.setAttribute("aria-hidden", "true");
+    outer.appendChild(under);
+    outer.appendChild(canvas);
+    var g = canvas.getContext && canvas.getContext("2d");
+    if (g) {
+      g.fillStyle = colour(c.accent, "#1f44d6");
+      g.fillRect(0, 0, W, H);
+      g.strokeStyle = "rgba(255,255,255,.18)";
+      g.lineWidth = 10;
+      for (var i = -H; i < W; i += 40) {
+        g.beginPath();
+        g.moveTo(i, H);
+        g.lineTo(i + H, 0);
+        g.stroke();
+      }
+      g.fillStyle = "#ffffff";
+      g.textAlign = "center";
+      g.textBaseline = "middle";
+      var size = 44;
+      do g.font = "700 " + size + "px system-ui,sans-serif";
+      while (g.measureText(w("Scratch here")).width > W - 60 && (size -= 4) > 16);
+      g.fillText(w("Scratch here"), W / 2, H / 2);
+    }
+    return {
+      node: outer,
+      say: "Scratch the card to see your prize",
+      play: function (prize, after) {
+        under.textContent = prize.label;
+        var over = false;
+        var finish = function () {
+          if (over) return;
+          over = true;
+          outer.className = "scratch open";
+          setTimeout(after, still ? 0 : 900);
+        };
+        var show = el("button", "skip", w("Show my prize"));
+        show.type = "button";
+        show.onclick = finish;
+        outer.parentNode.insertBefore(show, outer.nextSibling);
+        if (!g) return finish();
+        g.globalCompositeOperation = "destination-out";
+        g.lineWidth = 64;
+        g.lineCap = "round";
+        g.strokeStyle = "#000";
+        var last = null;
+        var at = function (e) {
+          var r = canvas.getBoundingClientRect();
+          return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+        };
+        canvas.onpointerdown = function (e) {
+          last = at(e);
+          try {
+            canvas.setPointerCapture(e.pointerId);
+          } catch (x) {}
+        };
+        canvas.onpointermove = function (e) {
+          if (!last) return;
+          var p = at(e);
+          g.beginPath();
+          g.moveTo(last[0], last[1]);
+          g.lineTo(p[0], p[1]);
+          g.stroke();
+          last = p;
+        };
+        canvas.onpointerup = canvas.onpointercancel = function () {
+          last = null;
+          var bare = 0;
+          var all = 0;
+          var d = g.getImageData(0, 0, W, H).data;
+          for (var i = 3; i < d.length; i += 4 * 37) {
+            all++;
+            if (d[i] < 128) bare++;
+          }
+          if (bare / all > 0.35) finish();
+        };
+        show.focus();
+      }
+    };
+  }
+  // Three boxes. What is inside was drawn already; which one is opened makes no difference.
+  function makeGifts() {
+    var outer = el("div", "gifts");
+    var NS = "http://www.w3.org/2000/svg";
+    var draw = function (host) {
+      var svg = doc.createElementNS(NS, "svg");
+      svg.setAttribute("viewBox", "0 0 60 60");
+      svg.setAttribute("aria-hidden", "true");
+      var part = function (d, fill, parent) {
+        var p = doc.createElementNS(NS, "path");
+        p.setAttribute("d", d);
+        p.setAttribute("fill", fill);
+        parent.appendChild(p);
+      };
+      part("M9 28h42v25a3 3 0 0 1-3 3H12a3 3 0 0 1-3-3z", "currentColor", svg);
+      part("M26 28h8v28h-8z", "#ffffff", svg);
+      var lid = doc.createElementNS(NS, "g");
+      lid.setAttribute("class", "lid");
+      part("M30 17C22 4 10 8 16 15c3 3 9 3 14 2zm0 0C38 4 50 8 44 15c-3 3-9 3-14 2z", "currentColor", lid);
+      part("M6 17h48v11H6z", "currentColor", lid);
+      part("M26 17h8v11h-8z", "#ffffff", lid);
+      svg.appendChild(lid);
+      host.appendChild(svg);
+    };
+    for (var i = 0; i < 3; i++) {
+      var still1 = el("div", "gift");
+      draw(still1);
+      outer.appendChild(still1);
+    }
+    return {
+      node: outer,
+      say: "Choose a box",
+      play: function (prize, after) {
+        outer.textContent = "";
+        var opened = false;
+        var one = function (n) {
+          var b = el("button", "gift");
+          b.type = "button";
+          b.setAttribute("aria-label", w("Box {n}").replace("{n}", String(n)));
+          draw(b);
+          b.onclick = function () {
+            if (opened) return;
+            opened = true;
+            b.className = "gift open";
+            outer.className = "gifts done";
+            setTimeout(after, still ? 0 : 900);
+          };
+          outer.appendChild(b);
+          return b;
+        };
+        var firstBox = one(1);
+        one(2);
+        one(3);
+        firstBox.focus();
+      }
+    };
+  }
+  function makeGame(c) {
+    var g = c.wheel;
+    if (!g || !g.labels || g.labels.length < 2) return null;
+    return g.game === "scratch" ? makeScratch(g.labels, c) : g.game === "gift" ? makeGifts() : makeWheel(g.labels, c);
+  }
+  function picture(src) {
+    if (!/^https?:/i.test(src || "")) return null;
+    var img = el("img");
+    img.src = src;
+    img.alt = "";
+    img.loading = "lazy";
+    return img;
+  }
+
+  // The tab that stays after a form was closed, and opens it again.
+  var tabUp = null;
+  function showTab(form, words, accent, opts) {
+    if (tabUp || showing || (!opts.preview && visit("im_t_" + form.id))) return;
+    var host = el("div");
+    host.setAttribute("data-inboxmill-tab", form.id);
+    var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
+    var style = el("style");
+    style.textContent = CSS;
+    root.appendChild(style);
+    var box = el("div", "tab");
+    box.style.setProperty("--accent", colour(accent, "#1f44d6"));
+    tabUp = host;
+    var gone = function () {
+      if (host.parentNode) host.parentNode.removeChild(host);
+      tabUp = null;
+    };
+    var open = el("button", "", words);
+    open.type = "button";
+    open.onclick = function () {
+      if (showing) return;
+      gone();
+      render(form, null, opts);
+    };
+    var away = el("button", "", "×");
+    away.type = "button";
+    away.setAttribute("aria-label", w("Close"));
+    away.onclick = function () {
+      gone();
+      if (!opts.preview) visit("im_t_" + form.id, "1");
+    };
+    box.appendChild(open);
+    box.appendChild(away);
+    root.appendChild(box);
+    doc.body.appendChild(host);
+  }
+
   // Builds one form. opts.preview: nothing is sent and nothing is remembered.
   function render(form, mount, opts) {
     var side = form.contentB ? sideOf(form) : undefined;
     var c = (side === "b" ? form.contentB : form.content) || {};
-    var wheel = c.wheel && c.wheel.labels && c.wheel.labels.length > 1 ? makeWheel(c.wheel.labels, c) : null;
+    var wheel = makeGame(c);
+    var quiz = c.quiz && c.quiz.questions && c.quiz.questions.length ? c.quiz : null;
+    var answers = {};
+    var picks = null;
     var kind = form.kind;
     var placed = kind === "embedded" || kind === "stock";
     var host = el("div");
@@ -337,12 +619,13 @@ const BODY = String.raw`
       try {
         if (kind === "popup" && returnTo && returnTo.focus) returnTo.focus();
       } catch (e) {}
+      if (!placed && c.teaser && !submitted && !signedUp) showTab(form, c.teaser, c.accent, opts);
     }
     function onKey(e) {
       if (e.key === "Escape") close(false);
       // Keep the Tab key inside an open popup.
       if (e.key === "Tab" && kind === "popup") {
-        var items = box.querySelectorAll("input:not(.trap),button");
+        var items = box.querySelectorAll("input:not(.trap),button,a[href]");
         if (!items.length) return;
         var firstItem = items[0];
         var lastItem = items[items.length - 1];
@@ -441,11 +724,56 @@ const BODY = String.raw`
     err.setAttribute("role", "alert");
     err.hidden = true;
     f.appendChild(err);
-    box.appendChild(f);
+    if (quiz) askQuestion(0);
+    else box.appendChild(f);
     var prize = null;
     var button = go;
     var current = f;
 
+    // One question at a time; after the last one comes the email.
+    function askQuestion(n) {
+      var q = quiz.questions[n];
+      var part = el("div");
+      var id = "im-q-" + form.id;
+      part.setAttribute("role", "group");
+      part.setAttribute("aria-labelledby", id);
+      if (quiz.questions.length > 1) part.appendChild(el("p", "step", w("Question {n} of {all}").replace("{n}", String(n + 1)).replace("{all}", String(quiz.questions.length))));
+      var ask = el("p", "q", q.text);
+      ask.id = id;
+      part.appendChild(ask);
+      var list = el("div", "answers");
+      var go1 = function (i) {
+        var b = el("button", "answer", q.options[i]);
+        b.type = "button";
+        b.onclick = function () {
+          answers[q.key] = i;
+          box.removeChild(part);
+          while (words.lastChild !== h) words.removeChild(words.lastChild);
+          if (n + 1 < quiz.questions.length) return askQuestion(n + 1);
+          h.textContent = quiz.ask || w("Your answer is ready. Where can we write to you?");
+          box.appendChild(f);
+          mail.focus();
+        };
+        list.appendChild(b);
+      };
+      for (var i = 0; i < q.options.length; i++) go1(i);
+      part.appendChild(list);
+      if (n) {
+        var back = el("button", "skip", w("Back"));
+        back.type = "button";
+        back.onclick = function () {
+          box.removeChild(part);
+          askQuestion(n - 1);
+        };
+        part.appendChild(back);
+      }
+      box.appendChild(part);
+      // Not on the first one: a form on the page must not pull the page to itself.
+      if (n || kind === "popup")
+        setTimeout(function () {
+          if (list.firstChild && part.parentNode) list.firstChild.focus();
+        }, 0);
+    }
     function fail(text) {
       err.textContent = text;
       err.hidden = false;
@@ -455,7 +783,13 @@ const BODY = String.raw`
       if (!wheel || !prize) return thanks();
       button.disabled = true;
       err.hidden = true;
-      wheel.spin(prize.index, thanks);
+      if (wheel.say) {
+        box.removeChild(current);
+        while (words.lastChild !== h) words.removeChild(words.lastChild);
+        h.textContent = w(wheel.say);
+      }
+      store1();
+      wheel.play(prize, thanks);
     }
     // The email is in. The rest is asked for on a second step, which may be skipped.
     function stepTwo(ticket) {
@@ -512,7 +846,9 @@ const BODY = String.raw`
     }
     function thanks() {
       if (closed) return;
-      box.removeChild(current);
+      if (current.parentNode) box.removeChild(current);
+      var extra = wheel && wheel.say && wheel.node.nextSibling;
+      if (extra && extra.className === "skip") box.removeChild(extra);
       words.textContent = "";
       // The heading that named the dialog is gone, so name it directly.
       box.removeAttribute("aria-labelledby");
@@ -533,9 +869,29 @@ const BODY = String.raw`
         ok.removeAttribute("role");
       }
       words.appendChild(ok);
+      if (picks && picks.length) {
+        ok.style.marginBottom = "14px";
+        words.appendChild(el("h2", "", quiz.result || w("Picked for you")));
+        var list = el("ul", "picks");
+        for (var i = 0; i < picks.length; i++) {
+          if (!/^https?:/i.test(picks[i].url || "")) continue;
+          var li = el("li");
+          var a = el("a", "pick");
+          a.href = picks[i].url;
+          var img = picture(picks[i].image);
+          if (img) a.appendChild(img);
+          var said = el("span");
+          said.appendChild(el("b", "", picks[i].name));
+          if (picks[i].price) said.appendChild(el("span", "", picks[i].price));
+          a.appendChild(said);
+          li.appendChild(a);
+          list.appendChild(li);
+        }
+        words.appendChild(list);
+      }
       store1();
       // What someone won stays until they close it: they may still have to read or copy it.
-      if (!placed && !opts.preview && !prize)
+      if (!placed && !opts.preview && !prize && !(picks && picks.length))
         setTimeout(function () {
           close(true);
         }, 4000);
@@ -549,10 +905,12 @@ const BODY = String.raw`
       if (opts.preview) {
         var pick = wheel ? Math.floor(Math.random() * c.wheel.labels.length) : 0;
         if (wheel) prize = { index: pick, label: c.wheel.labels[pick], code: "SAMPLE-CODE" };
+        if (quiz) picks = [{ name: w("Product {n}").replace("{n}", "1"), price: "", url: "https://example.com/" }, { name: w("Product {n}").replace("{n}", "2"), price: "", url: "https://example.com/" }];
         return more ? stepTwo("") : finish();
       }
-      post({ form: form.id, side: side, email: email, first_name: name && !more ? name.value : undefined, v: visitor() || undefined, url: location.href, tz: zone, hp: trap.value, phone: tel && !more && tel.value ? tel.value : undefined, product: kind === "stock" ? opts.product || undefined : undefined }, function (j) {
+      post({ form: form.id, side: side, email: email, first_name: name && !more ? name.value : undefined, v: visitor() || undefined, url: location.href, tz: zone, hp: trap.value, phone: tel && !more && tel.value ? tel.value : undefined, product: kind === "stock" ? opts.product || undefined : undefined, answers: quiz ? answers : undefined }, function (j) {
         prize = j.prize || null;
+        picks = j.picks || null;
         if (more) stepTwo(j.ticket || "");
         else finish();
       });
@@ -569,7 +927,7 @@ const BODY = String.raw`
 
     (mount || doc.body).appendChild(host);
     if (!placed) showing = true;
-    if (kind === "popup")
+    if (kind === "popup" && !quiz)
       try {
         mail.focus();
       } catch (e) {}
@@ -587,12 +945,28 @@ const BODY = String.raw`
       return true;
     }
   }
-  function mayShow(form) {
+  // Whether this visitor is one the form is for. The cart is looked at apart: the shop has to be asked.
+  function isFor(form) {
+    var who = (form.trigger || {}).who || {};
+    if (who.visitor) {
+      var day = consent && store("im_day");
+      if ((who.visitor === "returning") !== !!(day && day !== today())) return false;
+    }
+    if (who.device && (who.device === "phone") !== window.innerWidth < 768) return false;
+    if (who.source && (visit("im_src") || "") !== String(who.source).toLowerCase()) return false;
+    if (who.zones && who.zones.indexOf(zone) < 0) return false;
+    return pageMatches((form.trigger || {}).pages);
+  }
+  function rested(form) {
     var seen = store("im_f_" + form.id);
-    if (seen === "done") return false;
-    var t = form.trigger || {};
-    if (seen && Date.now() - Number(seen) < (t.againAfterDays || 0) * 86400000) return false;
-    return pageMatches(t.pages);
+    return !seen || Date.now() - Number(seen) >= ((form.trigger || {}).againAfterDays || 0) * 86400000;
+  }
+  function cartFits(form) {
+    var who = (form.trigger || {}).who || {};
+    if (who.cartMin === undefined && who.cartMax === undefined) return Promise.resolve(true);
+    return cartTotal().then(function (n) {
+      return n !== null && (who.cartMin === undefined || n >= who.cartMin) && (who.cartMax === undefined || n <= who.cartMax);
+    });
   }
   function arm(form) {
     var t = form.trigger || {};
@@ -641,10 +1015,9 @@ const BODY = String.raw`
   function placeForms() {
     if (!forms) return;
     placeStock();
-    var armed = false;
+    armForms();
     for (var i = 0; i < forms.length; i++) {
       var form = forms[i];
-      if (form.kind === "stock") continue;
       if (form.kind === "embedded") {
         var spots = doc.querySelectorAll('[data-inboxmill-form="' + form.id + '"]');
         for (var j = 0; j < spots.length; j++) {
@@ -652,12 +1025,37 @@ const BODY = String.raw`
           spots[j].setAttribute("data-inboxmill-done", "1");
           render(form, spots[j], {});
         }
-      } else if (!armed && mayShow(form)) {
-        // One at a time: the oldest live form that may show on this page.
-        armed = true;
-        arm(form);
       }
     }
+  }
+  // One at a time: the oldest live form that may show on this page. A form that was closed lately may leave its tab.
+  var armed = false;
+  var looking = 0;
+  function armForms() {
+    if (armed || !forms) return;
+    var mine = ++looking;
+    var able = [];
+    for (var i = 0; i < forms.length; i++) {
+      var k = forms[i].kind;
+      if (k !== "embedded" && k !== "stock" && store("im_f_" + forms[i].id) !== "done" && isFor(forms[i])) able.push(forms[i]);
+    }
+    var next = function (n) {
+      if (n >= able.length || armed || mine !== looking) return;
+      var form = able[n];
+      cartFits(form)
+        .then(function (fits) {
+          if (armed || mine !== looking) return;
+          if (fits && rested(form)) {
+            armed = true;
+            return arm(form);
+          }
+          var c = (form.contentB && sideOf(form) === "b" ? form.contentB : form.content) || {};
+          if (fits && c.teaser) showTab(form, c.teaser, c.accent, {});
+          next(n + 1);
+        })
+        .catch(noop);
+    };
+    next(0);
   }
   function loadForms() {
     try {
@@ -862,6 +1260,77 @@ const BODY = String.raw`
     } catch (e) {}
   }
 
+  // ---- product picks ----
+  // Fills data-inboxmill-picks ("for_you", "viewed", "best_sellers" or "newest") with products. One question for all places of a page.
+  // Without consent the server hears only which page this is.
+  var PICK_CSS =
+    ":host{display:block}" +
+    "*{box-sizing:border-box}" +
+    "h2{margin:0 0 .8em;font-size:1.35em;line-height:1.25}" +
+    "ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px 16px;margin:0;padding:0;list-style:none}" +
+    "a{display:block;color:inherit;text-decoration:none;line-height:1.35}" +
+    "a:hover .n{text-decoration:underline}" +
+    "a:focus-visible{outline:3px solid currentColor;outline-offset:3px;border-radius:8px}" +
+    ".i{display:block;aspect-ratio:1;margin:0 0 .6em;border-radius:8px;overflow:hidden;background:rgba(128,128,128,.12)}" +
+    "img{display:block;width:100%;height:100%;object-fit:cover}" +
+    ".n{display:block;overflow-wrap:anywhere}" +
+    ".p{display:block;margin-top:.2em;opacity:.75}";
+  var PICK_TITLE = { for_you: "Picked for you", viewed: "You looked at lately", best_sellers: "Best sellers", newest: "New in the shop" };
+  var pickCall = 0;
+  function placePicks() {
+    try {
+      var all = doc.querySelectorAll("[data-inboxmill-picks]");
+      var spots = [];
+      var places = [];
+      for (var i = 0; i < all.length && spots.length < 6; i++) {
+        var source = all[i].getAttribute("data-inboxmill-picks") || "for_you";
+        if (!Object.prototype.hasOwnProperty.call(PICK_TITLE, source)) continue;
+        spots.push(all[i]);
+        places.push({ source: source, max: Math.max(1, Math.min(12, parseInt(all[i].getAttribute("data-max"), 10) || 4)) });
+      }
+      if (!spots.length) return;
+      var mine = ++pickCall;
+      var here = shownAt === location.pathname && shownProduct ? shownProduct : { name: doc.title, url: location.href };
+      fetch(BASE + "/picks", { method: "POST", body: JSON.stringify({ v: visitor() || undefined, url: location.href, about: here, places: places }), mode: "cors", credentials: "omit" })
+        .then(function (r) {
+          return r.json();
+        })
+        .then(function (got) {
+          if (mine !== pickCall || !got || !got.places) return;
+          for (var i = 0; i < spots.length; i++) drawPicks(spots[i], places[i].source, got.places[i] || []);
+        })
+        .catch(noop);
+    } catch (e) {}
+  }
+  function drawPicks(spot, source, list) {
+    spot.textContent = "";
+    if (!list.length) return;
+    var host = el("div");
+    var root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
+    var style = el("style");
+    style.textContent = PICK_CSS;
+    root.appendChild(style);
+    var title = spot.hasAttribute("data-title") ? spot.getAttribute("data-title") : w(PICK_TITLE[source]);
+    if (title) root.appendChild(el("h2", "", title));
+    var ul = el("ul");
+    for (var i = 0; i < list.length; i++) {
+      if (!/^https?:/i.test(list[i].url || "")) continue;
+      var li = el("li");
+      var a = el("a");
+      a.href = list[i].url;
+      var box = el("span", "i");
+      var img = picture(list[i].image);
+      if (img) box.appendChild(img);
+      a.appendChild(box);
+      a.appendChild(el("span", "n", list[i].name));
+      if (list[i].price) a.appendChild(el("span", "p", list[i].price));
+      li.appendChild(a);
+      ul.appendChild(li);
+    }
+    root.appendChild(ul);
+    spot.appendChild(host);
+  }
+
   // ---- wish list ----
   // Fills data-inboxmill-wish with a button for the product of the page, or the one data-product names. With consent the list is
   // kept on the server, else only in this browser until consent comes: pressing a heart is not a yes to being remembered.
@@ -1057,10 +1526,16 @@ const BODY = String.raw`
           waiting = [];
           for (var i = 0; i < held.length; i++) send(held[i]);
           if (doc.querySelector("[data-inboxmill-wish]")) handOver(true).catch(noop);
+          // A form for people who were here before can know it only now.
+          visitor();
+          armForms();
+          placePicks();
         } else {
           waiting = [];
           vid = null;
           writeCookie("", 0);
+          store("im_day", "");
+          placePicks();
         }
       } else if (what === "page") {
         lastProduct = "";
@@ -1068,13 +1543,19 @@ const BODY = String.raw`
         findProduct();
         placeReviews();
         placeWishes();
+        placePicks();
       } else if (what === "product") {
         sendProduct(c[1]);
         placeReviews();
         placeWishes();
+        placePicks();
       }
       else if (what === "cart") sendCart(c[1]);
       else if (what === "uncart") sendUncart(c[1]);
+      else if (what === "cart_total") {
+        cartTold = typeof c[1] === "number" && isFinite(c[1]) ? c[1] : null;
+        armForms();
+      }
       else if (what === "checkout") send({ kind: "checkout", url: location.href, title: doc.title });
       else if (what === "show") {
         for (var k = 0; forms && k < forms.length; k++) if (forms[k].id === c[1] && !showing) render(forms[k], null, {});
@@ -1092,6 +1573,7 @@ const BODY = String.raw`
     findProduct();
     placeReviews();
     placeWishes();
+    placePicks();
     watchCart();
     loadForms();
   }
@@ -1122,14 +1604,27 @@ export const SCRIPT_WORDS = [
   m("Enter a valid email address."),
   m("Add to wish list"),
   m("On your wish list"),
+  m("Scratch here"),
+  m("Scratch the card to see your prize"),
+  m("Show my prize"),
+  m("Choose a box"),
+  m("Box {n}"),
+  m("Question {n} of {all}"),
+  m("Your answer is ready. Where can we write to you?"),
+  m("Back"),
+  m("Picked for you"),
+  m("Product {n}"),
+  m("You looked at lately"),
+  m("Best sellers"),
+  m("New in the shop"),
 ];
 
 /** The translations of the built-in words in the reader's language. Only those that differ from the English, so English sends none. */
 export function scriptWords(t: T): Record<string, string> {
   const out: Record<string, string> = {};
   for (const english of SCRIPT_WORDS) {
-    // "{prize}" stays a placeholder: the script puts the prize in.
-    const said = t(english, { prize: "{prize}" });
+    // "{prize}", "{n}" and "{all}" stay placeholders: the script fills them in.
+    const said = t(english, { prize: "{prize}", n: "{n}", all: "{all}" });
     if (said !== english) out[english] = said;
   }
   return out;

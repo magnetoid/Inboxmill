@@ -1,8 +1,10 @@
 import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { forms, type FormContent, type FormTrigger } from "@/db/schema";
-import { MAX_PRIZES, publicContent } from "./form-content";
+import { forms, type FormContent, type FormTrigger, type FormWho } from "@/db/schema";
+import { GAMES, MAX_ANSWERS, MAX_PRIZES, MAX_QUESTIONS, publicContent } from "./form-content";
+import { findDesign, type FormDesign } from "./form-designs";
+import { COUNTRIES, zonesOf } from "./countries";
 import { getActiveProviderRow } from "@/lib/providers";
 import { customerT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
@@ -15,6 +17,24 @@ const NOTE_MISSING = m("Write what people agree to when they give their phone nu
 export const NEEDS_PROVIDER = m("Connect a mail provider in Settings first, or switch off “Confirm by email”.");
 
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, m("Use a colour like #1f44d6."));
+const quiz = z.object({
+  questions: z
+    .array(
+      z.object({
+        key: z.string().regex(/^[a-z0-9_]{1,30}$/, m("Name each answer with small letters, numbers and _ only.")),
+        text: z.string().trim().min(1, m("Write every question.")).max(160),
+        options: z
+          .array(z.object({ label: z.string().trim().min(1, m("Write every answer.")).max(60), products: z.array(z.uuid()).max(6).optional() }))
+          .min(2, m("Each question needs at least two answers."))
+          .max(MAX_ANSWERS),
+      }),
+    )
+    .min(1, m("A quiz needs a question."))
+    .max(MAX_QUESTIONS)
+    .refine((q) => new Set(q.map((x) => x.key)).size === q.length, m("Two questions are kept under the same name.")),
+  ask: z.string().trim().max(120).optional(),
+  result: z.string().trim().max(120).optional(),
+});
 const content = z.object({
   heading: z.string().trim().max(120),
   text: z.string().trim().max(500),
@@ -29,17 +49,36 @@ const content = z.object({
   phoneChannels: z.array(z.enum(["sms", "whatsapp"])).max(2).optional(),
   steps: z.boolean().optional(),
   stepHeading: z.string().trim().max(120).optional(),
+  teaser: z.string().trim().max(40).optional(),
+  quiz: quiz.nullable().optional(),
   wheel: z
     .object({
+      game: z.enum(GAMES).optional(),
       prizes: z
         .array(z.object({ label: z.string().trim().min(1, m("Name every prize.")).max(40), code: z.string().trim().max(60).optional(), weight: z.number().int().min(0).max(100) }))
-        .min(2, m("A wheel needs at least two prizes."))
+        .min(2, m("There must be at least two prizes."))
         .max(MAX_PRIZES)
         .refine((p) => p.some((x) => x.weight > 0), m("At least one prize needs a chance above 0.")),
     })
     .nullable()
     .optional(),
-}).refine((c) => !c.askPhone || (!!c.phoneNote && !!c.phoneChannels?.length), NOTE_MISSING);
+})
+  .refine((c) => !c.askPhone || (!!c.phoneNote && !!c.phoneChannels?.length), NOTE_MISSING)
+  .refine((c) => !c.wheel || !c.quiz, m("Choose either prizes or a quiz, not both."));
+const empty = (v: unknown) => (v === null || (typeof v === "string" && !v.trim()) ? undefined : v);
+const amount = z.preprocess(empty, z.number().min(0).max(10_000_000).optional());
+const who = z
+  .object({
+    visitor: z.preprocess(empty, z.enum(["new", "returning"]).optional()),
+    device: z.preprocess(empty, z.enum(["phone", "computer"]).optional()),
+    source: z.preprocess(empty, z.string().trim().max(100).optional()),
+    cartMin: amount,
+    cartMax: amount,
+    countries: z.array(z.string().trim().toUpperCase().refine((c) => COUNTRIES.includes(c), m("Choose countries from the list."))).max(60).transform((c) => (c.length ? [...new Set(c)] : undefined)).optional(),
+  })
+  .refine((w) => w.cartMin === undefined || w.cartMax === undefined || w.cartMin <= w.cartMax, m("The highest cart value is below the lowest."))
+  .transform((w) => Object.fromEntries(Object.entries(w).filter(([, v]) => v !== undefined)) as FormWho)
+  .transform((w) => (Object.keys(w).length ? w : undefined));
 const trigger = z.object({
   when: z.enum(["delay", "scroll", "exit"]),
   seconds: z.number().int().min(0).max(600),
@@ -47,6 +86,7 @@ const trigger = z.object({
   /** Empty means every page. Otherwise the page address must contain this text; * matches anything. */
   pages: z.string().trim().max(200),
   againAfterDays: z.number().int().min(0).max(365),
+  who: who.optional(),
 });
 const tagList = z.array(z.string().trim().min(1).max(50)).max(20);
 
@@ -69,15 +109,29 @@ const stockContent = (): FormContent => ({
 });
 export const defaultTrigger = (): FormTrigger => ({ when: "delay", seconds: 5, percent: 50, pages: "", againAfterDays: 14 });
 
-export async function createForm(input: { name: string; kind: FormKind }): Promise<Form> {
-  const kind = z.enum(FORM_KINDS).parse(input.kind);
+/** The words of a design in the customers' language. */
+function worded(c: FormDesign["content"], tc: (s: string) => string): Partial<FormContent> {
+  const said = (["heading", "text", "button", "success", "teaser", "phoneNote", "stepHeading"] as const).flatMap((k) => (c[k] ? [[k, tc(c[k])]] : []));
+  return {
+    ...c,
+    ...Object.fromEntries(said),
+    ...(c.wheel ? { wheel: { ...c.wheel, prizes: c.wheel.prizes.map((p) => ({ ...p, label: tc(p.label) })) } } : {}),
+    ...(c.quiz ? { quiz: { ask: tc(c.quiz.ask ?? ""), result: tc(c.quiz.result ?? ""), questions: c.quiz.questions.map((q) => ({ ...q, text: tc(q.text), options: q.options.map((o) => ({ ...o, label: tc(o.label) })) })) } } : {}),
+  };
+}
+
+/** A new draft: empty of one kind, or one of the ready designs, which bring their own kind. */
+export async function createForm(input: { name: string; kind?: FormKind; design?: string }): Promise<Form> {
+  const design = input.design ? findDesign(input.design) : undefined;
+  if (input.design && !design) throw new Error(m("This design is not there. Choose one from the list."));
+  const kind = z.enum(FORM_KINDS).parse(design?.kind ?? input.kind);
   // The words a new form starts with are for the shop's customers, in their language. The owner changes them as they like.
   const tc = await customerT();
   const base = kind === "stock" ? stockContent() : defaultContent();
-  const words = { ...base, heading: tc(base.heading), text: tc(base.text), button: tc(base.button), success: tc(base.success) };
+  const words = { ...base, heading: tc(base.heading), text: tc(base.text), button: tc(base.button), success: tc(base.success), ...(design ? worded(design.content, tc) : {}) };
   const [row] = await db
     .insert(forms)
-    .values({ name: input.name.trim().slice(0, 120) || "Untitled form", kind, content: words, trigger: defaultTrigger() })
+    .values({ name: input.name.trim().slice(0, 120) || "Untitled form", kind, content: words, trigger: { ...defaultTrigger(), ...design?.trigger } })
     .returning();
   return row;
 }
@@ -104,7 +158,7 @@ export async function updateForm(id: string, patch: FormPatch): Promise<Form> {
     // Numbers of an earlier test must not count in this one.
     if (set.contentB && !current.contentB) set.testStartedAt = new Date();
   }
-  if ((current.kind === "bar" || current.kind === "stock") && (set.content?.wheel || set.contentB?.wheel)) throw new Error(m("A wheel fits only in a popup, a slide-in or a form on the page."));
+  if ((current.kind === "bar" || current.kind === "stock") && [set.content, set.contentB].some((c) => c?.wheel || c?.quiz)) throw new Error(m("Prizes and quizzes fit only in a popup, a slide-in or a form on the page."));
   if (patch.trigger !== undefined) set.trigger = trigger.parse(patch.trigger);
   if (patch.tags !== undefined) set.tags = [...new Set(tagList.parse(patch.tags))];
   if (patch.confirm !== undefined) set.confirm = !!patch.confirm;
@@ -127,5 +181,12 @@ export async function deleteForm(id: string): Promise<void> {
   await db.delete(forms).where(eq(forms.id, id));
 }
 
+/** When a form shows, as the browser needs it: countries become the time zones it can compare its own with. */
+export function publicTrigger({ who, ...rest }: FormTrigger) {
+  if (!who) return rest;
+  const { countries, ...more } = who;
+  return { ...rest, who: { ...more, ...(countries ? { zones: zonesOf(countries) } : {}) } };
+}
+
 /** What the script needs to show a form. Nothing else about the form leaves the app. */
-export const publicForm = (f: Form) => ({ id: f.id, kind: f.kind, content: publicContent(f.content), ...(f.contentB ? { contentB: publicContent(f.contentB) } : {}), trigger: f.trigger });
+export const publicForm = (f: Form) => ({ id: f.id, kind: f.kind, content: publicContent(f.content), ...(f.contentB ? { contentB: publicContent(f.contentB) } : {}), trigger: publicTrigger(f.trigger) });

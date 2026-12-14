@@ -10,6 +10,8 @@ import { FONTS, resolveTheme, type Brand, type Theme, type ThemePatch } from "./
 import { countdownUrl } from "@/lib/countdown/link";
 import { formatFor } from "@/lib/format";
 import type { Locale } from "@/lib/i18n/locales";
+import { answersOf } from "@/lib/surveys/types";
+import { surveyTag } from "./survey-links";
 import { stars } from "@/lib/reviews/types";
 import { m, makeT, type T } from "@/lib/i18n/translate";
 import { CATALOGS } from "@/messages";
@@ -155,6 +157,38 @@ function BlockView({ b, t, width, words, place }: Shown) {
         </>
       );
     }
+    case "survey": {
+      const link = (n: number) => surveyTag(b.id, n);
+      const answers = answersOf(b);
+      const side = align === "left" ? {} : align === "right" ? { marginLeft: "auto" } : { margin: "0 auto" };
+      return (
+        <Section style={{ margin: "0 0 24px", textAlign: align ?? "center" }}>
+          <Text style={{ color: ink, fontSize: 18, lineHeight: "26px", fontWeight: 600, margin: "0 0 12px" }}>{b.question}</Text>
+          {b.kind === "stars" && <Text style={{ fontSize: 34, lineHeight: "42px", margin: 0 }}>{answers.map(({ n }) => <Link key={n} href={link(n)} title={words(m("{n, plural, one {# star} other {# stars}}"), { n })} style={{ color: STAR, textDecoration: "none", padding: "0 4px" }}>★</Link>)}</Text>}
+          {b.kind === "choice" && answers.map(({ n, label }) => <Link key={n} href={link(n)} style={{ display: "block", maxWidth: 360, ...side, marginBottom: 8, padding: "11px 16px", border: `1px solid ${t.accent}`, borderRadius: r, color: t.accent, fontSize: 16, lineHeight: "22px", fontWeight: 600, textAlign: "center", textDecoration: "none" }}>{label}</Link>)}
+          {b.kind === "nps" && (
+            <table role="presentation" width="100%" cellPadding={0} cellSpacing={0} style={{ width: "100%", maxWidth: 484, ...side, borderCollapse: "collapse", tableLayout: "fixed" }}>
+              <tbody>
+                <tr>
+                  {answers.map(({ n, label }) => (
+                    <td key={n} style={{ padding: "0 1px" }}>
+                      <Link href={link(n)} style={{ display: "block", padding: "11px 0", background: t.accent, borderRadius: t.corners === "square" ? 0 : 4, color: "#ffffff", fontSize: 15, lineHeight: "20px", fontWeight: 600, textAlign: "center", textDecoration: "none" }}>{label}</Link>
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td colSpan={5} style={{ color: ink, fontSize: 13, lineHeight: "20px", paddingTop: 6, textAlign: "left" }}>{words(m("Not at all"))}</td>
+                  <td colSpan={6} style={{ color: ink, fontSize: 13, lineHeight: "20px", paddingTop: 6, textAlign: "right" }}>{words(m("Very much"))}</td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+        </Section>
+      );
+    }
+    case "form":
+      // The site script puts the form in, on the page it is for (lib/pages/render.ts).
+      return <div data-inboxmill-form={b.form} style={{ margin: "0 0 24px" }} />;
     case "coupon":
       return (
         <Section style={{ margin: "0 0 24px", padding: "18px 16px", border: `2px dashed ${ink}`, borderRadius: r, textAlign: align ?? "center" }}>
@@ -239,7 +273,7 @@ export function htmlToText(html: string): string {
     .replace(/<a\s[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (_, href: string, label: string) => {
       const l = label.replace(/<[^>]+>/g, "").trim();
       if (!/^https?:/i.test(href)) return l;
-      if (l === "★") return ""; // one of five stars to click: the name above them has the same address
+      if (l === "★" && !href.includes("/q/")) return ""; // one of five stars to click: the name above them has the same address
       return l && l !== href ? `${l} (${href})` : href;
     })
     .replace(/<br\s*\/?>/gi, "\n")

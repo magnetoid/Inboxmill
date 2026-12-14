@@ -6,7 +6,8 @@ import { startFakeSmtp } from "./helpers/smtp";
 import { saveProvider } from "@/lib/providers";
 import { upsertContact } from "@/lib/contacts/service";
 import { getFlow, setFlowStatus } from "@/lib/flows/service";
-import { getForm, setFormStatus } from "@/lib/site/forms";
+import { setPageStatus } from "@/lib/pages/service";
+import { getForm, setFormStatus, updateForm } from "@/lib/site/forms";
 import { createKey } from "@/lib/mcp/keys";
 import { call, connect } from "./helpers/mcp";
 import { stopBoss } from "@/lib/queue";
@@ -178,6 +179,40 @@ describe("an agent builds flows and forms, the owner switches them on", () => {
     expect((await call(agent, "pause_form", { id })).ok).toBe(true);
     expect((await getForm(id))!.status).toBe("paused");
     expect((await call(agent, "update_form", { id, heading: "Now it may change" })).ok).toBe(true);
+  });
+
+  it("starts a form from a ready design and sets who sees it, without touching the prizes", async () => {
+    const agent = await agentWith();
+    const made = await call(agent, "create_form", { name: "Win", design: "wheel" });
+    expect(made.data).toMatchObject({ kind: "popup", game: "wheel", quiz: false, who: { visitor: "new" } });
+    const id = made.data.id as string;
+    const edit = await call(agent, "update_form", { id, teaser: "Win something", who: { device: "phone", cart_min: 20, countries: ["de"] }, when: { shows: "scroll", percent: 40 } });
+    expect(edit.data).toMatchObject({ teaser: "Win something", who: { device: "phone", cart_min: 20, countries: ["DE"] }, when: { shows: "scroll", percent: 40 } });
+    const f = (await getForm(id))!;
+    expect(f.content.wheel!.prizes).toHaveLength(3);
+    expect(f.trigger.againAfterDays).toBe(14);
+    expect((await call(agent, "update_form", { id, who: null })).data.who).toBeNull();
+    expect((await call(agent, "create_form", { name: "Nothing said" })).ok).toBe(false);
+    expect((await call(agent, "create_form", { name: "x", design: "nope" })).text).toMatch(/design/);
+  });
+
+  it("drafts a landing page, but neither puts it live nor changes one that is", async () => {
+    const agent = await agentWith();
+    const made = await call(agent, "create_landing_page", { name: "Spring teas" });
+    expect(made.data).toMatchObject({ status: "draft", address: expect.stringMatching(/\/p\/spring-teas$/), opened: 0, signups: 0 });
+    const { id, blocks } = made.data as { id: string; blocks: { type: string; form?: string }[] };
+    const form = blocks.find((b) => b.type === "form")!;
+    const edit = await call(agent, "update_landing_page", { id, title: "Teas", blocks: [{ type: "heading", text: "Teas" }, form] });
+    expect(edit.data.blocks.map((b: { type: string }) => b.type)).toEqual(["heading", "form"]);
+    const personal = await call(agent, "update_landing_page", { id, blocks: [{ type: "order" }] });
+    expect(personal.ok).toBe(false);
+    await updateForm(form.form!, { confirm: false });
+    await setFormStatus(form.form!, "live");
+    expect(await setPageStatus(id, "live")).toEqual({ ok: true }); // the owner
+    expect((await call(agent, "update_landing_page", { id, title: "Mine" })).text).toMatch(/live/);
+    expect((await call(agent, "list_landing_pages")).data.pages).toHaveLength(1);
+    const reader = await agentWith("read");
+    expect((await call(reader, "create_landing_page", { name: "X" })).ok).toBe(false);
   });
 });
 

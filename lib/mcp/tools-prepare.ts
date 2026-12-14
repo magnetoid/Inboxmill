@@ -56,6 +56,7 @@ const BLOCK_SHAPES =
   '{ "type": "coupon", "text": "..." } (the discount code, boxed), ' +
   '{ "type": "countdown", "ends": "date", "at": "2026-12-24T18:00:00Z" } or { "type": "countdown", "ends": "hours", "hours": 1-720 } (from when each person gets the email) or { "type": "countdown", "ends": "coupon" } (a picture with the time left), ' +
   '{ "type": "posts", "feed": "https://...", "max": 1-6, "pictures": true, "label": "Read more" } (newest blog posts), ' +
+  '{ "type": "survey", "question": "...", "kind": "nps" (0 to 10) | "stars" (1 to 5) | "choice", "options": ["...", "..."] (2-5, for choice only), "field": "..." } (a question answered with one click; field is optional and keeps the answer in the contact field survey_<field>), ' +
   '{ "type": "saved", "saved": "<id from list_saved_blocks>" } (a copy of it). ';
 const BLOCKS_HELP =
   BLOCK_SHAPES +
@@ -63,8 +64,8 @@ const BLOCKS_HELP =
   'Any block may add "showTo": { "name": "VIPs", "filter": {...} }, in the same filter format as elsewhere: only people matching it get the block. ' +
   'Any block may add "style": { "align", "color": "#rrggbb", "background": "#rrggbb", "pad": "s" | "m" | "l" }. Links must start with http:// or https://, or be {{product_url}} or {{product_url|https://…}}, where the address after the bar is for people without such a product. Personal fields work in text: {{first_name|there}}, {{last_name}}, {{email}} and extra fields as {{fields.country|fallback}}. {{product|your pick}} and {{product_url}} are the product a flow is about, or the first one in the cart. {{order_number}}, {{order_total}}, {{order_date}}, {{order_refund}}, {{tracking_number}}, {{carrier}} and {{tracking_url}} are about that order; {{review_url}} is the page where they review that order; {{account_url}} is their own page with orders and wish list, once the owner turned it on. A button that links only to {{tracking_url}}, {{review_url}} or {{account_url}} is left out when there is none.';
 
-async function readBlocks(raw: unknown) {
-  if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${BLOCK_SHAPES}`);
+export async function readBlocks(raw: unknown, parse = parseBlocks, shapes = BLOCK_SHAPES) {
+  if (!Array.isArray(raw)) throw new ToolError(`blocks must be a list. ${shapes}`);
   const name = (list: unknown[], prefix: string): unknown[] =>
     list.map((b, i) => {
       if (!b || typeof b !== "object") return b;
@@ -87,10 +88,11 @@ async function readBlocks(raw: unknown) {
   const withIds = name(await copies(raw), "b");
   let blocks: Block[];
   try {
-    blocks = parseBlocks(withIds);
+    blocks = parse(withIds);
   } catch (e) {
     const where = e instanceof z.ZodError && typeof e.issues[0]?.path[0] === "number" ? ` Block ${e.issues[0].path[0] + 1} is not valid.` : "";
-    throw new ToolError(`Those blocks are not valid.${where} ${BLOCK_SHAPES}`);
+    const why = e instanceof Error && !(e instanceof z.ZodError) ? ` ${e.message}` : "";
+    throw new ToolError(`Those blocks are not valid.${where}${why} ${shapes}`);
   }
   const shown = reviewsIn(blocks);
   if ((await reviewCards(shown)).length < shown.length) throw new ToolError("One of those reviews is not there or not published. See list_reviews with status published.");

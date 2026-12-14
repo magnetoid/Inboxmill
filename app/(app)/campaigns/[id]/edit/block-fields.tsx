@@ -7,6 +7,8 @@ import { OWN_SOURCES } from "@/lib/email/sources";
 import { stars } from "@/lib/reviews/types";
 import { findBlogAction, productCategoriesAction, reviewsToShowAction, type ReviewChoice } from "../../actions";
 import { useT } from "@/components/i18n";
+import { m } from "@/lib/i18n/translate";
+import { usePageForms } from "./page-context";
 
 const label = "block text-[13px] font-medium";
 const inp = `${field} mt-1`;
@@ -21,6 +23,9 @@ const local = (iso: string | undefined) => {
   const d = new Date(iso);
   return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 };
+
+/** What the names of the contact fields with answers start with. */
+const KEPT_AS = "survey_";
 
 export function CountdownFields({ b, onChange }: { b: Of<"countdown">; onChange: (b: Block) => void }) {
   const t = useT();
@@ -233,5 +238,73 @@ export function OnlyFields({ b, onChange }: { b: Of<"products">; onChange: (b: B
       </label>
       <p className="text-xs text-muted">{t("Sold-out products are always left out.")}</p>
     </fieldset>
+  );
+}
+
+export function SurveyFields({ b, onChange }: { b: Of<"survey">; onChange: (b: Block) => void }) {
+  const t = useT();
+  const set = (i: number, v: string) => onChange({ ...b, options: b.options.map((o, j) => (j === i ? v : o)) });
+  return (
+    <>
+      <label className={label}>
+        {t("The question")}
+        <textarea rows={2} maxLength={200} className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px]" value={b.question} onChange={(e) => onChange({ ...b, question: e.target.value })} />
+      </label>
+      <label className={label}>
+        {t("Answers")}
+        <select className={inp} value={b.kind} onChange={(e) => onChange({ ...b, kind: e.target.value as typeof b.kind, ...(e.target.value === "choice" && b.options.length < 2 ? { options: [t("Yes"), t("No")] } : {}) })}>
+          <option value="nps">{t("0 to 10")}</option>
+          <option value="stars">{t("1 to 5 stars")}</option>
+          <option value="choice">{t("Words of your own")}</option>
+        </select>
+      </label>
+      {b.kind === "choice" && (
+        <fieldset className="space-y-1.5">
+          <legend className="sr-only">{t("Answers")}</legend>
+          {b.options.map((o, i) => (
+            <div key={i} className="flex items-center gap-1.5">
+              <input aria-label={t("Answer {n}", { n: i + 1 })} maxLength={60} className={field} value={o} onChange={(e) => set(i, e.target.value)} />
+              <button type="button" disabled={b.options.length <= 2} aria-label={t("Remove answer {n}", { n: i + 1 })} className="px-1 text-muted hover:text-stamp disabled:opacity-30" onClick={() => onChange({ ...b, options: b.options.filter((_, j) => j !== i) })}>
+                ×
+              </button>
+            </div>
+          ))}
+          {b.options.length < 5 && (
+            <button type="button" className={quiet} onClick={() => onChange({ ...b, options: [...b.options, ""] })}>
+              {t("Add an answer")}
+            </button>
+          )}
+        </fieldset>
+      )}
+      <label className={label}>
+        {t("Kept on the contact as")}
+        <span className="mt-1 flex items-center gap-1 font-normal text-muted">
+          <code>{KEPT_AS}</code>
+          <input maxLength={30} className={field} value={b.field ?? ""} onChange={(e) => onChange({ ...b, field: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") || undefined })} />
+        </span>
+        <span className={hint}>{t("So filters and emails can use the answer. Leave empty to keep it only in the report.")}</span>
+      </label>
+      <p className="text-xs text-muted">{t("One click answers. The page it opens thanks them and asks for a few words.")}</p>
+    </>
+  );
+}
+
+const FORM_STATUS: Record<string, string> = { draft: m("Draft"), live: m("Live"), paused: m("Paused") };
+export function PageFormFields({ b, onChange }: { b: Of<"form">; onChange: (b: Block) => void }) {
+  const t = useT();
+  const forms = usePageForms() ?? [];
+  return (
+    <label className={label}>
+      {t("Form")}
+      <select className={inp} value={b.form} onChange={(e) => onChange({ ...b, form: e.target.value })}>
+        <option value="">{t("Choose a form")}</option>
+        {forms.map((x) => (
+          <option key={x.id} value={x.id}>
+            {t("{name} ({status})", { name: x.name, status: t(FORM_STATUS[x.status] ?? x.status) })}
+          </option>
+        ))}
+      </select>
+      <span className={hint}>{forms.length ? t("Forms that stand on the page itself. The form must be live before the page can be.") : t("Make a form of the kind “Embedded” under Forms first.")}</span>
+    </label>
   );
 }

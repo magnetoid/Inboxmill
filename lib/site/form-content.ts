@@ -1,16 +1,23 @@
 // Safe to import in browser code (no database imports).
-import type { FormContent } from "@/db/schema";
+import type { FormContent, FormGame } from "@/db/schema";
 import { m } from "@/lib/i18n/translate";
 
 export type FormSide = "a" | "b";
 export const MAX_PRIZES = 8;
+export const MAX_QUESTIONS = 6;
+export const MAX_ANSWERS = 6;
+export const GAMES = ["wheel", "scratch", "gift"] as const satisfies readonly FormGame[];
 /** What the second step of a form is headed when the owner wrote nothing. Show it with `t(STEP_HEADING)`. */
 export const STEP_HEADING = m("One more thing");
 
-/** The content as a visitor's browser may see it: the prizes by name, without codes and odds. */
+/** The content as a visitor's browser may see it: the prizes by name, without codes and odds, and the questions without what each answer leads to. */
 export function publicContent(c: FormContent) {
-  const { wheel, ...rest } = c;
-  return { ...rest, ...(wheel ? { wheel: { labels: wheel.prizes.map((p) => p.label) } } : {}) };
+  const { wheel, quiz, ...rest } = c;
+  return {
+    ...rest,
+    ...(wheel ? { wheel: { game: wheel.game ?? "wheel", labels: wheel.prizes.map((p) => p.label) } } : {}),
+    ...(quiz ? { quiz: { ask: quiz.ask, result: quiz.result, questions: quiz.questions.map((q) => ({ key: q.key, text: q.text, options: q.options.map((o) => o.label) })) } } : {}),
+  };
 }
 
 /** The chance of each prize, in percent. */
