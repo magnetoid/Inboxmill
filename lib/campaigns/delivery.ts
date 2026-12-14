@@ -1,6 +1,7 @@
 // How each mail service treats the owner's emails, and how a campaign did against the ones before it.
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { dayStart } from "@/lib/home";
 
 export type MailService = "gmail" | "outlook" | "yahoo" | "apple" | "other";
 export type Warning = "complaints" | "bounces" | "opens";
@@ -27,7 +28,7 @@ export async function deliveryByProvider(days: number): Promise<Delivery[]> {
       count(*) filter (where s.status = 'complained')::int as complained,
       count(*) filter (where s.status <> 'bounced' and (s.first_opened_at is not null or s.first_clicked_at is not null))::int as opened,
       count(*) filter (where s.status <> 'bounced' and s.first_clicked_at is not null)::int as clicked
-    from sends s where s.phone is null and s.status in ('sent', 'bounced', 'complained') and s.sent_at > now() - make_interval(days => ${days})
+    from sends s where s.phone is null and s.status in ('sent', 'bounced', 'complained') and s.sent_at >= ${dayStart(days - 1)}
     group by 1`);
   const order = [...Object.keys(DOMAINS), "other"];
   const rows = r.rows.sort((a, b) => order.indexOf(a.provider) - order.indexOf(b.provider));

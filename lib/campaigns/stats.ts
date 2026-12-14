@@ -1,5 +1,6 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
+import { dayStart } from "@/lib/home";
 import { getShop } from "@/lib/shop/connection";
 import { COUNTED } from "@/lib/shop/link";
 
@@ -120,7 +121,7 @@ export type Funnel = { sent: number; delivered: number; opened: number; clicked:
  */
 export async function funnel(of: { campaignId: string } | { days: number }): Promise<Funnel> {
   const currency = (await getShop())?.currency ?? "EUR";
-  const where = "campaignId" in of ? sql`s.campaign_id = ${of.campaignId}` : sql`s.sent_at > now() - make_interval(days => ${of.days}) and s.phone is null`;
+  const where = "campaignId" in of ? sql`s.campaign_id = ${of.campaignId}` : sql`s.sent_at >= ${dayStart(of.days - 1)} and s.phone is null`;
   const r = await db.execute<Record<keyof Funnel, number>>(sql`
     select count(*)::int as sent,
       count(*) filter (where s.status <> 'bounced')::int as delivered,
