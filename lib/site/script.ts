@@ -978,7 +978,16 @@ const BODY = String.raw`
     function fire() {
       if (fired || showing) return;
       fired = true;
-      render(form, null, {});
+      // The cart or the page may have changed since: only who it is for still sees it.
+      cartAsked = null;
+      cartFits(form).then(function (fits) {
+        if (showing) fired = false;
+        else if (fits && isFor(form)) render(form, null, {});
+        else {
+          armed = false;
+          armForms();
+        }
+      }).catch(noop);
     }
     if (t.when === "scroll") {
       var onScroll = function () {
@@ -1544,6 +1553,7 @@ const BODY = String.raw`
       } else if (what === "page") {
         lastProduct = "";
         pageView();
+        armForms();
         findProduct();
         placeReviews();
         placeWishes();

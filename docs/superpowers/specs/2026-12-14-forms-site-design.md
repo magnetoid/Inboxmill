@@ -30,7 +30,7 @@ for names: only for somebody new or from their own browser. Answers are checked 
 ## Survey in an email
 
 Block `survey`: a question and `nps` (0 to 10), `stars` (1 to 5) or `choice` (2 to 5 words), and the contact field the answer goes to: `survey_<field>`, so nothing else is overwritten.
-Each answer is a signed link (`{k: "q", s: send, l: "<block>.<answer>"}`) to `/q/[token]`. Mail scanners open links, so opening counts nothing:
+Each answer is a signed link (`{k: "q", s: send, l: [block, number, kind, question, answer, field]}`, so editing the email later changes nothing about it) to `/q/[token]`. Mail scanners open links, so opening counts nothing:
 the page itself sends the answer once it runs in a browser, thanks the person, and asks for a few words, which may be left out.
 A later click changes the answer. Table `survey_answers`, one row for each send and block. The report shows the score and the words.
 

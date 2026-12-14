@@ -23,7 +23,7 @@ export default async function SurveyPage({ params }: { params: Promise<{ token: 
         <div className="rounded-2xl bg-surface p-8 shadow-sm">
           {hit ? (
             <I18nProvider locale={t.locale} catalog={catalogFor(t.locale)}>
-              <Answer token={token} question={hit.block.question} kind={hit.block.kind} label={hit.answer.label} />
+              <Answer token={token} question={hit.reply.question} kind={hit.reply.kind} label={hit.reply.label} />
             </I18nProvider>
           ) : (
             <p className="text-center font-semibold">{t("This link is no longer valid.")}</p>

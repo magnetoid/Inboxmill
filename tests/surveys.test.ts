@@ -1,15 +1,16 @@
 // A question in an email, answered with one click.
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { campaigns, contacts, sends, surveyAnswers } from "@/db/schema";
+import { contacts, sends, surveyAnswers } from "@/db/schema";
 import { stopBoss } from "@/lib/queue";
 import { signToken } from "@/lib/crypto";
 import { createCampaign, updateCampaign } from "@/lib/campaigns/service";
 import { parseBlocks, parsePageBlocks } from "@/lib/email/blocks";
 import { personalFields, sampleHtml } from "@/lib/email/merge";
 import { htmlToText, renderBlocks } from "@/lib/email/render";
+import { replyOf } from "@/lib/email/survey-links";
+import type { Survey } from "@/lib/surveys/types";
 import { prepareForRecipient } from "@/lib/email/tracking";
 import { answerSurvey, readAnswerLink, surveyResults } from "@/lib/surveys/service";
 import { POST } from "@/app/api/surveys/[token]/route";
@@ -25,7 +26,7 @@ beforeEach(async () => {
 
 const nps = { id: "b.1", type: "survey", question: "Would you recommend us?", kind: "nps", field: "recommend" };
 const choice = { id: "b2", type: "survey", question: "What next?", kind: "choice", options: ["Tea", "Cups & mugs"] };
-const token = (send: string, block: string, n: number) => signToken({ k: "q", s: send, l: `${block}.${n}` });
+const token = (send: string, block: string, n: number, all: unknown[] = [nps, choice]) => signToken({ k: "q", s: send, l: replyOf(parseBlocks(all).find((b) => b.id === block) as Survey, n) ?? "" });
 async function sent(blocks: unknown[], email = "a@example.com") {
   const c = await createCampaign("Ask");
   await updateCampaign(c.id, { mode: "blocks", blocks: parseBlocks(blocks) });
@@ -53,9 +54,9 @@ describe("the block", () => {
     const html = await renderBlocks(parseBlocks([nps, choice, stars]), {});
     const email = prepareForRecipient({ html, subject: "Hi", contact: { email: "a@example.com", fields: {} }, sendId: "send-1", linkIds: new Map(), base: "https://mail.example.com" });
     const links = [...email.html.matchAll(/https:\/\/mail\.example\.com\/q\/([\w.-]+)/g)].map((m) => readAnswerLink(m[1]));
-    expect(links.filter((l) => l?.block === "b.1").map((l) => l!.answer)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    expect(links.filter((l) => l?.block === "b2").map((l) => l!.answer)).toEqual([0, 1]);
-    expect(links.filter((l) => l?.block === "s").map((l) => l!.answer)).toEqual([1, 2, 3, 4, 5]);
+    expect(links.filter((l) => l?.block === "b.1").map((l) => l!.n)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(links.filter((l) => l?.block === "b2").map((l) => l!.n)).toEqual([0, 1]);
+    expect(links.filter((l) => l?.block === "s").map((l) => l!.n)).toEqual([1, 2, 3, 4, 5]);
     expect(links.every((l) => l?.sendId === "send-1")).toBe(true);
     expect(email.html).not.toContain("{{");
     expect(email.text.match(/\/q\//g)).toHaveLength(18);
@@ -83,15 +84,18 @@ describe("answering", () => {
 
   it("refuses what was never asked", async () => {
     const { send } = await sent([nps, choice]);
-    for (const t of [token(send.id, "b.1", 11), token(send.id, "b2", 2), token(send.id, "gone", 1), token(randomUUID(), "b.1", 1), token("test", "b.1", 1), signToken({ k: "c", s: send.id, l: "b.1.1" }), "x.y"]) expect((await answerSurvey(t)).ok).toBe(false);
+    for (const t of [token(send.id, "b.1", 11), token(send.id, "b2", 2), token(randomUUID(), "b.1", 1), token("test", "b.1", 1), signToken({ k: "c", s: send.id, l: "b.1.1" }), "x.y"]) expect((await answerSurvey(t)).ok).toBe(false);
     expect(await rows()).toHaveLength(0);
   });
 
-  it("someone who got version B answers what version B asked", async () => {
-    const { c, send } = await sent([nps]);
-    await db.update(campaigns).set({ abTest: { subjectB: "B", testPercent: 100, metric: "clicks", waitHours: 4, blocksB: [{ ...nps, question: "B asks" }] } as never }).where(eq(campaigns.id, c.id));
-    await db.update(sends).set({ variant: "b" }).where(eq(sends.id, send.id));
-    expect(await answerSurvey(token(send.id, "b.1", 5))).toMatchObject({ question: "B asks" });
+  it("a link keeps its meaning after the email is changed", async () => {
+    const { c, send } = await sent([choice]);
+    const tea = token(send.id, "b2", 0);
+    await updateCampaign(c.id, { blocks: parseBlocks([{ ...choice, options: ["Coffee", "Tea"] }]) });
+    expect(await answerSurvey(tea)).toMatchObject({ question: "What next?", label: "Tea" });
+    await updateCampaign(c.id, { blocks: parseBlocks([{ id: "t", type: "text", text: "Hi" }]) });
+    expect(await answerSurvey(tea)).toMatchObject({ ok: true, label: "Tea" });
+    expect((await surveyResults(c.id))[0]).toMatchObject({ question: "What next?", answers: 1, counts: [{ label: "Tea", n: 1 }] });
   });
 
   it("the endpoint answers, and stays calm about nonsense", async () => {

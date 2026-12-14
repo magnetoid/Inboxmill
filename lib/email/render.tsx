@@ -158,7 +158,7 @@ function BlockView({ b, t, width, words, place }: Shown) {
       );
     }
     case "survey": {
-      const link = (n: number) => surveyTag(b.id, n);
+      const link = (n: number) => surveyTag(b, n);
       const answers = answersOf(b);
       const side = align === "left" ? {} : align === "right" ? { marginLeft: "auto" } : { margin: "0 auto" };
       return (

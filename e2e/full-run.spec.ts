@@ -10,6 +10,7 @@ import { makeContactsCsv } from "../scripts/make-contacts-csv";
 import { Client as Db } from "pg";
 import sharp from "sharp";
 import { signToken } from "../lib/crypto";
+import { replyOf } from "../lib/email/survey-links";
 import { reviewUrl } from "../lib/reviews/link";
 import { E2E } from "../playwright.config";
 
@@ -2434,6 +2435,24 @@ test("the owner starts a form from a design, makes a landing page with a quiz, a
     if (shots) await passer.screenshot({ path: `${shots}/a7-gift-won.png` });
     await pocket.close();
 
+    // A form for fuller carts: one emptied before it opens keeps it away, one filled again brings it back
+    await sql.query(`update forms set trigger = trigger || '{"seconds": 3, "who": {"cartMin": 10}}'::jsonb where name = 'Presents'`);
+    const basket = await browser.newContext(phone);
+    const buyer = await basket.newPage();
+    listen(buyer);
+    const worth = (n: number) => buyer.evaluate((x) => (window as unknown as { inboxmill: { push(c: unknown[]): void } }).inboxmill.push(["cart_total", x]), n);
+    await buyer.goto(`http://${host}/`);
+    await expect(buyer.locator("#picks").getByRole("link").first()).toBeVisible();
+    await worth(20);
+    await buyer.waitForTimeout(1500);
+    await worth(0);
+    await buyer.waitForTimeout(4500);
+    const offer = buyer.getByRole("heading", { name: "Pick a present" });
+    await expect(offer).toHaveCount(0);
+    await worth(20);
+    await expect(offer).toBeVisible({ timeout: 15_000 });
+    await basket.close();
+
     // A landing page with a form of its own, which asks a question first
     await page.goto("/forms");
     await page.getByRole("button", { name: "New page" }).click();
@@ -2487,11 +2506,12 @@ test("the owner starts a form from a design, makes a landing page with a quiz, a
     if (shots) await page.screenshot({ path: `${shots}/a7-forms.png`, fullPage: true });
 
     // A question in an email that went out: one click answers it
+    const question = { id: "ask1", type: "survey", kind: "nps" as const, question: "Would you recommend us?", options: [] };
     const [sent] = (await sql.query("select s.id, s.campaign_id from sends s join contacts c on c.id = s.contact_id join campaigns k on k.id = s.campaign_id where k.flow_id is null and k.ab_test is null and s.variant is null limit 1")).rows as { id: string; campaign_id: string }[];
-    await sql.query("update campaigns set blocks = blocks || $2::jsonb where id = $1", [sent.campaign_id, JSON.stringify([{ id: "ask1", type: "survey", kind: "nps", question: "Would you recommend us?" }])]);
+    await sql.query("update campaigns set blocks = blocks || $2::jsonb where id = $1", [sent.campaign_id, JSON.stringify([question])]);
     const answer = await walk.newPage();
     listen(answer);
-    const asked = (n: number) => `/q/${signToken({ k: "q", s: sent.id, l: `ask1.${n}` })}`;
+    const asked = (n: number) => `/q/${signToken({ k: "q", s: sent.id, l: replyOf(question, n)! })}`;
     // A mail scanner that only opens the address has answered nothing
     expect((await page.request.get(asked(3))).ok()).toBe(true);
     expect((await sql.query("select 1 from survey_answers")).rows).toEqual([]);

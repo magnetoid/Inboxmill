@@ -5,6 +5,7 @@ import { campaigns, contacts, sends, surveyAnswers } from "@/db/schema";
 import { blocksOfB } from "@/lib/campaigns/service";
 import { verifyToken } from "@/lib/crypto";
 import type { Block } from "@/lib/email/blocks";
+import { readReply, type Reply } from "@/lib/email/survey-links";
 import { everyBlock } from "@/lib/email/tree";
 import { plainWords } from "@/lib/text";
 import { answersOf, WORDS_MAX, type Survey } from "./types";
@@ -12,23 +13,18 @@ import { answersOf, WORDS_MAX, type Survey } from "./types";
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const surveysIn = (blocks: Block[]) => everyBlock(blocks).filter((b): b is Survey => b.type === "survey");
 
-export function readAnswerLink(token: string): { sendId: string; block: string; answer: number } | null {
+export function readAnswerLink(token: string): (Reply & { sendId: string }) | null {
   const t = verifyToken(token);
-  const x = t?.k === "q" ? /^([\s\S]+)\.(\d{1,2})$/.exec(t.l ?? "") : null;
-  return x ? { sendId: t!.s, block: x[1], answer: Number(x[2]) } : null;
+  const reply = t?.k === "q" ? readReply(t.l) : null;
+  return reply ? { ...reply, sendId: t!.s } : null;
 }
 
-/** What a link answers, as the email asks it. Null when the link leads nowhere, such as one from a test. */
+/** What a link answers, as the email asked it. Null when the link leads nowhere, such as one from a test. */
 export async function surveyBehind(token: string) {
-  const link = readAnswerLink(token);
-  if (!link || !UUID.test(link.sendId)) return null;
-  const [row] = await db.select({ send: sends, campaign: campaigns }).from(sends).innerJoin(campaigns, eq(campaigns.id, sends.campaignId)).where(eq(sends.id, link.sendId));
-  if (!row) return null;
-  const side = row.send.variant ?? (row.campaign.abTest ? row.campaign.abWinner : null);
-  const blocks = (side === "b" && blocksOfB(row.campaign as never)) || (row.campaign.blocks as Block[]);
-  const block = surveysIn(blocks).find((b) => b.id === link.block);
-  const answer = block && answersOf(block).find((a) => a.n === link.answer);
-  return block && answer ? { send: row.send, block, answer } : null;
+  const reply = readAnswerLink(token);
+  if (!reply || !UUID.test(reply.sendId)) return null;
+  const [send] = await db.select().from(sends).where(eq(sends.id, reply.sendId));
+  return send ? { send, reply } : null;
 }
 
 export type Answered = { ok: true; question: string; kind: Survey["kind"]; label: string; words: string } | { ok: false };
@@ -37,19 +33,19 @@ export type Answered = { ok: true; question: string; kind: Survey["kind"]; label
 export async function answerSurvey(token: string, words?: unknown): Promise<Answered> {
   const hit = await surveyBehind(token);
   if (!hit) return { ok: false };
-  const { send, block, answer } = hit;
+  const { send, reply } = hit;
   const said = typeof words === "string" ? plainWords(words, WORDS_MAX, true) : undefined;
-  const now = { question: block.question, kind: block.kind, score: answer.n, label: answer.label, answeredAt: new Date(), ...(said === undefined ? {} : { words: said }) };
+  const now = { question: reply.question, kind: reply.kind, score: reply.n, label: reply.label, answeredAt: new Date(), ...(said === undefined ? {} : { words: said }) };
   const row = await db.transaction(async (tx) => {
     const [r] = await tx
       .insert(surveyAnswers)
-      .values({ sendId: send.id, campaignId: send.campaignId, contactId: send.contactId, block: block.id, ...now })
+      .values({ sendId: send.id, campaignId: send.campaignId, contactId: send.contactId, block: reply.block, ...now })
       .onConflictDoUpdate({ target: [surveyAnswers.sendId, surveyAnswers.block], set: now })
       .returning();
-    if (block.field && send.contactId) await tx.update(contacts).set({ fields: sql`${contacts.fields} || ${JSON.stringify({ [`survey_${block.field}`]: answer.label })}::jsonb` }).where(eq(contacts.id, send.contactId));
+    if (reply.field && send.contactId) await tx.update(contacts).set({ fields: sql`${contacts.fields} || ${JSON.stringify({ [`survey_${reply.field}`]: reply.label })}::jsonb` }).where(eq(contacts.id, send.contactId));
     return r;
   });
-  return { ok: true, question: row.question, kind: block.kind, label: row.label, words: row.words };
+  return { ok: true, question: row.question, kind: reply.kind, label: row.label, words: row.words };
 }
 
 export type SurveyResult = {

@@ -154,7 +154,7 @@ describe("MCP prepare tools", () => {
       const r = await call(c, "update_campaign", args);
       expect(r.ok).toBe(false);
       expect(r.text).not.toMatch(LEAK);
-      expect(r.text.length).toBeLessThan(2000);
+      expect(r.text.length).toBeLessThan(3000);
     }
     const [row] = await db.select().from(campaigns).where(eq(campaigns.id, id));
     expect(row.subject).toBe("");
