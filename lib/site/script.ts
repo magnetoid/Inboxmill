@@ -300,10 +300,10 @@ const BODY = String.raw`
     ".under{position:absolute;inset:0;display:grid;place-items:center;padding:12px;text-align:center;font-size:20px;font-weight:700;overflow-wrap:anywhere}" +
     ".scratch canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}" +
     ".scratch.open canvas{opacity:0;pointer-events:none;transition:opacity .4s}" +
-    ".gifts{display:flex;justify-content:center;gap:14px;margin:4px 0 16px}" +
+    ".gifts{display:flex;justify-content:center;gap:14px;margin:12px 0 16px}" +
     ".gift{width:84px;height:84px;padding:0;background:none;border:0;border-radius:12px;color:var(--accent)}" +
     "button.gift{cursor:pointer}" +
-    ".gift svg{display:block;width:100%;height:100%}" +
+    ".gift svg{display:block;width:100%;height:100%;overflow:visible}" +
     ".gift .lid{transform-origin:20% 40%;transition:transform .5s ease-out}" +
     ".gift.open .lid{transform:translate(-4px,-12px) rotate(-18deg)}" +
     ".gifts.done .gift:not(.open){opacity:.35}" +
@@ -542,6 +542,10 @@ const BODY = String.raw`
     img.src = src;
     img.alt = "";
     img.loading = "lazy";
+    // A picture the shop took away leaves an empty frame, not a broken one.
+    img.onerror = function () {
+      if (img.parentNode) img.parentNode.removeChild(img);
+    };
     return img;
   }
 

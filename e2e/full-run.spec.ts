@@ -2378,7 +2378,8 @@ test("the owner starts a form from a design, makes a landing page with a quiz, a
     await page.getByRole("button", { name: "New form" }).click();
     const create = page.getByRole("dialog", { name: "New form" });
     await create.getByPlaceholder("Welcome popup").fill("Presents");
-    await create.getByRole("radio", { name: /^Gift boxes/ }).check({ force: true });
+    await create.getByText("Gift boxes", { exact: true }).click();
+    await expect(create.getByRole("radio", { name: /^Gift boxes/ })).toBeChecked();
     await expect(create.getByText("Kind", { exact: true })).toHaveCount(0);
     if (shots) await page.screenshot({ path: `${shots}/a7-gallery.png` });
     await create.getByRole("button", { name: "Create and edit" }).click();
@@ -2452,8 +2453,8 @@ test("the owner starts a form from a design, makes a landing page with a quiz, a
     await expect(page.getByText("Live", { exact: true })).toBeVisible();
 
     await page.goto(editorUrl);
-    await page.getByLabel("Title").fill("Find your tea");
-    await page.getByLabel("Description").fill("Two clicks to the tea that suits you.");
+    await page.getByLabel(/^Title/).fill("Find your tea");
+    await page.getByLabel(/^Description/).fill("Two clicks to the tea that suits you.");
     await expect(page.getByText("Not saved yet")).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/a7-page-editor.png`, fullPage: true });
     await page.getByRole("button", { name: "Preview", exact: true }).click();
@@ -2482,10 +2483,11 @@ test("the owner starts a form from a design, makes a landing page with a quiz, a
     await page.goto("/forms");
     const row = page.getByRole("row").filter({ hasText: "/p/which-tea" });
     await expect(row).toContainText("100");
+    await expect(page.getByRole("row").filter({ hasText: "Presents" })).toContainText("Popup");
     if (shots) await page.screenshot({ path: `${shots}/a7-forms.png`, fullPage: true });
 
     // A question in an email that went out: one click answers it
-    const [sent] = (await sql.query("select s.id, s.campaign_id from sends s join contacts c on c.id = s.contact_id join campaigns k on k.id = s.campaign_id where c.email = 'visitor@example.com' and k.flow_id is null and k.ab_test is null and s.variant is null limit 1")).rows as { id: string; campaign_id: string }[];
+    const [sent] = (await sql.query("select s.id, s.campaign_id from sends s join contacts c on c.id = s.contact_id join campaigns k on k.id = s.campaign_id where k.flow_id is null and k.ab_test is null and s.variant is null limit 1")).rows as { id: string; campaign_id: string }[];
     await sql.query("update campaigns set blocks = blocks || $2::jsonb where id = $1", [sent.campaign_id, JSON.stringify([{ id: "ask1", type: "survey", kind: "nps", question: "Would you recommend us?" }])]);
     const answer = await walk.newPage();
     listen(answer);

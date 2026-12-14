@@ -56,7 +56,7 @@ export const FORM_DESIGNS: readonly FormDesign[] = [
     name: m("Gift boxes"),
     about: m("Visitors open one of three boxes. Fits holidays and birthdays."),
     kind: "popup",
-    content: { heading: m("Pick a present"), text: m("Three boxes, and one is yours when you join our letter."), button: m("Show me the boxes"), teaser: m("A present for you"), background: "#7f1d1d", ink: "#fff7ed", accent: "#166534", wheel: { game: "gift", prizes: START_PRIZES } },
+    content: { heading: m("Pick a present"), text: m("Three boxes, and one is yours when you join our letter."), button: m("Show me the boxes"), teaser: m("A present for you"), background: "#fff5ee", ink: "#14532d", accent: "#b91c1c", wheel: { game: "gift", prizes: START_PRIZES } },
     trigger: { seconds: 10, who: { visitor: "new" } },
   },
   {

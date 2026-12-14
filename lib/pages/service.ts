@@ -7,9 +7,8 @@ import { forms, landingPages } from "@/db/schema";
 import { parsePageBlocks, type Block } from "@/lib/email/blocks";
 import { everyBlock } from "@/lib/email/tree";
 import { themeSchema, type ThemePatch } from "@/lib/email/theme";
-import { customerT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
-import { createForm, defaultContent } from "@/lib/site/forms";
+import { createForm } from "@/lib/site/forms";
 import { baseUrl } from "@/lib/workspace/context";
 
 export type PageStatus = "draft" | "live" | "paused";
@@ -45,7 +44,7 @@ export async function livePage(address: string): Promise<LandingPage | null> {
 }
 export const pageUrl = async (address: string): Promise<string> => `${await baseUrl()}/p/${address}`;
 
-/** A new draft with a few words and a form. `form`: one of the embedded forms, or nothing to make a new one. */
+/** A new draft with its name as a heading, and a form. `form`: one of the embedded forms, or nothing to make a new one. */
 export async function createPage(input: { name: string; form?: string }): Promise<LandingPage> {
   const name = input.name.trim().slice(0, 120);
   if (!name) throw new Error(m("Give the page a name."));
@@ -53,12 +52,10 @@ export async function createPage(input: { name: string; form?: string }): Promis
   const [given] = input.form && UUID.test(input.form) ? await db.select({ id: forms.id }).from(forms).where(and(eq(forms.id, input.form), eq(forms.kind, "embedded"))) : [];
   if (input.form && !given) throw new Error(m("Choose a form that stands on the page itself."));
   const form = given ?? (await createForm({ name, kind: "embedded" }));
-  const tc = await customerT();
-  const words = defaultContent();
   const id = () => randomUUID().slice(0, 8);
   const blocks = parsePageBlocks([
-    { id: id(), type: "heading", text: tc(words.heading), align: "center" },
-    { id: id(), type: "text", text: tc(words.text), style: { align: "center" } },
+    // The form brings its own words, so the page starts with what it is about.
+    { id: id(), type: "heading", text: name, align: "center" },
     { id: id(), type: "form", form: form.id },
   ]);
   const wish = slugOf(name) || "page";

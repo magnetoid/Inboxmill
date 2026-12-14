@@ -188,7 +188,7 @@ function BlockView({ b, t, width, words, place }: Shown) {
     }
     case "form":
       // The site script puts the form in, on the page it is for (lib/pages/render.ts).
-      return <div data-inboxmill-form={b.form} style={{ margin: "0 0 24px" }} />;
+      return <div data-inboxmill-form={b.form} style={{ maxWidth: 480, margin: "0 auto 24px" }} />;
     case "coupon":
       return (
         <Section style={{ margin: "0 0 24px", padding: "18px 16px", border: `2px dashed ${ink}`, borderRadius: r, textAlign: align ?? "center" }}>

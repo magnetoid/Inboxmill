@@ -37,10 +37,10 @@ describe("landing pages", () => {
 
   it("start with words and a form of their own, and go live once that form is live", async () => {
     const p = await createPage({ name: "Launch" });
-    expect(p.blocks.map((b) => b.type)).toEqual(["heading", "text", "form"]);
+    expect(p.blocks.map((b) => b.type)).toEqual(["heading", "form"]);
     expect(await setPageStatus(p.id, "live")).toMatchObject({ ok: false });
     expect((await open("launch")).status).toBe(404);
-    const form = (p.blocks[2] as { form: string }).form;
+    const form = (p.blocks[1] as { form: string }).form;
     await updateForm(form, { confirm: false });
     await setFormStatus(form, "live");
     expect(await setPageStatus(p.id, "live")).toEqual({ ok: true });
@@ -56,7 +56,7 @@ describe("landing pages", () => {
     const { p } = await live();
     await expect(updatePage(p.id, { blocks: [{ id: "f", type: "form", form: popup.id }] })).rejects.toThrow(/live first/);
     await expect(updatePage(p.id, { blocks: [] })).rejects.toThrow(/empty/);
-    expect((await getPage(p.id))!.blocks).toHaveLength(3);
+    expect((await getPage(p.id))!.blocks).toHaveLength(2);
   });
 
   it("run nothing but our own script, whatever the owner wrote", async () => {

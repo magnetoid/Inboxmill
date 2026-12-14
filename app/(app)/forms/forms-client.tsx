@@ -7,11 +7,11 @@ import { field, primary, quiet } from "./styles";
 import { addSiteAction, createFormAction, removeSiteAction } from "./actions";
 import { useFormat, useT } from "@/components/i18n";
 import { m } from "@/lib/i18n/translate";
+import { KIND_LABEL } from "@/lib/site/form-content";
 import { FORM_DESIGNS, type FormDesign } from "@/lib/site/form-designs";
 
-export { field, primary, quiet };
+export { field, primary, quiet, KIND_LABEL };
 
-export const KIND_LABEL: Record<string, string> = { popup: m("Popup"), slide_in: m("Slide-in"), bar: m("Bar"), embedded: m("Embedded"), stock: m("Back in stock") };
 const KIND_HELP: Record<string, string> = {
   popup: m("Opens in the middle of the page, over everything else."),
   slide_in: m("A small box that slides into the bottom corner."),
@@ -47,7 +47,7 @@ function DesignTile({ d, checked, onChoose }: { d: FormDesign; checked: boolean;
   const t = useT();
   const { background, ink, accent, wheel, quiz } = d.content;
   return (
-    <label className="block cursor-pointer text-[13px]">
+    <label className="relative block cursor-pointer text-[13px]">
       <input type="radio" name="design" value={d.id} checked={checked} onChange={onChoose} className="peer sr-only" />
       <span aria-hidden className="relative mb-2 block h-32 overflow-hidden rounded-xl bg-mist ring-1 ring-line transition-shadow peer-checked:ring-2 peer-checked:ring-blue peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue">
         <span
@@ -105,7 +105,7 @@ export function NewFormButton() {
             <fieldset>
               <legend className="mb-2 text-[13px] font-medium">{t("Start from")}</legend>
               <div className="grid max-h-[46vh] grid-cols-2 gap-x-3 gap-y-4 overflow-y-auto p-1 sm:grid-cols-3">
-                <label className="block cursor-pointer text-[13px]">
+                <label className="relative block cursor-pointer text-[13px]">
                   <input type="radio" name="design" value="" checked={!design} onChange={() => setDesign("")} className="peer sr-only" />
                   <span aria-hidden className="mb-2 grid h-32 place-items-center rounded-xl border border-dashed border-line text-muted peer-checked:border-transparent peer-checked:ring-2 peer-checked:ring-blue peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue">
                     <Plus size={20} />

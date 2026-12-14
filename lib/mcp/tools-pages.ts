@@ -49,7 +49,7 @@ export const pageTools = [
   tool({
     name: "create_landing_page",
     title: "Create a landing page",
-    description: "Makes a draft page with a heading, a text and a form. Without form_id a new embedded form is made for it. Change it with update_landing_page. Nobody can open it until the owner puts it live.",
+    description: "Makes a draft page with its name as a heading, and a form. Without form_id a new embedded form is made for it. Change it with update_landing_page. Nobody can open it until the owner puts it live.",
     access: "prepare",
     input: { name: z.string().trim().min(1).max(120), form_id: z.uuid().optional().describe("One of the embedded forms from list_forms.") },
     summary: (a) => `"${a.name}"`,

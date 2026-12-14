@@ -2,6 +2,8 @@
 import type { FormContent, FormGame } from "@/db/schema";
 import { m } from "@/lib/i18n/translate";
 
+// Not in a file for the browser only: the server reads it too.
+export const KIND_LABEL: Record<string, string> = { popup: m("Popup"), slide_in: m("Slide-in"), bar: m("Bar"), embedded: m("Embedded"), stock: m("Back in stock") };
 export type FormSide = "a" | "b";
 export const MAX_PRIZES = 8;
 export const MAX_QUESTIONS = 6;
