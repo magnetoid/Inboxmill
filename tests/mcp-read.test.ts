@@ -13,7 +13,7 @@ import { createCampaign, updateCampaign } from "@/lib/campaigns/service";
 import { runCampaign, startCampaign } from "@/lib/campaigns/send";
 import { stopBoss } from "@/lib/queue";
 
-const READ_TOOLS = ["get_overview", "search_contacts", "get_contact", "list_tags", "list_fields", "list_filters", "count_filter", "list_campaigns", "get_campaign", "preview_campaign", "get_campaign_report", "get_shop_overview", "list_products", "list_orders", "check_campaign", "get_delivery_report"];
+const READ_TOOLS = ["get_overview", "search_contacts", "get_contact", "list_tags", "list_fields", "list_filters", "count_filter", "list_campaigns", "get_campaign", "preview_campaign", "get_campaign_report", "get_shop_overview", "list_products", "list_orders", "check_campaign", "get_delivery_report", "get_sales_report", "get_product_report", "get_customer_value"];
 const LEAK = /syntax|relation|drizzle|select |postgres|stack/i;
 
 describe("MCP endpoint", () => {
@@ -57,6 +57,10 @@ describe("MCP endpoint", () => {
     expect(r.data).toMatchObject({ can_be_sent: false, broken_links: [] });
     expect(r.data.findings[0]).toMatchObject({ level: "must fix", what: expect.stringContaining("postal address") });
     expect((await call(client, "get_delivery_report", { days: 90 })).ok).toBe(true);
+    expect((await call(client, "get_sales_report", { days: 365 })).data).toMatchObject({ days: 365, all: { orders: expect.any(Number) }, flows: expect.any(Array), forms: expect.any(Array) });
+    expect((await call(client, "get_product_report")).data).toMatchObject({ days: 30, products: expect.any(Array), first_purchases: { by_first_product: expect.any(Array) } });
+    expect((await call(client, "get_customer_value")).data).toMatchObject({ customers: expect.any(Number), by_quarter_of_first_order: expect.any(Array) });
+    expect((await call(client, "get_sales_report", { days: 5000 })).ok).toBe(false);
   });
 
   it("finds and reads contacts", async () => {

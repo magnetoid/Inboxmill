@@ -87,7 +87,7 @@ Bounces and complaints from every API provider, a suppression list, one-click un
 <td valign="top">
 
 ### Reports and predictions
-Opens, clicks, sales from email, texts and social numbers. For each customer: the next likely order, the risk of losing them, and expected spend.
+A page of cards you [arrange yourself](docs/reports.md): where sales come from, what sells and what is bought together, what a customer is worth, opens, clicks, texts and social numbers. Every table downloads as CSV, and the week can come by email. For each customer: the next likely order, the risk of losing them, and expected spend.
 
 </td>
 </tr>
@@ -211,6 +211,7 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 
 | Guide | What it covers |
 |---|---|
+| [Reports](docs/reports.md) | Every card and how it counts, downloads, the weekly email |
 | [Mail providers and sending domains](docs/mail-providers.md) | SMTP, Amazon SES, Postmark, Resend, Mailgun, SendGrid, bounce reports, DNS checks |
 | [Connecting your shop](docs/shop.md) | WooCommerce, Shopify, Vendure, Medusa and Payload, what counts as an order, revenue per campaign, segments |
 | [Campaigns](docs/campaigns.md) | The three steps, test sends, topics, A/B tests, SMS and WhatsApp campaigns, CSV export |

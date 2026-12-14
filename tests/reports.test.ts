@@ -5,6 +5,7 @@ import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
 import { createCampaign } from "@/lib/campaigns/service";
 import { report } from "@/lib/reports";
+import { deliveryByProvider } from "@/lib/campaigns/delivery";
 
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000);
 
@@ -40,6 +41,15 @@ describe("reports", () => {
     const wide = await report(90);
     expect(wide.top.map((t) => t.name)).toEqual(["Winter teas"]); // 120 days ago is outside 90 too
     expect(wide.daily).toHaveLength(90);
+  });
+
+  it("every card counts the same whole days", async () => {
+    const c = await createCampaign("Edge");
+    // Thirty days ago to the minute: part of no whole day of the last thirty.
+    await db.insert(sends).values({ campaignId: c.id, email: "a@gmail.com", status: "sent", sentAt: new Date(ago(30).getTime() + 5000) });
+    const r = await report(30);
+    expect([r.sent, r.funnel.sent, r.daily.reduce((n, d) => n + d.sent, 0)]).toEqual([0, 0, 0]);
+    expect(await deliveryByProvider(30)).toEqual([]);
   });
 
   it("is all zeros for a new installation", async () => {

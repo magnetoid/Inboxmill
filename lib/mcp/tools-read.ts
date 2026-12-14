@@ -4,6 +4,8 @@ import { flowPeople, flowStepStats, getFlow, listFlows, type StepStat } from "@/
 import { describeAbout, describeTrigger, type Rules, type Step } from "@/lib/flows/types";
 import { listEndpoints } from "@/lib/events/endpoints";
 import { listMembers } from "@/lib/team";
+import { paidIn } from "@/lib/home";
+import { boughtTogether, customerValue, firstPurchases, flowSales, formSales, productSales, sales, WINDOWS, type Part } from "@/lib/reports/sales";
 
 /** Steps that read the same way they are written, for get_flow and update_flow. */
 export function plainStep(s: Exclude<Step, { type: "wait" | "email" | "check" | "split" | "push" }>): Record<string, unknown> {
@@ -57,7 +59,7 @@ import { htmlToText } from "@/lib/email/render";
 import { describeSendTime } from "@/lib/campaigns/timing-types";
 import { getActiveProviderRow } from "@/lib/providers";
 import { listDomains } from "@/lib/domains/service";
-import { idArg, PAGE_SIZE, pageArg, tool, ToolError } from "./tool";
+import { idArg, PAGE_SIZE, daysArg, pageArg, tool, ToolError } from "./tool";
 import { brokenLinks, findingText, preflight } from "@/lib/campaigns/preflight";
 import { deliveryByProvider } from "@/lib/campaigns/delivery";
 import { makeT } from "@/lib/i18n/translate";
@@ -428,6 +430,73 @@ export const readTools = [
         last_update: iso(o.lastSyncAt),
         last_update_problem: o.lastError,
         last_30_days: { orders: o.orders, revenue: o.revenueCents / 100, orders_from_campaigns: o.fromCampaigns.orders, revenue_from_campaigns: o.fromCampaigns.revenueCents / 100 },
+      };
+    },
+  }),
+  tool({
+    name: "get_sales_report",
+    title: "Sales report",
+    description: "Where the shop's sales came from in the last days: campaigns, flows and everything else, first orders and returning customers, then each flow and each form with what it brought. Clicks in SMS and WhatsApp are not measured, so nothing is credited to them.",
+    access: "read",
+    input: { days: daysArg },
+    summary: (a) => `${a.days ?? 30} days`,
+    async run(a) {
+      const days = a.days ?? 30;
+      const [s, flows, forms] = await Promise.all([sales(days), flowSales(days), formSales(days)]);
+      const part = (p: Part) => ({ orders: p.orders, revenue: p.revenueCents / 100 });
+      return {
+        days,
+        shop_connected: s.shop,
+        currency: s.currency,
+        all: part(s.all),
+        from_campaigns: part(s.campaigns),
+        from_flows: part(s.flows),
+        not_from_an_email: part(s.rest),
+        new_customers: part(s.fresh),
+        returning_customers: part(s.returning),
+        flows: flows.map((f) => ({ id: f.id, name: f.name, sent: f.sent, clicked: f.clicked, ...part(f) })),
+        forms: forms.map((f) => ({ id: f.id, name: f.name, signups: f.signups, ...part(f) })),
+      };
+    },
+  }),
+  tool({
+    name: "get_product_report",
+    title: "Product report",
+    description: "What sold in the last days (pieces, orders, revenue, how many of a year's buyers bought it again), which products the same people buy, and what people spend in the 90 days after a first order with a product. Revenue is null when the shop does not say what each line cost.",
+    access: "read",
+    input: { days: daysArg },
+    summary: (a) => `${a.days ?? 30} days`,
+    async run(a) {
+      const days = a.days ?? 30;
+      const [{ currency }, rows, pairs, first] = await Promise.all([paidIn(), productSales(days, 50), boughtTogether(20), firstPurchases(20)]);
+      return {
+        days,
+        currency,
+        products: rows.map((p) => ({ product_id: p.product, name: p.name, pieces: p.pieces, orders: p.orders, revenue: p.revenueCents === null ? null : p.revenueCents / 100, buyers_in_a_year: p.buyers, bought_again: p.again })),
+        bought_by_the_same_people: pairs.map((p) => ({ product: p.one, other: p.other, people: p.people })),
+        first_purchases: {
+          everyone: { people: first.people, average_spent_in_90_days: first.averageCents / 100 },
+          by_first_product: first.products.map((p) => ({ product_id: p.product, name: p.name, people: p.people, ordered_again: p.again, average_spent_in_90_days: p.averageCents / 100 })),
+        },
+      };
+    },
+  }),
+  tool({
+    name: "get_customer_value",
+    title: "Customer value",
+    description: "What a customer is worth: the average spent so far, and for each of the last 8 quarters what its new customers spent within 30, 90, 180 and 365 days of their first order. Null until everyone of that quarter has been a customer that long.",
+    access: "read",
+    input: {},
+    summary: () => "",
+    async run() {
+      const v = await customerValue();
+      return {
+        currency: v.currency,
+        customers: v.people,
+        average_spent: v.averageCents / 100,
+        orders_each: Math.round(v.ordersEach * 100) / 100,
+        average_order: v.orderCents / 100,
+        by_quarter_of_first_order: v.quarters.map((q) => ({ quarter: q.quarter, new_customers: q.people, first_order: q.firstCents / 100, ...Object.fromEntries(WINDOWS.map((d, i) => [`within_${d}_days`, q.after[i] === null ? null : q.after[i]! / 100])) })),
       };
     },
   }),

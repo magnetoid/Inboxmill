@@ -27,6 +27,7 @@ import { publishRound, workWaiting } from "@/lib/social/publish";
 import { pruneWebhookEvents } from "@/lib/connectors/store";
 import { computePredictions } from "@/lib/predictions/compute";
 import { recordMoves } from "@/lib/predictions/moves";
+import { sendWeekly } from "@/lib/reports/weekly";
 import { countEngagement, engagementCounted } from "@/lib/contacts/engagement";
 import { recordSizes } from "@/lib/contacts/growth";
 import { deliverRound, deliveriesDue, pruneDeliveries, recoverDeliveries } from "@/lib/events/deliver";
@@ -149,6 +150,8 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
   if (now.getUTCMinutes() % 15 === 5) await computePredictions().catch((e) => console.error("[predictions] failed", e instanceof Error ? e.message : e));
   // Scores are counted each night. The first time they do not wait for it: until then no filter on them finds anyone.
   if (now.getUTCMinutes() % 15 === 6 && !(await engagementCounted())) await countEngagement().catch((e) => console.error("[contacts] counting engagement failed", e instanceof Error ? e.message : e));
+  // Last week's numbers, on Monday morning, to whoever the owner chose.
+  if (now.getUTCMinutes() % 15 === 11) await sendWeekly(now).catch((e) => console.error("[reports] the weekly email failed", e instanceof Error ? e.message : e));
   // Once a night is plenty for tidying: the first round after 03:00 UTC, so a busy or restarted worker does not skip a night.
   const today = now.toISOString().slice(0, 10);
   if (now.getUTCHours() >= 3 && (await readSetting<{ day: string }>("nightly"))?.day !== today) {

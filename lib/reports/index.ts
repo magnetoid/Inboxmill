@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { funnel, overviewStats, type Funnel } from "@/lib/campaigns/stats";
+import { dayStart } from "@/lib/home";
 import { getShop } from "@/lib/shop/connection";
 import { COUNTED } from "@/lib/shop/link";
 
@@ -26,7 +27,8 @@ export type Report = {
 export async function report(days: 30 | 90): Promise<Report> {
   const shop = await getShop();
   const currency = shop?.currency ?? "EUR";
-  const since = sql`now() - make_interval(days => ${days})`;
+  // Whole days with today, the same as Home and the chart below.
+  const since = dayStart(days - 1);
   const paid = sql`o.status in (${sql.join(COUNTED.map((s) => sql`${s}`), sql`, `)}) and o.currency = ${currency}`;
   const [totals, texts, top, o, steps] = await Promise.all([
     db.execute<Record<string, string>>(sql`
