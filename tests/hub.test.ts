@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts, flowRuns, flows, hubCodes, products, siteEvents, visitors, wishlistItems } from "@/db/schema";
+import { contacts, flowRuns, flows, hubCodes, products, shops, siteEvents, visitors, wishlistItems } from "@/db/schema";
 import { GET as openAccount } from "@/app/a/[token]/route";
 import { POST as wish } from "@/app/api/site/wishlist/route";
 import { signToken } from "@/lib/crypto";
@@ -426,6 +426,7 @@ describe("flows from the wish list", () => {
     expect((await runs())[0][0]).toBe(c.id);
   });
   it("comes ready-made, and says what starts it", async () => {
+    await db.insert(shops).values({ url: "https://shop.example.com", consumerKey: "ck", secret: "x", currency: "EUR" });
     for (const id of ["wishlist", "wishlist_low"]) expect((await makeReadyFlow(id)).trigger.type).toBe(id);
     expect(describeTrigger({ type: "wishlist", days: 3 })).toBe("When something is on someone's wish list for 3 days and they have not bought it");
   });

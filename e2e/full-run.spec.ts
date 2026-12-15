@@ -1873,7 +1873,7 @@ test("the owner takes a ready-made flow, says it is about an order, and turns it
   await page.goto("/flows");
   await page.getByRole("button", { name: "Ready-made flows" }).first().click();
   const ready = page.getByRole("dialog", { name: "Ready-made flows" });
-  await expect(ready.getByRole("listitem")).toHaveCount(15);
+  await expect(ready.getByRole("listitem")).toHaveCount(16);
   if (shots) await page.screenshot({ path: `${shots}/ready-flows.png` });
   await ready.getByRole("button", { name: "Use “On its way”" }).click();
   await page.waitForURL(/\/flows\/[0-9a-f-]{36}$/);
