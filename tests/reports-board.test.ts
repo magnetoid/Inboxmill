@@ -20,13 +20,13 @@ const shop = () => db.insert(shops).values({ url: "https://shop.example.com", co
 
 describe("the board", () => {
   it("is each person's own, keeps the order, and drops what is not a card", async () => {
-    expect(await readBoard("mia")).toEqual(FIRST_CARDS);
+    expect(await readBoard("mia", true)).toEqual(FIRST_CARDS);
     expect(await saveBoard("mia", ["forms", "sales", "forms", "nope", 7])).toEqual({ ok: true });
-    expect(await readBoard("mia")).toEqual(["forms", "sales"]);
-    expect(await readBoard("leo")).toEqual(FIRST_CARDS);
+    expect(await readBoard("mia", true)).toEqual(["forms", "sales"]);
+    expect(await readBoard("leo", true)).toEqual(FIRST_CARDS);
     expect(await saveBoard("mia", ["nope"])).toMatchObject({ ok: false });
     expect(await saveBoard("mia", "sales")).toMatchObject({ ok: false });
-    expect(await readBoard("mia")).toEqual(["forms", "sales"]);
+    expect(await readBoard("mia", true)).toEqual(["forms", "sales"]);
   });
 });
 

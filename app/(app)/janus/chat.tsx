@@ -68,7 +68,7 @@ export function Chat({ ready, initial }: { ready: boolean; initial: Msg[] }) {
     <div className="flex h-[calc(100dvh-7rem)] min-h-[420px] flex-col">
       <PageHeader
         title="Janus"
-        lead={t("Ask about your shop and your messages, or hand over a piece of work.")}
+        lead={t("Ask about your subscribers and your messages, or hand over a piece of work.")}
         actions={
           <button
             type="button"

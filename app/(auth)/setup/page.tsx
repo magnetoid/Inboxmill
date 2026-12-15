@@ -17,7 +17,7 @@ export default async function Setup() {
   return (
     <>
       <h1 className="font-display text-xl font-semibold">{t("Set up Inboxmill")}</h1>
-      <p className="mb-5 mt-1 text-[13px] text-muted">{t("Create the owner account. You can connect your shop and mail provider next.")}</p>
+      <p className="mb-5 mt-1 text-[13px] text-muted">{t("Create the owner account. You can choose who delivers your email next.")}</p>
       <AuthForm
         action={setupAction}
         submit={t("Create account")}

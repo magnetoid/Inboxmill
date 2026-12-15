@@ -4,7 +4,7 @@ import { requireUser } from "@/lib/session";
 import { listFlows } from "@/lib/flows/service";
 import { allSteps, describeTrigger, type FlowStatus, type Step } from "@/lib/flows/types";
 import { listFieldNames, listTagNames } from "@/lib/contacts/service";
-import { READY_FLOWS } from "@/lib/flows/library";
+import { readyFlows } from "@/lib/flows/library";
 import { NewFlowButton, ReadyFlowsButton } from "./flows-client";
 import { getShop } from "@/lib/shop/connection";
 import { flowRevenue } from "@/lib/shop/stats";
@@ -36,7 +36,7 @@ export default async function Flows() {
   const int = (n: number) => f.number(n);
   const [flows, tags, fields, shop] = await Promise.all([listFlows(), listTagNames(), listFieldNames(), getShop()]);
   const earned = shop ? await flowRevenue(flows.map((x) => x.id)) : null;
-  const ready = READY_FLOWS.map((r) => ({
+  const ready = readyFlows(!!shop).map((r) => ({
     id: r.id,
     name: t(r.name),
     about: t(r.about),
@@ -46,7 +46,7 @@ export default async function Flows() {
   }));
   return (
     <>
-      <PageHeader title={t("Flows")} lead={t("Messages that send themselves when a shopper does something: subscribes, gets a tag, orders, leaves a cart, or stops ordering.")} actions={<><ReadyFlowsButton items={ready} /><NewFlowButton tags={tags} fields={fields} /></>} />
+      <PageHeader title={t("Flows")} lead={shop ? t("Messages that send themselves when someone does something: subscribes, gets a tag, orders, leaves a cart, or stops ordering.") : t("Messages that send themselves when someone does something: subscribes, gets a tag, or reaches a date such as a birthday.")} actions={<><ReadyFlowsButton items={ready} shop={!!shop} /><NewFlowButton tags={tags} fields={fields} shop={!!shop} /></>} />
       {flows.length ? (
         <Panel flush>
           <div className="overflow-x-auto">
@@ -92,8 +92,8 @@ export default async function Flows() {
             <p className="font-display text-lg font-semibold">{t("No flows yet")}</p>
             <p className="mt-1 text-[13.5px] text-muted">{t("Take a ready-made one, such as a welcome in three emails, and change the words. Or build your own step by step.")}</p>
             <div className="mt-4 flex justify-center gap-2">
-              <ReadyFlowsButton items={ready} />
-              <NewFlowButton tags={tags} fields={fields} />
+              <ReadyFlowsButton items={ready} shop={!!shop} />
+              <NewFlowButton tags={tags} fields={fields} shop={!!shop} />
             </div>
           </div>
         </div>

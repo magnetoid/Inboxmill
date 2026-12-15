@@ -192,3 +192,6 @@ export function describeFilter(filter: Filter | null, t: T = EN): string {
 }
 
 export const emptyFilter = (): Filter => ({ version: 1, match: "all", conditions: [] });
+
+/** Conditions read from a connected shop's orders and products. Offered only with one; one already in a filter keeps working. */
+export const SHOP_CONDITIONS: readonly Condition["type"][] = ["orders", "spent", "average_order", "bought", "category", "place", "viewed_product", "customer_group", "moved_group", "churn_risk", "next_order", "expected_spend"];

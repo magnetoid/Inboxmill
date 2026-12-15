@@ -1,13 +1,13 @@
 // Which cards of Reports a person sees, and in what order. Each person has their own.
 import { readSetting, writeSetting } from "@/lib/channels/settings";
 import { m } from "@/lib/i18n/translate";
-import { cleanCards, FIRST_CARDS, type CardId } from "./cards";
+import { cardsFor, cleanCards, type CardId } from "./cards";
 
 const key = (userId: string) => `report_board:${userId}`;
 
-export async function readBoard(userId: string): Promise<CardId[]> {
-  const chosen = cleanCards((await readSetting<{ cards: unknown }>(key(userId)))?.cards);
-  return chosen.length ? chosen : FIRST_CARDS;
+/** With `shop` false, cards that need a shop are left out. */
+export async function readBoard(userId: string, shop: boolean): Promise<CardId[]> {
+  return cardsFor(cleanCards((await readSetting<{ cards: unknown }>(key(userId)))?.cards), shop);
 }
 export async function saveBoard(userId: string, raw: unknown): Promise<{ ok: true } | { ok: false; error: string }> {
   const cards = cleanCards(raw);

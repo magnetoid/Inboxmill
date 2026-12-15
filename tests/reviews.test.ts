@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import sharp from "sharp";
 import { db } from "@/db";
-import { approvals, contacts, links, media, orders, products, reviews, reviewThanks, sends } from "@/db/schema";
+import { approvals, contacts, links, media, orders, products, reviews, reviewThanks, sends, shops } from "@/db/schema";
 import { signToken } from "@/lib/crypto";
 import { deleteContact } from "@/lib/contacts/service";
 import { listMedia } from "@/lib/media/service";
@@ -323,6 +323,7 @@ describe("asking for a review", () => {
     expect(await setFlowStatus(f.id, "live")).toMatchObject({ ok: false, error: expect.stringMatching(/review/) });
   });
   it("the ready-made flow asks with stars", async () => {
+    await db.insert(shops).values({ url: "https://shop.example.com", consumerKey: "ck", secret: "x", currency: "EUR" });
     const f = await makeReadyFlow("review");
     const step = f.steps.find((s) => s.type === "email") as { campaignId: string };
     expect((await getCampaign(step.campaignId))!.blocks.map((b) => b.type)).toContain("ask_review");

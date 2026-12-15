@@ -4,9 +4,9 @@
 
 # Inboxmill
 
-**Open-source email, SMS and social marketing for online shops, on your own server.**
+**Open-source newsletters, email, SMS and social posts, on your own server.**
 
-A self-hosted alternative to Klaviyo and Omnisend. Your contacts, your sending reputation and your data stay with you.
+For writers, clubs, studios, makers and shops: anyone who writes to a list. A self-hosted alternative to Mailchimp, Klaviyo and Omnisend. Your contacts, your sending reputation and your data stay with you.
 
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-1f3fd9)](LICENSE)
 ![Self-hosted](https://img.shields.io/badge/self--hosted-Docker-0f1b3d)
@@ -28,7 +28,7 @@ A self-hosted alternative to Klaviyo and Omnisend. Your contacts, your sending r
 
 - **You own it.** One Docker Compose file on your own server. No per-contact pricing, no lock-in.
 - **Your own senders.** Mail goes out through your SMTP server, Amazon SES, Postmark, Resend, Mailgun or SendGrid account. Texts go through your Twilio account.
-- **Built for shops.** Orders and products from your shop drive segments, flows, revenue reports and predictions.
+- **A newsletter first.** Write, send and grow a list without a shop. Connect one when you sell online, and its orders and products drive segments, flows, revenue reports and predictions.
 - **Safe with AI agents.** An agent can prepare everything. It can never send, post, reply or spend without your approval.
 - **Careful sending.** Every email is tracked through its own state. Temporary failures are retried, and nothing is sent twice without you asking.
 
@@ -39,13 +39,13 @@ A self-hosted alternative to Klaviyo and Omnisend. Your contacts, your sending r
 <td width="50%" valign="top">
 
 ### Campaigns
-Email, SMS and WhatsApp, made in three steps: setup, design, review and send. Drag-and-drop editor with columns, products from your shop, social links and rich text. Templates, brand colours, personal fields such as `{{first_name|there}}`, A/B tests of the subject line, topics people can choose, test sends, schedule, pause and resume.
+Email, SMS and WhatsApp, made in three steps: setup, design, review and send. Drag-and-drop editor with columns, blog posts, countdowns, social links and rich text, and products when you connect a shop. Templates, brand colours, personal fields such as `{{first_name|there}}`, A/B tests of the subject line, topics people can choose, test sends, schedule, pause and resume.
 
 </td>
 <td width="50%" valign="top">
 
 ### Flows
-Messages that send themselves: welcome, order follow-up, win-back, abandoned cart and browse, birthdays, your own events. Steps for wait, email, SMS, WhatsApp, browser notification, conditions and yes/no branches. Discount codes made in your shop.
+Messages that send themselves: welcome, birthdays, a yearly check that people still want your emails, your own events, and with a shop order follow-up, win-back and abandoned cart. Steps for wait, email, SMS, WhatsApp, browser notification, conditions and yes/no branches.
 
 </td>
 </tr>
@@ -66,7 +66,7 @@ Contacts, tags, custom fields and CSV import. Filter on what people did and how 
 <tr>
 <td valign="top">
 
-### Shop connection
+### Shop connection (optional)
 WooCommerce, Shopify, Vendure, Medusa or Payload: products and orders, kept up to date. See what each contact bought and what each campaign earned. Customers review what they bought, you decide what is published, and your product pages and emails show it. They see their orders and wish list on a page of their own, without a password.
 
 </td>
@@ -120,7 +120,7 @@ All captures are from the real app, taken during the automated browser tests wit
 </tr>
 <tr>
 <td align="center"><b>Approvals.</b> An agent asked to change the mail provider. Nothing changes until you say so.</td>
-<td align="center"><b>Janus.</b> Ask your own assistant about your shop, inside the app.</td>
+<td align="center"><b>Janus.</b> Ask your own assistant about your list and your messages, inside the app.</td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/form-editor.png" alt="The form editor with a live preview of a popup" /></td>
@@ -176,8 +176,8 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 1. **Connect a mail provider.** Settings → **Mail provider** → **Connect a provider**. Choose SMTP, Amazon SES, Postmark, Resend, Mailgun or SendGrid, enter the key and a from address, then press **Send a test email to me**. → [Mail providers](docs/mail-providers.md)
 2. **Check your sending domain.** Settings → **Sending domains** → **Add a domain**. Fix what the SPF, DKIM and DMARC checks report, so your mail does not land in spam. → [Sending domains](docs/mail-providers.md#sending-domains)
 3. **Bring in your contacts.** Audience → **Import CSV**. Upload a CSV of up to 20 MB and choose which column is which. Importing the same file again updates people instead of doubling them.
-4. **Connect your shop.** Settings → **Shop** → **Connect a shop**, with a WooCommerce key, a Shopify app, or a Vendure, Medusa or Payload API key. Orders and products then show on each contact's page and in filters. → [Shop](docs/shop.md)
-5. **Put a signup form on your site.** Forms → **New form**, then paste one script tag into your shop's pages. → [Forms and tracking](docs/website.md)
+4. **If you sell online, connect your shop.** Skip this for a plain newsletter. Settings → **Shop** → **Connect a shop**, with a WooCommerce key, a Shopify app, or a Vendure, Medusa or Payload API key. Orders and products then show on each contact's page and in filters. → [Shop](docs/shop.md)
+5. **Put a signup form on your site.** Forms → **New form**, then paste one script tag into your site's pages. No site? Make a landing page instead. → [Forms and tracking](docs/website.md)
 
    ```html
    <script async src="https://your-address/s.js"></script>

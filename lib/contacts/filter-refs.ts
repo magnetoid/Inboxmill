@@ -1,5 +1,6 @@
 // What filters can name in this shop, and whether the names and ids in one are real.
 import { productCategories } from "@/lib/shop/products";
+import { getShop } from "@/lib/shop/connection";
 import { and, asc, desc, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { forms, orders, products, savedFilters } from "@/db/schema";
@@ -19,10 +20,12 @@ export type FilterOptions = {
   cities: string[];
   /** The last changed, by name. */
   products: { id: string; name: string }[];
+  /** A shop is connected: conditions about orders and products are offered. */
+  shop: boolean;
 };
 
 export async function filterOptions(opts: { products: number }): Promise<FilterOptions> {
-  const [tags, fields, categories, events, formRows, segments, countries, cities, productRows] = await Promise.all([
+  const [tags, fields, categories, events, formRows, segments, countries, cities, productRows, shop] = await Promise.all([
     listTagNames(),
     listFieldNames(),
     productCategories(),
@@ -36,6 +39,7 @@ export async function filterOptions(opts: { products: number }): Promise<FilterO
     db.selectDistinct({ c: orders.country }).from(orders).where(isNotNull(orders.country)).orderBy(orders.country),
     db.execute<{ c: string }>(sql`select city as c from ${orders} where city is not null group by 1 order by count(*) desc, 1 limit 200`),
     db.select({ id: products.externalId, name: products.name }).from(products).orderBy(desc(products.updatedAt)).limit(opts.products),
+    getShop(),
   ]);
   return {
     tags,
@@ -47,6 +51,7 @@ export async function filterOptions(opts: { products: number }): Promise<FilterO
     countries: countries.map((r) => r.c!),
     cities: cities.rows.map((r) => r.c),
     products: productRows.sort((a, b) => a.name.localeCompare(b.name)),
+    shop: !!shop,
   };
 }
 

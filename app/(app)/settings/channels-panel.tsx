@@ -138,7 +138,7 @@ function PushDialog({ view, onClose }: { view: ChannelsView; onClose: () => void
   return (
     <Dialog label={t("Browser notifications")} title={t("Browser notifications on your site")} onClose={onClose} wide>
       <p className="text-[13px] text-muted">{t("A visitor who agrees gets your flow's notifications in their browser, also when your site is closed. It needs the Inboxmill script on your site, and two more things.")}</p>
-      <CopyBox label={t("1. Save this one line as the file /inboxmill-sw.js at the top level of your shop's site")} text={view.workerLine} />
+      <CopyBox label={t("1. Save this one line as the file /inboxmill-sw.js at the top level of your site")} text={view.workerLine} />
       <CopyBox label={t("2. Call this when a visitor presses your own \"Notify me\" button")} text={`window.inboxmill = window.inboxmill || [];\nwindow.inboxmill.push(["push"]);`} />
       <p className="text-[13px] text-muted">
         {t("The browser then asks the visitor. Browsers only allow that question after a click, and only on an https site. A notification reaches a browser once Inboxmill knows which contact it belongs to: after the visitor signed up through a form or clicked a link in one of your emails.")}

@@ -7,7 +7,7 @@ import { SAMPLE_ORDER } from "@/lib/email/order";
 import { useRef, useState } from "react";
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection, type DragEndEvent, type DragMoveEvent } from "@dnd-kit/core";
 import { ArrowDown, ArrowUp, Bookmark, Copy, GripVertical, Image as ImageIcon, Trash2 } from "lucide-react";
-import type { Block } from "@/lib/email/blocks";
+import { SHOP_BLOCKS, type Block } from "@/lib/email/blocks";
 import { SOCIAL_NAMES } from "@/lib/email/social-names";
 import { FONTS, type Brand, type Theme } from "@/lib/email/theme";
 import { copyBlock, findBlock, insertBlock, moveBlock, removeBlock, replaceBlock } from "@/lib/email/tree";
@@ -24,7 +24,7 @@ export type TrackBlock = (id: string, add: (b: Block, tag: string) => Block) => 
 
 const PAD = { s: 8, m: 16, l: 32 };
 
-export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, track, trackBlock, onSaved }: { blocks: Block[]; theme: Theme; brand: Brand; selected: string | null; onSelect: (id: string | null) => void; onChange: (blocks: Block[]) => void; track: Track; trackBlock: TrackBlock; /** Opens the list of saved blocks. */ onSaved: () => void }) {
+export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, track, trackBlock, onSaved, shop = true }: { shop?: boolean; blocks: Block[]; theme: Theme; brand: Brand; selected: string | null; onSelect: (id: string | null) => void; onChange: (blocks: Block[]) => void; track: Track; trackBlock: TrackBlock; /** Opens the list of saved blocks. */ onSaved: () => void }) {
   const t = useT();
   const page = !!usePageForms();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -124,7 +124,7 @@ export function Canvas({ blocks, theme, brand, selected, onSelect, onChange, tra
       <div className="mb-3 rounded-xl border border-line bg-surface p-3">
         <p className="mb-2 text-xs font-medium text-muted">{t("Add a block")}</p>
         <div className="flex flex-wrap gap-1.5">
-          {(Object.keys(blank) as Block["type"][]).filter((k) => fitsHere(k, page)).map((k) => (
+          {(Object.keys(blank) as Block["type"][]).filter((k) => fitsHere(k, page) && (shop || !SHOP_BLOCKS.includes(k))).map((k) => (
             <PaletteItem key={k} type={k} onClick={() => add(k)} />
           ))}
           {!page && (

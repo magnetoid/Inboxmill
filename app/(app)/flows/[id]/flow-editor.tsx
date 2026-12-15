@@ -88,7 +88,7 @@ function TestResult({ test, settings, where, pending, onRestart }: { test: NonNu
   );
 }
 
-export function FlowEditor({ flow, stats, counts, tags, fields, ready, options, currency }: { flow: FlowView; stats: Record<string, StepStat>; counts: { held: number; entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready; options: Options; currency: string }) {
+export function FlowEditor({ flow, stats, counts, tags, fields, ready, options, currency, shop }: { flow: FlowView; stats: Record<string, StepStat>; counts: { held: number; entered: number; waiting: number; done: number; left: number }; tags: string[]; fields: string[]; ready: Ready; options: Options; currency: string; shop: boolean }) {
   const canSend = useCan("send");
   const t = useT();
   const ask = useConfirm();
@@ -414,7 +414,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready, options, 
               save({ trigger: triggerDraft }, close);
             }}
           >
-            <TriggerFields value={triggerDraft} onChange={setTriggerDraft} tags={tags} fields={fields} />
+            <TriggerFields value={triggerDraft} onChange={setTriggerDraft} tags={tags} fields={fields} shop={shop} />
             {counts.entered > 0 && <p className="text-xs text-muted">{t("People already in the flow stay in it.")}</p>}
             <Problem text={dialogError} />
             <div className="flex justify-end gap-2">

@@ -32,7 +32,7 @@ export default async function Forms() {
     <>
       <PageHeader
         title={t("Forms")}
-        lead={t("Popups, slide-ins, bars and signup boxes on your shop's site that turn visitors into contacts.")}
+        lead={t("Popups, slide-ins, bars and signup boxes on your site that turn visitors into subscribers.")}
         actions={
           <>
             <InstallButton appUrl={await baseUrl()} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
@@ -86,7 +86,7 @@ export default async function Forms() {
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="font-display text-xl font-semibold">{t("Landing pages")}</h2>
-            <p className="mt-1 max-w-[60ch] text-[13.5px] text-muted">{t("A page of its own for signing up, to link from an ad, a post or a QR code. Inboxmill hosts it, so it works without a shop.")}</p>
+            <p className="mt-1 max-w-[60ch] text-[13.5px] text-muted">{t("A page of its own for signing up, to link from an ad, a post or a QR code. Inboxmill hosts it, so it works without a site of your own.")}</p>
           </div>
           <NewPageButton forms={forms.filter((f) => f.kind === "embedded").map((f) => ({ id: f.id, name: f.name }))} />
         </div>

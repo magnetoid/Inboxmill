@@ -22,7 +22,7 @@ export const STARTERS: Template[] = [
     id: "starter:offer",
     name: m("Offer"),
     styles: null,
-    blocks: [b("h", { type: "heading", text: m("20% off until Sunday"), align: "center" }), b("t", { type: "text", text: hi(m("Hi {name}, everything in the shop costs less this week.")), style: { align: "center" } }), b("b", { type: "button", label: m("Shop the offer"), href: "https://example.com" })],
+    blocks: [b("h", { type: "heading", text: m("20% off until Sunday"), align: "center" }), b("t", { type: "text", text: hi(m("Hi {name}, this week only, everything costs less.")), style: { align: "center" } }), b("b", { type: "button", label: m("See the offer"), href: "https://example.com" })],
   },
   {
     id: "starter:two",

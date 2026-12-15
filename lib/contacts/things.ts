@@ -24,6 +24,8 @@ export const THINGS = {
 } as const satisfies Record<string, { label: string; pick: string; properties: readonly string[] | null }>;
 export type Thing = keyof typeof THINGS;
 export const THING_KEYS = Object.keys(THINGS) as [Thing, ...Thing[]];
+/** Things only a connected shop reports. */
+export const SHOP_THINGS: readonly Thing[] = ["order", "review", "wishlist", "product_view", "add_to_cart", "remove_from_cart", "checkout"];
 
 export const PROPERTY_LABEL: Record<string, string> = {
   total: m("total"),

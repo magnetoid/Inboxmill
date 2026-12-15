@@ -11,7 +11,7 @@ export const blank: Record<Block["type"], (t: T) => Block> = {
   heading: () => ({ id: newId(), type: "heading", text: "", align: "left" }),
   text: () => ({ id: newId(), type: "text", text: "" }),
   image: () => ({ id: newId(), type: "image", src: "", alt: "" }),
-  button: (t) => ({ id: newId(), type: "button", label: t("Shop now"), href: "" }),
+  button: (t) => ({ id: newId(), type: "button", label: t("Read more"), href: "" }),
   columns: () => ({ id: newId(), type: "columns", columns: [[], []] }),
   product: (t) => ({ id: newId(), type: "product", name: "", price: "", href: "", label: t("Shop now") }),
   products: (t) => ({ id: newId(), type: "products", source: "for_you", max: 4, perRow: 2, label: t("Shop now") }),

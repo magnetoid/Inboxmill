@@ -30,6 +30,8 @@ import {
 export type OwnerInfo = { name: string; email: string; role: Role };
 const OwnerContext = createContext<OwnerInfo>({ name: "", email: "", role: "viewer" });
 export const useOwner = () => use(OwnerContext);
+/** Whether a shop is connected: pages for its customers only show then. */
+const ShopContext = createContext(false);
 const initials = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]!.toUpperCase()).join("") || "?";
 
 const groups = [
@@ -45,16 +47,16 @@ const groups = [
     ],
   },
   {
-    label: m("Customers"),
+    label: m("People"),
     items: [
       { href: "/audience", label: m("Audience"), icon: Users },
-      { href: "/reviews", label: m("Reviews"), icon: Star },
+      { href: "/reviews", label: m("Reviews"), icon: Star, shop: true },
       { href: "/ads", label: m("Ad audiences"), icon: Target },
       { href: "/reports", label: m("Reports"), icon: ChartNoAxesCombined },
     ],
   },
   { label: m("Assistant"), items: [{ href: "/janus", label: "Janus", icon: Sparkles }] },
-] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string }[] }[];
+] as { label: string | null; items: { href: string; label: string; icon: typeof Send; count?: string; shop?: boolean }[] }[];
 
 function Logo() {
   return <span className="font-display text-[21px] font-semibold tracking-tight text-white">Inboxmill</span>;
@@ -99,6 +101,7 @@ const rowTone = (active: boolean, marked = false) => (active ? (marked ? "text-i
 /** The pages of the app, in their groups. `roomy` gives each a taller row, for fingers. */
 function Nav({ owner, isActive, roomy = false }: { owner: OwnerInfo; isActive: Active; roomy?: boolean }) {
   const t = useT();
+  const shop = use(ShopContext);
   const tall = roomy ? "py-2.5" : "py-[7px]";
   const box = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
@@ -125,7 +128,7 @@ function Nav({ owner, isActive, roomy = false }: { owner: OwnerInfo; isActive: A
           <div key={g.label ?? "top"} className={roomy ? "mb-2.5" : "mb-3"}>
             {g.label && <p className="mb-1 px-3 text-[11.5px] font-medium text-white/55">{t(g.label)}</p>}
             <div className="flex flex-col gap-0.5">
-              {g.items.map(({ href, label, icon: Icon, count }) => {
+              {g.items.filter((x) => shop || !x.shop).map(({ href, label, icon: Icon, count }) => {
                 const active = isActive(href);
                 return (
                   <Link key={href} href={href} aria-current={active ? "page" : undefined} className={`relative ${row} ${tall} ${rowTone(active, !!mark)}`}>
@@ -244,7 +247,7 @@ function PhoneMenu({ owner, workspaces, isActive }: { owner: OwnerInfo; workspac
   );
 }
 
-export function Shell({ children, owner, sending, workspaces = [] }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean; workspaces?: WorkspaceLink[] }) {
+export function Shell({ children, owner, sending, shop = false, workspaces = [] }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean; shop?: boolean; workspaces?: WorkspaceLink[] }) {
   const t = useT();
   const pathname = usePathname();
   const [menu, setMenu] = useState(false);
@@ -252,6 +255,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
 
   return (
     <OwnerContext value={owner}>
+    <ShopContext value={shop}>
     <div className="flex h-full">
       <aside className="hidden w-[232px] shrink-0 flex-col bg-ink px-3 py-4 md:flex">
         <div className="px-2 pb-4">
@@ -312,6 +316,7 @@ export function Shell({ children, owner, sending, workspaces = [] }: { children:
         </main>
       </div>
     </div>
+    </ShopContext>
     </OwnerContext>
   );
 }

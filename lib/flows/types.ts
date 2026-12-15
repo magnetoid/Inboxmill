@@ -189,3 +189,7 @@ export function describeAbout(a: About, t: T = english): string {
 }
 /** How often a person may come in, when the flow's rules say nothing. */
 export const naturalAgain = (tr: Trigger): "once" | "always" => (REPEATING.includes(tr.type) || (ORDER_TRIGGERS.includes(tr.type) && (tr.type !== "order_placed" || !!tr.every)) ? "always" : "once");
+
+/** Triggers that only fire with a connected shop: orders, carts, products and wish lists. */
+export const SHOP_TRIGGERS: readonly Trigger["type"][] = ["order_placed", "order_shipped", "order_delivered", "order_refunded", "order_cancelled", "replenish", "no_order", "cart_abandoned", "browse_abandoned", "back_in_stock", "price_drop", "wishlist", "wishlist_low"];
+export const needsShop = (t: { type: Trigger["type"] }): boolean => SHOP_TRIGGERS.includes(t.type);

@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { BookOpen, Plus } from "lucide-react";
-import type { Trigger } from "@/lib/flows/types";
+import { needsShop, type Trigger } from "@/lib/flows/types";
 import { Dialog, field, primary, quiet } from "../forms/forms-client";
 import { newFlowAction, readyFlowAction } from "./actions";
 import { useT } from "@/components/i18n";
@@ -45,7 +45,8 @@ const ORDER_NEWS: Trigger["type"][] = ["order_shipped", "order_delivered", "orde
 export const onceOrAgain = (t: T, tr: Trigger) => t(ORDER_NEWS.includes(tr.type) || (tr.type === "order_placed" && tr.every) ? EACH_ORDER : REPEATS[tr.type] ?? m("A person goes through this flow once."));
 
 /** The choice of what starts a flow. Used when making a flow and when changing its start. */
-export function TriggerFields({ value, onChange, tags, fields = [] }: { value: Trigger; onChange: (t: Trigger) => void; tags: string[]; fields?: string[] }) {
+/** Without `shop`, triggers that need one are left out, unless the flow already starts with one. */
+export function TriggerFields({ value, onChange, tags, fields = [], shop = true }: { value: Trigger; onChange: (t: Trigger) => void; tags: string[]; fields?: string[]; shop?: boolean }) {
   const t = useT();
   const pick = (type: string): void =>
     onChange(
@@ -74,7 +75,7 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
       <label className="block text-[13px] font-medium">
         {t("Starts when")}
         <select className={`${field} mt-1`} value={value.type} onChange={(e) => pick(e.target.value)}>
-          {KINDS.map((k) => (
+          {KINDS.filter((k) => shop || !needsShop(k) || k.type === value.type).map((k) => (
             <option key={k.type} value={k.type}>
               {t(k.label)}
             </option>
@@ -166,7 +167,7 @@ export function TriggerFields({ value, onChange, tags, fields = [] }: { value: T
   );
 }
 
-export function NewFlowButton({ tags, fields = [] }: { tags: string[]; fields?: string[] }) {
+export function NewFlowButton({ tags, fields = [], shop }: { tags: string[]; fields?: string[]; shop: boolean }) {
   const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -196,7 +197,7 @@ export function NewFlowButton({ tags, fields = [] }: { tags: string[]; fields?: 
               {t("Name")}
               <input className={`${field} mt-1`} value={name} onChange={(e) => setName(e.target.value)} placeholder={t("Welcome")} autoFocus required />
             </label>
-            <TriggerFields value={trigger} onChange={setTrigger} tags={tags} fields={fields} />
+            <TriggerFields value={trigger} onChange={setTrigger} tags={tags} fields={fields} shop={shop} />
             {error && (
               <p role="alert" className="text-[13px] text-stamp">
                 {error}
@@ -220,7 +221,8 @@ export function NewFlowButton({ tags, fields = [] }: { tags: string[]; fields?: 
 export type ReadyItem = { id: string; name: string; about: string; needs?: string; emails: number; made: boolean };
 
 /** Flows with their emails already written. Picking one makes a draft and opens it. */
-export function ReadyFlowsButton({ items }: { items: ReadyItem[] }) {
+/** Without `shop` the list says that more come with one. */
+export function ReadyFlowsButton({ items, shop }: { items: ReadyItem[]; shop: boolean }) {
   const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -234,7 +236,8 @@ export function ReadyFlowsButton({ items }: { items: ReadyItem[] }) {
       </button>
       {open && (
         <Dialog label={t("Ready-made flows")} title={t("Ready-made flows")} onClose={() => setOpen(false)} wide>
-          <p className="mb-3 text-[13px] text-muted">{t("The emails are already written, in your customers' language. You get a draft: read it, change what you like, then turn it on.")}</p>
+          <p className="mb-3 text-[13px] text-muted">{t("The emails are already written, in your subscribers' language. You get a draft: read it, change what you like, then turn it on.")}</p>
+          {!shop && <p className="mb-3 text-[13px] text-muted">{t("Flows for orders, carts and wish lists show up here once you connect a shop in Settings.")}</p>}
           {error && (
             <p role="alert" className="mb-3 text-[13px] text-stamp">
               {error}

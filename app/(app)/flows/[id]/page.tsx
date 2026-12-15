@@ -32,6 +32,7 @@ export default async function FlowPage({ params }: { params: Promise<{ id: strin
       tags={tags}
       fields={fields}
       currency={shop?.currency ?? "EUR"}
+      shop={!!shop}
       // Of an address only the host: its path can be a secret.
       options={{ team: team.map((x) => ({ id: x.id, name: x.name || x.email })), addresses: addresses.map((x) => ({ id: x.id, host: new URL(x.url).host })), topics: topics.map((x) => ({ id: x.id, name: x.name })) }}
       ready={{ email: !!provider, sms: !!text?.smsFrom, whatsapp: !!text?.whatsappFrom }}

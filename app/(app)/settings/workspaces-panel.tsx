@@ -51,7 +51,7 @@ function NewWorkspaceDialog({ host, onClose }: { host: string; onClose: () => vo
         <p className="text-[13px] text-muted">{t("A workspace has its own contacts, campaigns, connections and team, and its own address. Making one takes a few seconds.")}</p>
         <label className="block">
           <span className="mb-1 block text-[13px] font-medium">{t("Name")}</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder={t("Tea shop")} className={field} />
+          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder={t("Weekly notes")} className={field} />
         </label>
         <label className="block">
           <span className="mb-1 block text-[13px] font-medium">{t("Address")}</span>
@@ -62,7 +62,7 @@ function NewWorkspaceDialog({ host, onClose }: { host: string; onClose: () => vo
                 setTouched(true);
                 setSlug(e.target.value.toLowerCase());
               }}
-              placeholder={t("tea-shop")}
+              placeholder={t("weekly-notes")}
               className={field}
               aria-describedby="ws-host"
             />
@@ -88,7 +88,7 @@ export function WorkspacesPanel({ rows, host }: { rows: WorkspaceRowView[]; host
   return (
     <div>
       {rows.length === 0 ? (
-        <p className="px-5 py-4 text-[13px] text-muted">{t("Only the main workspace so far. Make one per shop or brand to keep their audiences, campaigns and team apart, each at its own address.")}</p>
+        <p className="px-5 py-4 text-[13px] text-muted">{t("Only the main workspace so far. Make one per newsletter or brand to keep their audiences, campaigns and team apart, each at its own address.")}</p>
       ) : (
         <ul className="divide-y divide-line">
           {rows.map((w) => (
