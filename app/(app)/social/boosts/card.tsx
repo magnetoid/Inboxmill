@@ -5,7 +5,7 @@ import { m } from "@/lib/i18n/translate";
 import { boostHash, GOALS, type Boost } from "@/lib/social/boosts";
 import { ConfirmBoost, StopBoost } from "./boost-buttons";
 
-const STATUS: Record<string, [string, Tone]> = { checked: [m("Not started"), "grey"], awaiting_approval: [m("Waits for your approval"), "wheat"], starting: [m("Starting"), "blue"], running: [m("Running"), "leaf"], stopped: [m("Stopped"), "grey"], ended: [m("Ended"), "grey"], failed: [m("Failed"), "stamp"], unconfirmed: [m("Not confirmed"), "stamp"], declined: [m("Not used"), "grey"] };
+const STATUS: Record<string, [string, Tone]> = { checked: [m("Not started"), "grey"], awaiting_approval: [m("Waits for your approval"), "wheat"], starting: [m("Starting"), "blue"], running: [m("Running"), "leaf"], stopped: [m("Stopped"), "grey"], ended: [m("Ended"), "grey"], failed: [m("Failed"), "stamp"], unconfirmed: [m("Not confirmed"), "stamp"], declined: [m("Not used##declined"), "grey"] };
 /** What Meta counts. */
 const RESULT: Record<string, string> = { impressions: m("Impressions"), reach: m("Reach"), clicks: m("Clicks"), engagement: m("Engagement") };
 

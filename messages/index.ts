@@ -17,11 +17,15 @@ import de_settings from "./de/settings.json";
 import de_social from "./de/social.json";
 import de_customer from "./de/customer.json";
 
-/** The areas, in order. A text found in two areas takes the translation of the later one. */
+/** The areas. All but "customer" speak to the owner and their team; "customer" speaks to the shop's customers, more formally. */
 export const AREAS = ["common", "campaigns", "editor", "flows", "audience", "settings", "social", "customer"] as const;
 export type Area = (typeof AREAS)[number];
 export const PARTS: Record<"sr" | "de", Record<Area, Catalog>> = {
   sr: { common: sr_common, campaigns: sr_campaigns, editor: sr_editor, flows: sr_flows, audience: sr_audience, settings: sr_settings, social: sr_social, customer: sr_customer },
   de: { common: de_common, campaigns: de_campaigns, editor: de_editor, flows: de_flows, audience: de_audience, settings: de_settings, social: de_social, customer: de_customer },
 };
-export const CATALOGS: Record<"sr" | "de", Catalog> = { sr: Object.assign({}, ...Object.values(PARTS.sr)), de: Object.assign({}, ...Object.values(PARTS.de)) };
+const merged = ({ customer, ...app }: Record<Area, Catalog>, forCustomers: boolean): Catalog => Object.assign({}, ...(forCustomers ? [...Object.values(app), customer] : [customer, ...Object.values(app)]));
+/** Every text, for the owner and their team: where both are spoken to in the same English, the app's own wording wins. */
+export const CATALOGS: Record<"sr" | "de", Catalog> = { sr: merged(PARTS.sr, false), de: merged(PARTS.de, false) };
+/** Every text, for customers: there the customer wording wins. */
+export const CUSTOMER_CATALOGS: Record<"sr" | "de", Catalog> = { sr: merged(PARTS.sr, true), de: merged(PARTS.de, true) };

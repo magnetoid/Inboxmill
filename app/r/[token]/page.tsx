@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { I18nProvider } from "@/components/i18n";
 import { getBrand } from "@/lib/email/brand";
 import { formatFor } from "@/lib/format";
-import { catalogFor, customerT } from "@/lib/i18n/server";
+import { customerCatalog, customerT } from "@/lib/i18n/server";
 import { money } from "@/lib/money";
 import { readReviewLink } from "@/lib/reviews/link";
 import { photosOf, reviewable } from "@/lib/reviews/service";
@@ -44,7 +44,7 @@ export default async function ReviewPage({ params, searchParams }: { params: Pro
         <h1 className="text-center font-display text-3xl font-semibold">{t("How do you like it?")}</h1>
         <p className="mx-auto mt-2 max-w-md text-center text-muted">{t("Order {number}. Your words help other people choose.", { number: order.number })}</p>
         {off && <p className="mx-auto mt-4 max-w-md rounded-xl bg-wheat-soft px-4 py-3 text-center text-sm">{t("As a thank-you you get {amount} off your next order, however many stars you give.", { amount: off })}</p>}
-        <I18nProvider locale={t.locale} catalog={catalogFor(t.locale)}>
+        <I18nProvider locale={t.locale} catalog={customerCatalog(t.locale)}>
           <Reviews
             token={token}
             name={order.name}

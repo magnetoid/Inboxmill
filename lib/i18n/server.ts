@@ -8,11 +8,14 @@ import { user } from "@/db/schema";
 import { getAuth } from "@/lib/auth";
 import { readSetting, writeSetting } from "@/lib/channels/settings";
 import { formatFor } from "@/lib/format";
-import { CATALOGS } from "@/messages";
+import { CATALOGS, CUSTOMER_CATALOGS } from "@/messages";
 import { fromAcceptLanguage, isLocale, type Locale } from "./locales";
 import { makeT, type Catalog, type T } from "./translate";
 
+/** The translations for the owner and their team. */
 export const catalogFor = (locale: Locale): Catalog => (locale === "en" ? {} : CATALOGS[locale]);
+/** The translations for the shop's customers. */
+export const customerCatalog = (locale: Locale): Catalog => (locale === "en" ? {} : CUSTOMER_CATALOGS[locale]);
 
 /** Outside a request (the worker, tests) there are no headers: English then. */
 async function requestHeaders(): Promise<Headers | null> {
@@ -62,7 +65,7 @@ export async function setCustomerLocale(locale: Locale): Promise<void> {
 }
 export async function customerT(): Promise<T> {
   const locale = await customerLocale();
-  return makeT(locale, catalogFor(locale));
+  return makeT(locale, customerCatalog(locale));
 }
 export async function customerFormat() {
   return formatFor(await customerLocale());

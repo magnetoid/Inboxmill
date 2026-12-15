@@ -40,7 +40,7 @@ function health(w: WebhookRow, t: T) {
   if (w.status === "paused") return <Badge tone="grey">{t("Paused")}</Badge>;
   const failing = w.lastFailureAt && (!w.lastSuccessAt || w.lastFailureAt > w.lastSuccessAt);
   if (failing) return <Badge tone="wheat">{t("Failing")}</Badge>;
-  return w.lastSuccessAt ? <Badge tone="leaf">{t("Working")}</Badge> : <Badge tone="grey">{t("Nothing sent yet")}</Badge>;
+  return w.lastSuccessAt ? <Badge tone="leaf">{t("Working##state")}</Badge> : <Badge tone="grey">{t("Nothing sent yet")}</Badge>;
 }
 
 function EventPicker({ choices, value, onChange }: { choices: EventChoice[]; value: string[]; onChange: (v: string[]) => void }) {

@@ -77,5 +77,14 @@ export function parseFilter(input: unknown): Filter {
   return f;
 }
 
+/** A filter as the owner is still writing it: null until every condition is finished. */
+export function readFilter(input: unknown): Filter | null {
+  try {
+    return parseFilter(input);
+  } catch {
+    return null;
+  }
+}
+
 /** A filter with the segments it leads to written into it, as `freezeFilter` made it. Only for what Inboxmill itself stored. */
 export const parseFrozenFilter = (input: unknown): Filter => frozenSchema.parse(input);

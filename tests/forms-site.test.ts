@@ -215,3 +215,35 @@ describe("ready-made designs", () => {
     await expect(createForm({ name: "x" })).rejects.toThrow();
   });
 });
+
+describe("the thank-you words and “Confirm by email”", () => {
+  beforeEach(resetDb);
+  const said = async (id: string) => (await getForm(id))!.content.success;
+
+  it("do not send people to their inbox when no email comes", async () => {
+    const f = await createForm({ name: "Letter", kind: "popup" });
+    expect(f.content.success).toBe("Thank you. Check your inbox to confirm.");
+    await updateForm(f.id, { confirm: false });
+    expect(await said(f.id)).toBe("Thank you. You are on the list.");
+    await updateForm(f.id, { confirm: true });
+    expect(await said(f.id)).toBe("Thank you. Check your inbox to confirm.");
+    const stock = await createForm({ name: "Back", kind: "stock" });
+    await updateForm(stock.id, { confirm: false });
+    expect(await said(stock.id)).toBe("Thank you. We will write when it is back.");
+  });
+
+  it("change in the language they were written in, in both versions of a test", async () => {
+    await setCustomerLocale("sr");
+    const f = await createForm({ name: "Letter", kind: "popup" });
+    await setCustomerLocale("de");
+    const after = await updateForm(f.id, { confirm: false, contentB: f.content });
+    expect([after.content.success, after.contentB!.success]).toEqual(["Hvala. Na listi ste.", "Hvala. Na listi ste."]);
+  });
+
+  it("stay as the owner wrote them", async () => {
+    const f = await createForm({ name: "Letter", kind: "popup" });
+    await updateForm(f.id, { content: { ...f.content, success: "Lovely to have you." } });
+    await updateForm(f.id, { confirm: false });
+    expect(await said(f.id)).toBe("Lovely to have you.");
+  });
+});

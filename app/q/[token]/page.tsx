@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { I18nProvider } from "@/components/i18n";
 import { getBrand } from "@/lib/email/brand";
-import { catalogFor, customerT } from "@/lib/i18n/server";
+import { customerCatalog, customerT } from "@/lib/i18n/server";
 import { surveyBehind } from "@/lib/surveys/service";
 import { Answer } from "./answer";
 
@@ -22,7 +22,7 @@ export default async function SurveyPage({ params }: { params: Promise<{ token: 
         {brand.logo && <img src={brand.logo} alt="" className="mx-auto mb-6 h-12 max-w-full object-contain" />}
         <div className="rounded-2xl bg-surface p-8 shadow-sm">
           {hit ? (
-            <I18nProvider locale={t.locale} catalog={catalogFor(t.locale)}>
+            <I18nProvider locale={t.locale} catalog={customerCatalog(t.locale)}>
               <Answer token={token} question={hit.reply.question} kind={hit.reply.kind} label={hit.reply.label} />
             </I18nProvider>
           ) : (

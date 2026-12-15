@@ -2,12 +2,13 @@ import { desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { forms, type FormContent, type FormTrigger, type FormWho } from "@/db/schema";
-import { GAMES, MAX_ANSWERS, MAX_PRIZES, MAX_QUESTIONS, publicContent } from "./form-content";
+import { GAMES, MAX_ANSWERS, MAX_PRIZES, MAX_QUESTIONS, publicContent, THANKS, withThanks } from "./form-content";
 import { findDesign, type FormDesign } from "./form-designs";
 import { COUNTRIES, zonesOf } from "./countries";
 import { getActiveProviderRow } from "@/lib/providers";
-import { customerT } from "@/lib/i18n/server";
-import { m } from "@/lib/i18n/translate";
+import { LOCALES } from "@/lib/i18n/locales";
+import { customerCatalog, customerT } from "@/lib/i18n/server";
+import { m, makeT } from "@/lib/i18n/translate";
 
 export type Form = typeof forms.$inferSelect;
 export type FormKind = Form["kind"];
@@ -94,7 +95,7 @@ export const defaultContent = (): FormContent => ({
   heading: m("Join our letter"),
   text: m("New arrivals and offers, about twice a month. Unsubscribe any time."),
   button: m("Subscribe"),
-  success: m("Thank you. Check your inbox to confirm."),
+  success: THANKS.list.confirm,
   askFirstName: false,
   background: "#ffffff",
   ink: "#14213d",
@@ -105,7 +106,7 @@ const stockContent = (): FormContent => ({
   heading: m("Sold out for now"),
   text: m("Leave your email and we write when it is back. You also get our news; unsubscribe any time."),
   button: m("Tell me when it is back"),
-  success: m("Thank you. If you are new here, check your inbox to confirm."),
+  success: THANKS.stock.confirm,
 });
 export const defaultTrigger = (): FormTrigger => ({ when: "delay", seconds: 5, percent: 50, pages: "", againAfterDays: 14 });
 
@@ -144,6 +145,13 @@ export async function getForm(id: string): Promise<Form | null> {
 export const listForms = (): Promise<Form[]> => db.select().from(forms).orderBy(desc(forms.createdAt));
 export const listLiveForms = (): Promise<Form[]> => db.select().from(forms).where(eq(forms.status, "live")).orderBy(forms.createdAt);
 
+/** The thank-you words a form starts with, in every language a shop's customers can have. */
+export const knownThanks = () =>
+  LOCALES.flatMap((locale) => {
+    const t = makeT(locale, customerCatalog(locale));
+    return Object.values(THANKS).map((x) => ({ confirm: t(x.confirm), done: t(x.done) }));
+  });
+
 export type FormPatch = { name?: string; content?: unknown; /** The other version of an A/B test; null ends the test. */ contentB?: unknown; trigger?: unknown; tags?: unknown; confirm?: boolean };
 
 /** Changes a form. Throws a zod error on values outside what the script can show. */
@@ -162,6 +170,13 @@ export async function updateForm(id: string, patch: FormPatch): Promise<Form> {
   if (patch.trigger !== undefined) set.trigger = trigger.parse(patch.trigger);
   if (patch.tags !== undefined) set.tags = [...new Set(tagList.parse(patch.tags))];
   if (patch.confirm !== undefined) set.confirm = !!patch.confirm;
+  // Nobody is told to look in their inbox when no email comes, and the other way round.
+  if (set.confirm !== undefined && set.confirm !== current.confirm) {
+    const known = knownThanks();
+    set.content = withThanks(set.content ?? current.content, set.confirm, known);
+    const b = set.contentB === undefined ? current.contentB : set.contentB;
+    if (b) set.contentB = withThanks(b, set.confirm, known);
+  }
   if (set.confirm === true && current.status === "live" && !(await getActiveProviderRow())) throw new Error(NEEDS_PROVIDER);
   if (!Object.keys(set).length) return current;
   const [row] = await db.update(forms).set(set).where(eq(forms.id, id)).returning();

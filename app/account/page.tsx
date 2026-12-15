@@ -5,7 +5,7 @@ import { getBrand } from "@/lib/email/brand";
 import { hubPage, type HubOrder, type Wish } from "@/lib/hub/page";
 import { COOKIE, hiddenEmail, signedIn } from "@/lib/hub/session";
 import { getHubSettings } from "@/lib/hub/settings";
-import { catalogFor, customerT } from "@/lib/i18n/server";
+import { customerCatalog, customerT } from "@/lib/i18n/server";
 import type { T } from "@/lib/i18n/translate";
 import { removeWishAction, saveTopicsAction, signOutAction } from "./actions";
 import { SignIn } from "./sign-in";
@@ -105,7 +105,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
               <>
                 <h1 className="font-display text-2xl font-semibold">{t("See your orders and wish list")}</h1>
                 <p className="mt-2 mb-6 text-muted">{old ? t("That link is no longer valid. Type your email address and we send you a code instead.") : t("No password needed. Type your email address and we send you a code.")}</p>
-                <I18nProvider locale={t.locale} catalog={catalogFor(t.locale)}>
+                <I18nProvider locale={t.locale} catalog={customerCatalog(t.locale)}>
                   <SignIn />
                 </I18nProvider>
               </>
@@ -135,7 +135,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
             <>
               <p className="mb-4 text-muted">{t("To keep your orders private, we first send a code to your email address.")}</p>
               <div className="max-w-sm">
-                <I18nProvider locale={t.locale} catalog={catalogFor(t.locale)}>
+                <I18nProvider locale={t.locale} catalog={customerCatalog(t.locale)}>
                   <SignIn known={hiddenEmail(person.email)} />
                 </I18nProvider>
               </div>

@@ -13,7 +13,7 @@ import { m, type T } from "@/lib/i18n/translate";
 import type { Format } from "@/lib/format";
 import { titled } from "@/lib/page-title";
 
-const STATUS: Record<string, [string, Tone]> = { active: [m("Syncing nightly"), "leaf"], paused: [m("Paused"), "grey"], awaiting_approval: [m("Waits for your approval"), "wheat"], declined: [m("Not used"), "grey"] };
+const STATUS: Record<string, [string, Tone]> = { active: [m("Syncing nightly"), "leaf"], paused: [m("Paused"), "grey"], awaiting_approval: [m("Waits for your approval"), "wheat"], declined: [m("Not used##declined"), "grey"] };
 
 /** What the network says about the list, in a line. */
 function networkSays(platform: string, r: Record<string, unknown> | null, t: T, f: Format): string | null {

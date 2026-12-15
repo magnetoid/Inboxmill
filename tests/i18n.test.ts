@@ -6,6 +6,7 @@ import { makeT, m } from "@/lib/i18n/translate";
 import { fromAcceptLanguage } from "@/lib/i18n/locales";
 import { formatFor } from "@/lib/format";
 import { checkCatalogs, readCatalogs, scan } from "@/scripts/check-i18n";
+import { catalogFor, customerCatalog } from "@/lib/i18n/server";
 
 describe("languages", () => {
   const people = "{n, plural, one {# person} other {# people}}";
@@ -22,6 +23,31 @@ describe("languages", () => {
     expect(sr("A { broken message")).toBe("A { broken message");
     expect(m("Marked")).toBe("Marked");
     expect(renderToStaticMarkup(createElement("p", null, sr.rich("Read <a>the guide</a>.", { a: (c) => createElement("a", { href: "/g" }, c) })))).toBe('<p>Pročitaj <a href="/g">uputstvo</a>.</p>');
+  });
+
+  it("keeps two meanings of one English word apart", () => {
+    const both = makeT("sr", { Open: "Otvori", "Open##state": "Otvoreno" });
+    expect([both("Open"), both("Open##state")]).toEqual(["Otvori", "Otvoreno"]);
+    // The mark is for translators: nobody reads it, translated or not.
+    expect([makeT("en", {})("Open##state"), makeT("de", {})("Open##state")]).toEqual(["Open", "Open"]);
+    // What an owner wrote is not a mark.
+    expect(makeT("en", {})("Sale ##1 of 2")).toBe("Sale ##1 of 2");
+  });
+
+  it("speaks to the owner and to customers each in their own way", () => {
+    expect([catalogFor("sr").Unsubscribe, customerCatalog("sr").Unsubscribe]).toEqual(["Odjavi", "Odjavite se"]);
+    expect([catalogFor("de")["Enter a valid email address."], customerCatalog("de")["Enter a valid email address."]]).toEqual(["Gib eine gültige E-Mail-Adresse ein.", "Geben Sie eine gültige E-Mail-Adresse ein."]);
+    expect([catalogFor("en"), customerCatalog("en")]).toEqual([{}, {}]);
+  });
+
+  it("finds a word that two areas of the app translate differently", () => {
+    const at = { file: "x.tsx", line: 1 };
+    const said = (audience: string, customer: string) => {
+      const c = { audience: { Open: "Otvori" }, social: { Open: audience }, customer: { Open: customer } };
+      return checkCatalogs(new Map([["Open", at]]), { sr: c, de: c }).map((p) => p.why);
+    };
+    expect(said("Otvori", "Otvorite")).toEqual([]);
+    expect(said("Otvoreno", "Otvorite")).toEqual(["sr: audience and social translate it differently", "de: audience and social translate it differently"]);
   });
 
   it("formats numbers, money and dates for the reader", () => {
