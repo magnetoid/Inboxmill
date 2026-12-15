@@ -172,7 +172,7 @@ export default async function Settings() {
   const connections: ConnectionRow[] = CONNECTORS.map((c) => ({ id: c.id, label: c.label, group: c.group, detail: c.detail, panel: c.panel ?? null, fields: c.fields ?? [], connected: connected.has(c.id), config: (c.fields ? connected.get(c.id)?.config : null) ?? {}, error: connected.get(c.id)?.lastError ?? null }));
   return (
     <>
-      <PageHeader title={t("Settings")} lead={t("Connect your shop, choose who delivers your messages, and manage sending domains.")} />
+      <PageHeader title={t("Settings")} lead={t("Choose who delivers your messages, manage sending domains, and connect a shop if you have one.")} />
 
       {requests.length > 0 && (
         <Panel title={t("Waiting for your approval")} aside={<Badge tone="wheat">{t("{n, plural, one {# request} other {# requests}}", { n: requests.length })}</Badge>} className="mb-5" flush>
@@ -213,7 +213,7 @@ export default async function Settings() {
           <p className="max-w-[60ch] text-[13.5px] text-muted">
             {sites.length
               ? t("One script on {sites} records what visitors look at and shows your live forms and popups.", { sites: sites.join(", ") })
-              : t("One script on your shop records what visitors look at and shows your live forms and popups. Add your shop's address to start recording.")}
+              : t("One script on your site records what visitors look at and shows your live forms and popups. Add your site's address to start recording.")}
           </p>
           <InstallButton label={t("Set up site tracking")} appUrl={base} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
         </div>

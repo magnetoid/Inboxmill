@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/db";
-import { flowRuns, webhookEndpoints } from "@/db/schema";
+import { flowRuns, shops, webhookEndpoints } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { startFakeSmtp } from "./helpers/smtp";
 import { saveProvider } from "@/lib/providers";
@@ -94,8 +94,12 @@ describe("an agent builds flows and forms, the owner switches them on", () => {
 
   it("makes a ready-made flow as a draft, and leaves saying it is about an order to the owner", async () => {
     const agent = await agentWith();
+    // Without a shop only the plain ones are offered, and a shop one is refused.
+    expect((await call(agent, "list_ready_flows")).data.flows.map((f: { id: string }) => f.id)).toEqual(["welcome", "goodbye", "birthday"]);
+    expect((await call(agent, "create_ready_flow", { id: "confirmation" })).ok).toBe(false);
+    await db.insert(shops).values({ url: "https://shop.example.com", consumerKey: "ck", secret: "x", currency: "EUR" });
     const list = await call(agent, "list_ready_flows");
-    expect(list.data.flows.map((f: { id: string }) => f.id)).toEqual(expect.arrayContaining(["welcome", "cart", "confirmation", "winback"]));
+    expect(list.data.flows.map((f: { id: string }) => f.id)).toEqual(expect.arrayContaining(["welcome", "welcome_shop", "cart", "confirmation", "winback"]));
     const made = await call(agent, "create_ready_flow", { id: "confirmation" });
     expect(made.data).toMatchObject({ status: "draft", trigger: "Every time someone places an order", about_an_order: false, tell_the_owner: expect.stringContaining("Only the owner") });
     await call(agent, "update_flow", { id: made.data.id, transactional: true, about_an_order: true } as object);

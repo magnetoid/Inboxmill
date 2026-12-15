@@ -120,3 +120,6 @@ export function parsePageBlocks(input: unknown): Block[] {
 }
 
 export const isHttpUrl = (u: string) => /^https?:\/\/[^\s]+$/i.test(u);
+
+/** Blocks that show products, orders, codes or reviews from a connected shop. Offered only with one. */
+export const SHOP_BLOCKS: readonly Block["type"][] = ["product", "products", "order", "coupon", "ask_review", "reviews"];

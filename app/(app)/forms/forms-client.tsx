@@ -179,7 +179,7 @@ function Sites({ sites }: { sites: string[] }) {
     });
   return (
     <div className="rounded-xl bg-mist p-4 text-[13px]">
-      <p className="font-semibold">{t("Your shop's address")}</p>
+      <p className="font-semibold">{t("Your site's address")}</p>
       <p className="mt-1 text-muted">{t("Inboxmill records activity only from the sites you name here. Links in your emails tell only these sites who clicked.")}</p>
       {sites.length > 0 && (
         <ul className="mt-3 space-y-1.5">
@@ -200,7 +200,7 @@ function Sites({ sites }: { sites: string[] }) {
           run(() => addSiteAction(address));
         }}
       >
-        <input aria-label={t("Site address")} value={address} onChange={(e) => setAddress(e.target.value)} placeholder={t("shop.example.com")} className={field} />
+        <input aria-label={t("Site address")} value={address} onChange={(e) => setAddress(e.target.value)} placeholder={t("example.com")} className={field} />
         <button type="submit" disabled={busy || !address.trim()} className={`${quiet} shrink-0 bg-surface`}>
           {t("Add site")}
         </button>
@@ -223,7 +223,7 @@ export function InstallButton({ appUrl, seen, sites, label }: { appUrl: string; 
       </button>
       {open && (
         <Dialog label={t("Add to your site")} title={t("Add Inboxmill to your site")} onClose={() => setOpen(false)} wide>
-          <p className="text-[13px] text-muted">{t("Paste this once into every page of your shop, just before the closing body tag. It shows your live forms and records what visitors look at.")}</p>
+          <p className="text-[13px] text-muted">{t("Paste this once into every page of your site, just before the closing body tag. It shows your live forms and records what visitors look at.")}</p>
           <CopyBox label={t("The script")} text={tag} />
           <Sites sites={sites} />
           <div className="rounded-xl bg-mist p-4 text-[13px]">
@@ -234,7 +234,7 @@ export function InstallButton({ appUrl, seen, sites, label }: { appUrl: string; 
             <div className="mt-3">
               <CopyBox label={t("Call this when the visitor agrees")} text={`window.inboxmill = window.inboxmill || [];\nwindow.inboxmill.push(["consent", true]);`} />
             </div>
-            <p className="mt-3 text-muted">{t("If your shop needs no consent for this, use this tag instead and recording starts at once:")}</p>
+            <p className="mt-3 text-muted">{t("If your site needs no consent for this, use this tag instead and recording starts at once:")}</p>
             <div className="mt-2">
               <CopyBox label={t("Script without waiting for consent")} text={`<script async src="${appUrl}/s.js" data-consent="granted"></script>`} />
             </div>

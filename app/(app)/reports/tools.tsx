@@ -4,11 +4,11 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { ArrowDown, ArrowUp, LayoutList, Mail } from "lucide-react";
 import { useT } from "@/components/i18n";
-import { CARD, CARDS, type CardId } from "@/lib/reports/cards";
+import { cardText, CARDS, SHOP_CARDS, type CardId } from "@/lib/reports/cards";
 import { Dialog, primary, quiet } from "../forms/forms-client";
 import { saveBoardAction, saveWeeklyAction, sendWeeklyNowAction } from "./actions";
 
-export function ArrangeButton({ cards }: { cards: CardId[] }) {
+export function ArrangeButton({ cards, shop }: { cards: CardId[]; shop: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   // What was just saved, for whoever opens it again before the page has its new numbers.
@@ -18,16 +18,16 @@ export function ArrangeButton({ cards }: { cards: CardId[] }) {
       <button type="button" className={`${quiet} inline-flex items-center gap-1.5`} onClick={() => setOpen(true)}>
         <LayoutList size={14} aria-hidden="true" /> {t("Arrange")}
       </button>
-      {open && <ArrangeDialog cards={saved} onSaved={setSaved} onClose={() => setOpen(false)} />}
+      {open && <ArrangeDialog cards={saved} shop={shop} onSaved={setSaved} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function ArrangeDialog({ cards, onSaved, onClose }: { cards: CardId[]; onSaved: (cards: CardId[]) => void; onClose: () => void }) {
+function ArrangeDialog({ cards, shop, onSaved, onClose }: { cards: CardId[]; shop: boolean; onSaved: (cards: CardId[]) => void; onClose: () => void }) {
   const t = useT();
   const router = useRouter();
   // Chosen cards first, in their order; a card that is taken off keeps its place in the list until it is saved.
-  const [order, setOrder] = useState<CardId[]>([...cards, ...CARDS.filter((c) => !cards.includes(c))]);
+  const [order, setOrder] = useState<CardId[]>([...cards, ...CARDS.filter((c) => !cards.includes(c) && (shop || !SHOP_CARDS.includes(c)))]);
   const [on, setOn] = useState<Set<CardId>>(new Set(cards));
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -57,7 +57,7 @@ function ArrangeDialog({ cards, onSaved, onClose }: { cards: CardId[]; onSaved: 
         <p className="text-[13.5px] text-muted">{t("Only you see this choice. Everyone else has their own. A card with nothing to show yet stays hidden.")}</p>
         <ol className="max-h-[52vh] divide-y divide-line overflow-y-auto rounded-xl border border-line">
           {order.map((c, i) => {
-            const title = t(CARD[c].title);
+            const title = t(cardText(c, shop).title);
             return (
               <li key={c} className="flex items-center gap-2 py-2 pl-3.5 pr-2">
                 <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 text-[13.5px]">
@@ -74,7 +74,7 @@ function ArrangeDialog({ cards, onSaved, onClose }: { cards: CardId[]; onSaved: 
                   />
                   <span className={on.has(c) ? "" : "text-muted"}>
                     <span className="font-medium">{title}</span>
-                    <span className="block text-xs text-muted">{t(CARD[c].hint)}</span>
+                    <span className="block text-xs text-muted">{t(cardText(c, shop).hint)}</span>
                   </span>
                 </label>
                 <button type="button" className={step} disabled={i === 0} onClick={() => move(i, -1)} aria-label={t("Move up: {title}", { title })}>

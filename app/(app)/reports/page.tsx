@@ -6,7 +6,8 @@ import { getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { titled } from "@/lib/page-title";
 import { readBoard } from "@/lib/reports/board";
-import { CARD } from "@/lib/reports/cards";
+import { cardText } from "@/lib/reports/cards";
+import { getShop } from "@/lib/shop/connection";
 import { weeklyMembers } from "@/lib/reports/weekly";
 import { can } from "@/lib/roles";
 import { requireUser } from "@/lib/session";
@@ -21,7 +22,8 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const t = await getT();
   const days = (await searchParams).days === "90" ? 90 : 30;
   const manage = can(me.role, "manage");
-  const [cards, weekly] = await Promise.all([readBoard(me.id), manage ? Promise.all([listMembers(), weeklyMembers(), quietZone()]) : null]);
+  const shop = !!(await getShop());
+  const [cards, weekly] = await Promise.all([readBoard(me.id, shop), manage ? Promise.all([listMembers(), weeklyMembers(), quietZone()]) : null]);
   const tab = (d: number) => `rounded-lg px-3 py-1.5 text-[13px] font-medium ${d === days ? "bg-ink text-white" : "border border-line text-muted hover:text-ink"}`;
 
   return (
@@ -32,7 +34,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         actions={
           <div className="flex flex-wrap items-center gap-1.5">
             {weekly && <WeeklyButton team={weekly[0].map(({ id, name, email }) => ({ id, name, email }))} chosen={weekly[1]} zone={weekly[2]} />}
-            <ArrangeButton cards={cards} />
+            <ArrangeButton cards={cards} shop={shop} />
             <nav aria-label={t("Period")} className="flex gap-1.5 sm:ml-2">
               <Link href="/reports" className={tab(30)} aria-current={days === 30 ? "page" : undefined}>
                 {t("{n} days", { n: 30 })}
@@ -51,7 +53,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
             <Suspense
               key={`${id} ${days}`}
               fallback={
-                <Panel title={t(CARD[id].title)}>
+                <Panel title={t(cardText(id, shop).title)}>
                   <div role="status" className="late h-28 animate-pulse rounded-lg bg-mist">
                     <span className="sr-only">{t("Loading")}</span>
                   </div>

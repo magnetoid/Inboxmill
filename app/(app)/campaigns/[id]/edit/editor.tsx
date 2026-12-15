@@ -341,7 +341,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           {!flow && <AbFields value={d.abTest} onChange={(next) => setD((x) => ({ ...x, abTest: next(x.abTest) }))} track={track} blocks={d.mode === "blocks" ? d.blocks : null} />}
           </>
           )}
-          <CouponFields value={d.coupon} code={d.couponCode} shop={couponShop} flow={!!flow} onChange={(v) => set("coupon", v)} />
+          {(couponShop !== "none" || d.coupon) && <CouponFields value={d.coupon} code={d.couponCode} shop={couponShop} flow={!!flow} onChange={(v) => set("coupon", v)} />}
           {flow ? (
             <p className="rounded-xl bg-mist px-3 py-2.5 text-[13px] text-muted">
               {t.rich("This email belongs to the flow <b>{name}</b>. It goes to each person when they reach its step, so it has no audience of its own.", { name: flow.name, b: (c) => <span className="font-medium text-ink">{c}</span> })}
@@ -468,7 +468,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                   </span>
                 </label>
               ) : (
-                <Canvas blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} onSaved={() => setKeeping(true)} />
+                <Canvas shop={couponShop !== "none"} blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} onSaved={() => setKeeping(true)} />
               )}
             </section>
 

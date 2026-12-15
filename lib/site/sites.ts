@@ -38,7 +38,7 @@ export async function listSites(): Promise<string[]> {
 
 export async function addSite(input: string): Promise<{ ok: true; host: string } | { ok: false; error: string }> {
   const host = hostOf(String(input ?? ""));
-  if (!host) return { ok: false, error: m("Enter your shop's address, for example shop.example.com.") };
+  if (!host) return { ok: false, error: m("Enter your site's address, for example example.com.") };
   if ((await listSites()).length >= 20 && !(await listSites()).includes(host)) return { ok: false, error: m("You can name at most 20 sites.") };
   await db.insert(sites).values({ host }).onConflictDoNothing();
   cache.clear();

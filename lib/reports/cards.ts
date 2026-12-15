@@ -23,8 +23,25 @@ export const CARD: Record<CardId, { title: string; hint: string }> = {
   social: { title: m("Social"), hint: m("Posts, views and followers.") },
 };
 
+/** Cards built from a connected shop's orders. Without a shop they are not offered. */
+export const SHOP_CARDS: readonly CardId[] = ["sales", "funnel", "best", "products", "together", "first", "value", "cohorts", "risk"];
+/** Without a shop these cards read about messages, not sales. */
+export const PLAIN: Partial<Record<CardId, { title: string; hint: string }>> = {
+  flows: { title: m("Flows"), hint: m("What each flow sent, and who clicked.") },
+  forms: { title: m("Signups by form"), hint: m("Who signed up through each form.") },
+};
+/** The card's name and hint, with or without a shop. */
+export const cardText = (c: CardId, shop: boolean) => (shop ? CARD[c] : (PLAIN[c] ?? CARD[c]));
+
 /** What someone sees until they choose. The rest is one click away. */
 export const FIRST_CARDS: CardId[] = CARDS.filter((c) => !["together", "first", "forms"].includes(c));
+const FIRST_PLAIN: CardId[] = ["email", "growth", "flows", "forms", "delivery", "texts", "social"];
+export const firstCards = (shop: boolean): CardId[] => (shop ? FIRST_CARDS : FIRST_PLAIN);
+/** The cards a person can see: their own choice, without shop cards when there is no shop, or the first board. */
+export function cardsFor(chosen: CardId[], shop: boolean): CardId[] {
+  const fit = shop ? chosen : chosen.filter((c) => !SHOP_CARDS.includes(c));
+  return fit.length ? fit : firstCards(shop);
+}
 
 /** Only cards that exist, each once, in the order given. */
 export const cleanCards = (raw: unknown): CardId[] => (Array.isArray(raw) ? [...new Set(raw)].filter((c): c is CardId => (CARDS as readonly unknown[]).includes(c)) : []);

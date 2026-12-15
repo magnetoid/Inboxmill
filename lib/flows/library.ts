@@ -10,9 +10,9 @@ import { m, type T } from "@/lib/i18n/translate";
 import { getShop, shopKeys } from "@/lib/shop/connection";
 import { listSites } from "@/lib/site/sites";
 import { createFlow, updateFlow, type Flow, type StepInput } from "./service";
-import { PLACEHOLDER, type Trigger, type WaitUnit } from "./types";
+import { needsShop, PLACEHOLDER, type Trigger, type WaitUnit } from "./types";
 
-type Mail = { subject: string; preview: string; heading: string; body: string; /** Goes under the text. */ show?: "order" | "ask" | { products: "cart" | "viewed" | "for_you" | "best_sellers" | "newest" | "subject"; max: number }; button?: { label: string; to: "shop" | "parcel" | "account" } };
+type Mail = { subject: string; preview: string; heading: string; body: string; /** Goes under the text. */ show?: "order" | "ask" | { products: "cart" | "viewed" | "for_you" | "best_sellers" | "newest" | "subject"; max: number }; button?: { label: string; to: "home" | "parcel" | "account" } };
 type Part = { mail: Mail } | { wait: number; unit: WaitUnit } | { only: Filter };
 export type ReadyFlow = {
   id: string;
@@ -22,6 +22,8 @@ export type ReadyFlow = {
   needs?: string;
   /** News of an order: the owner can let it reach people who are not subscribed. */
   aboutOrder?: boolean;
+  /** Written for a shop's customers, whatever its trigger. */
+  shop?: boolean;
   trigger: Trigger;
   parts: Part[];
 };
@@ -35,12 +37,26 @@ export const READY_FLOWS: ReadyFlow[] = [
   {
     id: "welcome",
     name: m("Welcome"),
+    about: m("Three emails for a new subscriber: hello at once, what to expect after two days, and a question three days later."),
+    trigger: { type: "subscribed" },
+    parts: [
+      { mail: { subject: m("Welcome##greeting"), preview: m("Good to have you here. This is what to expect."), heading: m("Welcome##greeting"), body: m("Hi {name},\n\nThank you for signing up. You will hear from us when there is something worth telling.\n\nIf you have a question, just reply to this email: a person reads it."), button: { label: m("Visit our site"), to: "home" } } },
+      { wait: 2, unit: "days" },
+      { mail: { subject: m("What comes next"), preview: m("How often we write, and what about."), heading: m("What comes next"), body: m("Hi {name},\n\nA quick word on what to expect. We write when we have something worth your time, and we keep it short.\n\nIf you ever want fewer emails, the link at the bottom of each one lets you choose.") } },
+      { wait: 3, unit: "days" },
+      { mail: { subject: m("What would you like to hear about?"), preview: m("Reply to this email and a person answers."), heading: m("What would you like to hear about?"), body: m("Hi {name},\n\nWe would like to know what you hope to get from these emails. Just reply: a person reads every answer.") } },
+    ],
+  },
+  {
+    id: "welcome_shop",
+    name: m("Welcome for a shop"),
+    shop: true,
     about: m("Three emails for a new subscriber: hello at once, what people like after two days, and a question three days later."),
     trigger: { type: "subscribed" },
     parts: [
-      { mail: { subject: m("Welcome to our shop"), preview: m("Good to have you here. This is what to expect."), heading: m("Welcome to our shop"), body: m("Hi {name},\n\nThank you for signing up. You will hear from us when there is something new, and now and then when something costs less.\n\nHave a look around, and if you have a question, just reply to this email."), button: { label: m("Visit the shop"), to: "shop" } } },
+      { mail: { subject: m("Welcome to our shop"), preview: m("Good to have you here. This is what to expect."), heading: m("Welcome to our shop"), body: m("Hi {name},\n\nThank you for signing up. You will hear from us when there is something new, and now and then when something costs less.\n\nHave a look around, and if you have a question, just reply to this email."), button: { label: m("Visit the shop"), to: "home" } } },
       { wait: 2, unit: "days" },
-      { mail: { subject: m("What people like most"), preview: m("Our best sellers, in one place."), heading: m("What people like most"), body: m("Hi {name},\n\nNot sure where to start? These are the things people buy again and again."), show: { products: "best_sellers", max: 4 }, button: { label: m("See everything"), to: "shop" } } },
+      { mail: { subject: m("What people like most"), preview: m("Our best sellers, in one place."), heading: m("What people like most"), body: m("Hi {name},\n\nNot sure where to start? These are the things people buy again and again."), show: { products: "best_sellers", max: 4 }, button: { label: m("See everything"), to: "home" } } },
       { wait: 3, unit: "days" },
       { mail: { subject: m("Can we help you choose?"), preview: m("Reply to this email and a person answers."), heading: m("Can we help you choose?"), body: m("Hi {name},\n\nTell us what you are looking for and we will suggest something. Just reply to this email: a person reads it.") } },
     ],
@@ -52,7 +68,7 @@ export const READY_FLOWS: ReadyFlow[] = [
     needs: SCRIPT,
     trigger: { type: "cart_abandoned", hours: 2 },
     parts: [
-      { mail: { subject: m("You left something behind"), preview: m("Your cart is still here."), heading: m("Your cart is still here"), body: m("Hi {name},\n\nYou put this in your cart and did not finish. It is waiting for you."), show: { products: "cart", max: 3 }, button: { label: m("Back to the shop"), to: "shop" } } },
+      { mail: { subject: m("You left something behind"), preview: m("Your cart is still here."), heading: m("Your cart is still here"), body: m("Hi {name},\n\nYou put this in your cart and did not finish. It is waiting for you."), show: { products: "cart", max: 3 }, button: { label: m("Back to the shop"), to: "home" } } },
       { wait: 1, unit: "days" },
       { mail: { subject: m("Still thinking about it?"), preview: m("Ask us anything before you decide."), heading: m("Still thinking about it?"), body: m("Hi {name},\n\nIf something stopped you, such as delivery, size or payment, reply to this email and we will help."), show: { products: "cart", max: 3 } } },
     ],
@@ -63,7 +79,7 @@ export const READY_FLOWS: ReadyFlow[] = [
     about: m("One email with the products someone looked at, four hours later."),
     needs: SCRIPT,
     trigger: { type: "browse_abandoned", hours: 4 },
-    parts: [{ mail: { subject: m("Want another look?"), preview: m("What you looked at today."), heading: m("Want another look?"), body: m("Hi {name},\n\nHere is what you looked at, in case you want to find it again."), show: { products: "viewed", max: 3 }, button: { label: m("Visit the shop"), to: "shop" } } }],
+    parts: [{ mail: { subject: m("Want another look?"), preview: m("What you looked at today."), heading: m("Want another look?"), body: m("Hi {name},\n\nHere is what you looked at, in case you want to find it again."), show: { products: "viewed", max: 3 }, button: { label: m("Visit the shop"), to: "home" } } }],
   },
   {
     id: "wishlist",
@@ -129,7 +145,7 @@ export const READY_FLOWS: ReadyFlow[] = [
     trigger: { type: "order_placed", every: true },
     parts: [
       { wait: 10, unit: "days" },
-      { mail: { subject: m("This goes well with your order"), preview: m("Picked for you."), heading: m("Picked for you"), body: m("Hi {name},\n\nPeople who bought the same things also liked these."), show: { products: "for_you", max: 4 }, button: { label: m("Visit the shop"), to: "shop" } } },
+      { mail: { subject: m("This goes well with your order"), preview: m("Picked for you."), heading: m("Picked for you"), body: m("Hi {name},\n\nPeople who bought the same things also liked these."), show: { products: "for_you", max: 4 }, button: { label: m("Visit the shop"), to: "home" } } },
     ],
   },
   {
@@ -147,9 +163,9 @@ export const READY_FLOWS: ReadyFlow[] = [
     needs: SHOP,
     trigger: { type: "no_order", days: 90 },
     parts: [
-      { mail: { subject: m("It has been a while"), preview: m("See what is new since your last order."), heading: m("It has been a while"), body: m("Hi {name},\n\nA few things have changed since your last order. Here is what is new."), show: { products: "newest", max: 4 }, button: { label: m("See what is new"), to: "shop" } } },
+      { mail: { subject: m("It has been a while"), preview: m("See what is new since your last order."), heading: m("It has been a while"), body: m("Hi {name},\n\nA few things have changed since your last order. Here is what is new."), show: { products: "newest", max: 4 }, button: { label: m("See what is new"), to: "home" } } },
       { wait: 14, unit: "days" },
-      { mail: { subject: m("Picked for you"), preview: m("From what you liked before."), heading: m("Picked for you"), body: m("Hi {name},\n\nWe looked at what you bought before and chose these for you."), show: { products: "for_you", max: 4 }, button: { label: m("Visit the shop"), to: "shop" } } },
+      { mail: { subject: m("Picked for you"), preview: m("From what you liked before."), heading: m("Picked for you"), body: m("Hi {name},\n\nWe looked at what you bought before and chose these for you."), show: { products: "for_you", max: 4 }, button: { label: m("Visit the shop"), to: "home" } } },
     ],
   },
   {
@@ -159,7 +175,7 @@ export const READY_FLOWS: ReadyFlow[] = [
     trigger: { type: "date", field: "created_at", daysBefore: 0 },
     parts: [
       { only: { version: 1, match: "all", conditions: [{ type: "email", op: "not_opened", days: 180 }, { type: "added", op: "before", days: 180 }] } },
-      { mail: { subject: m("Shall we keep writing to you?"), preview: m("One click and we know."), heading: m("Shall we keep writing?"), body: m("Hi {name},\n\nYou have not opened our emails for a while, and we do not want to fill your inbox.\n\nIf you still want to hear from us, click below. If not, unsubscribe at the bottom of this email. Both are fine."), button: { label: m("Yes, keep writing"), to: "shop" } } },
+      { mail: { subject: m("Shall we keep writing to you?"), preview: m("One click and we know."), heading: m("Shall we keep writing?"), body: m("Hi {name},\n\nYou have not opened our emails for a while, and we do not want to fill your inbox.\n\nIf you still want to hear from us, click below. If not, unsubscribe at the bottom of this email. Both are fine."), button: { label: m("Yes, keep writing"), to: "home" } } },
     ],
   },
   {
@@ -168,16 +184,22 @@ export const READY_FLOWS: ReadyFlow[] = [
     about: m("One email on the day, every year."),
     needs: m("Needs a contact field called “birthday” with a date, for example 1990-05-14."),
     trigger: { type: "date", field: "birthday", daysBefore: 0 },
-    parts: [{ mail: { subject: m("Happy birthday"), preview: m("Have a lovely day."), heading: m("Happy birthday"), body: m("Hi {name},\n\nAll of us wish you a lovely day. Treat yourself to something."), button: { label: m("Choose something nice"), to: "shop" } } }],
+    parts: [{ mail: { subject: m("Happy birthday"), preview: m("Have a lovely day."), heading: m("Happy birthday"), body: m("Hi {name},\n\nAll of us wish you a lovely day.") } }],
   },
   {
     id: "vip",
     name: m("Best customers"),
+    shop: true,
     about: m("A personal thank-you when you give someone the tag “vip”."),
     trigger: { type: "tag_added", tag: "vip" },
     parts: [{ mail: { subject: m("You are one of our best customers"), preview: m("A thank-you, and one request."), heading: m("Thank you"), body: m("Hi {name},\n\nYou are one of our best customers, and we wanted you to know that we noticed.\n\nIs there something you would like us to sell, or do better? Reply to this email: it goes straight to us.") } }],
   },
 ];
+
+/** Needs a shop: written for its customers, started by its orders, or showing its products. */
+export const shopFlow = (r: ReadyFlow): boolean => !!r.shop || needsShop(r.trigger) || r.parts.some((p) => "mail" in p && !!p.mail.show);
+/** The ready-made flows that work here: all of them with a shop, the plain ones without. */
+export const readyFlows = (shop: boolean): ReadyFlow[] => (shop ? READY_FLOWS : READY_FLOWS.filter((r) => !shopFlow(r)));
 
 /** The shop's own address, or the site's. Without either a sample address, which the owner must change before turning the flow on. */
 async function homeAddress(): Promise<string> {
@@ -205,6 +227,7 @@ function write(mail: Mail, t: T, home: string): { subject: string; previewText: 
 export async function makeReadyFlow(id: string, name?: string): Promise<Flow> {
   const ready = READY_FLOWS.find((r) => r.id === id);
   if (!ready) throw new Error(m("There is no ready-made flow with this name."));
+  if (shopFlow(ready) && !(await getShop())) throw new Error(m("This flow needs a connected shop. Connect one in Settings first."));
   const [t, home] = [await customerT(), await homeAddress()];
   const f = await createFlow({ name: name ?? ready.name, trigger: ready.trigger });
   try {

@@ -2,9 +2,9 @@
 
 import { useId } from "react";
 import { Plus, Trash2, X } from "lucide-react";
-import { countryName, type Condition, type Where } from "@/lib/contacts/filter-types";
+import { countryName, SHOP_CONDITIONS, type Condition, type Where } from "@/lib/contacts/filter-types";
 import type { FilterOptions } from "@/lib/contacts/filter-refs";
-import { isShortLived, KEPT_DAYS, NUMBERS, PROPERTY_LABEL, THING_KEYS, THINGS, type PropertyOp, type Thing } from "@/lib/contacts/things";
+import { isShortLived, KEPT_DAYS, NUMBERS, PROPERTY_LABEL, SHOP_THINGS, THING_KEYS, THINGS, type PropertyOp, type Thing } from "@/lib/contacts/things";
 import { CUSTOMER_GROUPS, GROUP_LABEL } from "@/lib/predictions/groups";
 import { useT } from "@/components/i18n";
 import { m } from "@/lib/i18n/translate";
@@ -19,7 +19,7 @@ const FIELD_OPS = [
 
 export const input = "h-8 rounded-md border border-line bg-surface px-2 text-[13px]";
 
-export const NO_OPTIONS: FilterOptions = { tags: [], fields: [], categories: [], events: [], forms: [], segments: [], countries: [], cities: [], products: [] };
+export const NO_OPTIONS: FilterOptions = { tags: [], fields: [], categories: [], events: [], forms: [], segments: [], countries: [], cities: [], products: [], shop: false };
 
 type Kind = [Condition["type"], string, () => Condition];
 const KINDS: Kind[] = [
@@ -105,7 +105,7 @@ function Did({ c, onChange, options }: { c: Extract<Condition, { type: "did" }>;
           onChange({ type: "did", what, ...(what === "custom" ? { name: options.events[0]?.name ?? "" } : {}), op: c.op, count: c.count, ...(c.days ? { days: c.days } : {}) });
         }}
       >
-        {THING_KEYS.map((k) => (
+        {THING_KEYS.filter((k) => options.shop || !SHOP_THINGS.includes(k) || k === c.what).map((k) => (
           <option key={k} value={k}>
             {t(THINGS[k].pick)}
           </option>
@@ -219,8 +219,11 @@ export function ConditionRow({ c, onChange, onRemove, fields, options }: { c: Co
   );
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <select aria-label={t("Condition type")} className={`${input} max-w-48`} value={c.type} onChange={(e) => onChange(KINDS.find((k) => k[0] === e.target.value)![2]())}>
-        {SHELVES.map(([shelf, types]) => (
+      <select aria-label={t("Condition type")} className={`${input} max-w-48`} value={c.type} onChange={(e) => {
+        const next = KINDS.find((k) => k[0] === e.target.value)![2]();
+        onChange(next.type === "did" && !options.shop ? { ...next, what: "email_open" } : next);
+      }}>
+        {SHELVES.map(([shelf, all]) => [shelf, all.filter((v) => options.shop || !SHOP_CONDITIONS.includes(v) || v === c.type)] as const).filter(([, types]) => types.length).map(([shelf, types]) => (
           <optgroup key={shelf} label={t(shelf)}>
             {types.map((v) => (
               <option key={v} value={v}>

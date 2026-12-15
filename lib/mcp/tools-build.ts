@@ -2,7 +2,7 @@
 // only the owner switches a flow or a form on, because that is what reaches real people.
 import { z } from "zod";
 import { createFlow, getFlow, LIVE_LOCKED, noteAgentChange, setFlowStatus, updateFlow, type Flow, type StepInput } from "@/lib/flows/service";
-import { makeReadyFlow, READY_FLOWS } from "@/lib/flows/library";
+import { makeReadyFlow, READY_FLOWS, readyFlows } from "@/lib/flows/library";
 import { listGaps } from "@/lib/shop/refill";
 import { describeTrigger, type Step, type Trigger } from "@/lib/flows/types";
 import { describeFilter, emptyFilter } from "@/lib/contacts/filter-types";
@@ -158,12 +158,12 @@ export const buildTools = [
   tool({
     name: "list_ready_flows",
     title: "List ready-made flows",
-    description: "Ready-made flows with their emails already written: welcome, cart, order confirmation, win-back and others. Make one with create_ready_flow instead of building the same thing step by step.",
+    description: "Ready-made flows with their emails already written: welcome, a yearly check that people still want your emails, birthday, and with a connected shop cart, order confirmation, win-back and others. Make one with create_ready_flow instead of building the same thing step by step.",
     access: "read",
     input: {},
     summary: () => "",
     async run() {
-      return { flows: READY_FLOWS.map((r) => ({ id: r.id, name: r.name, about: r.about, needs: r.needs ?? null, starts: describeTrigger(r.trigger), emails: r.parts.filter((p) => "mail" in p).length })) };
+      return { flows: readyFlows(!!(await getShop())).map((r) => ({ id: r.id, name: r.name, about: r.about, needs: r.needs ?? null, starts: describeTrigger(r.trigger), emails: r.parts.filter((p) => "mail" in p).length })) };
     },
   }),
   tool({

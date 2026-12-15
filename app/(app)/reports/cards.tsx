@@ -12,7 +12,7 @@ import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { predictionCounts } from "@/lib/predictions/compute";
 import { cohorts, report } from "@/lib/reports";
-import { CARD, type CardId, type Download } from "@/lib/reports/cards";
+import { cardText, type CardId, type Download } from "@/lib/reports/cards";
 import { boughtTogether, customerValue, firstPurchases, flowSales, formSales, productSales, sales, WINDOWS, type Part } from "@/lib/reports/sales";
 import { getShop } from "@/lib/shop/connection";
 import { money } from "@/lib/shop/stats";
@@ -47,7 +47,7 @@ const tools = async () => {
 /** A card's corner: its legend, if it has one, and its table as a file. */
 async function Aside({ card, days, children }: { card: Download; days: Days; children?: ReactNode }) {
   const t = await getT();
-  const name = t("Download “{title}” as CSV", { title: t(CARD[card].title) });
+  const name = t("Download “{title}” as CSV", { title: t(cardText(card, !!(await readShop())).title) });
   return (
     <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
       {children}
@@ -193,7 +193,7 @@ async function FlowsCard({ days }: Props) {
   const { t, f, int, pct } = await tools();
   const [rows, shop] = await Promise.all([flowSales(days), readShop()]);
   return (
-    <Panel title={t("Sales by flow")} aside={<Aside card="flows" days={days} />} flush>
+    <Panel title={shop ? t("Sales by flow") : t("Flows")} aside={<Aside card="flows" days={days} />} flush>
       {rows.length ? (
         <Table
           label={t("Sales by flow")}
@@ -282,7 +282,7 @@ async function FormsCard({ days }: Props) {
   const { t, f, int } = await tools();
   const [rows, shop] = await Promise.all([formSales(days), readShop()]);
   return (
-    <Panel title={t("Sales by form")} aside={<Aside card="forms" days={days} />} flush>
+    <Panel title={shop ? t("Sales by form") : t("Signups by form")} aside={<Aside card="forms" days={days} />} flush>
       {rows.length ? (
         <>
           <Table

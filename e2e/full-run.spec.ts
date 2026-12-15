@@ -404,6 +404,36 @@ test("a shop visitor signs up through a popup, confirms by email, and their visi
   if (shots) await page.screenshot({ path: `${shots}/forms-list.png`, fullPage: true });
 });
 
+test("without a shop the owner sees a plain newsletter app", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  const nav = page.getByRole("navigation", { name: "Main" }).first();
+  await expect(nav.getByRole("link", { name: "Audience", exact: true })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Reviews" })).toHaveCount(0);
+
+  await page.goto("/flows");
+  await page.getByRole("button", { name: "Ready-made flows" }).first().click();
+  const ready = page.getByRole("dialog", { name: "Ready-made flows" });
+  await expect(ready.getByText("Flows for orders, carts and wish lists show up here once you connect a shop in Settings.")).toBeVisible();
+  await expect(ready.getByRole("button", { name: "Use “Welcome”" })).toBeVisible();
+  await expect(ready.getByRole("button", { name: "Use “Something left in the cart”" })).toHaveCount(0);
+  if (shots) await page.screenshot({ path: `${shots}/flows-ready-plain.png` });
+  await ready.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "New flow" }).first().click();
+  const starts = page.getByRole("dialog", { name: "New flow" }).getByLabel("Starts when");
+  await expect(starts.getByRole("option", { name: "Someone subscribes" })).toHaveCount(1);
+  await expect(starts.getByRole("option", { name: "Someone places an order" })).toHaveCount(0);
+
+  await page.goto("/reports");
+  await expect(page.getByRole("heading", { name: "Email", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Where sales come from" })).toHaveCount(0);
+});
+
 test("the owner connects a shop, sees a contact's orders and filters on them", async ({ page }) => {
   const shots = process.env.E2E_SHOTS;
   const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 19);

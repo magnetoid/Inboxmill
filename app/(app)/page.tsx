@@ -235,7 +235,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
             {t("The arrows compare with the {days} days before.", { days })}{" "}
             {s.shop
               ? t("An order counts for Inboxmill when it was paid for within {days, plural, one {# day} other {# days}} after a click in one of your emails. Days are in UTC.", { days: clickDays })
-              : t.rich("Connect your shop in <a>Settings</a> to see what your emails and flows sell.", { a: (c) => <Link href="/settings" className="font-semibold text-ink underline">{c}</Link> })}
+              : t.rich("Selling online? Connect your shop in <a>Settings</a> to see what your emails and flows sell.", { a: (c) => <Link href="/settings" className="font-semibold text-ink underline">{c}</Link> })}
           </p>
         </div>
 

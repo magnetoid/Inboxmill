@@ -23,7 +23,8 @@ describe("ready-made flows", () => {
   afterAll(stopBoss);
 
   it("makes every one as a draft, with written emails", async () => {
-    expect(READY_FLOWS).toHaveLength(15);
+    expect(READY_FLOWS).toHaveLength(16);
+    await db.insert(shops).values({ kind: "woocommerce", url: "https://shop.mill.test" });
     for (const r of READY_FLOWS) {
       const f = await makeReadyFlow(r.id);
       expect(f, r.id).toMatchObject({ status: "draft", trigger: r.trigger, transactional: false });
@@ -51,6 +52,12 @@ describe("ready-made flows", () => {
     expect(JSON.stringify(list)).not.toContain("example.com");
   });
 
+  it("refuses a shop flow while no shop is connected, and makes the plain ones", async () => {
+    await expect(makeReadyFlow("cart")).rejects.toThrow("This flow needs a connected shop. Connect one in Settings first.");
+    await expect(makeReadyFlow("welcome_shop")).rejects.toThrow("This flow needs a connected shop.");
+    expect((await makeReadyFlow("goodbye")).status).toBe("draft");
+  });
+
   it("uses the site's address when there is no shop", async () => {
     await db.insert(sites).values({ host: "mill.test" });
     expect(JSON.stringify(await mails(await makeReadyFlow("welcome")))).toContain("https://mill.test");
@@ -71,6 +78,7 @@ describe("ready-made flows", () => {
     const smtp = await startFakeSmtp();
     try {
       await saveProvider({ kind: "smtp", host: "127.0.0.1", port: smtp.port, secure: false, user: "", password: "", fromName: "Mill", fromEmail: "shop@example.com", ratePerSecond: 1000 });
+      await db.insert(shops).values({ kind: "woocommerce", url: "https://shop.mill.test" });
       for (const r of READY_FLOWS.filter((x) => x.aboutOrder)) {
         const f = await makeReadyFlow(r.id);
         await updateFlow(f.id, { transactional: true });
