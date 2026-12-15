@@ -77,8 +77,8 @@ export function FilterBuilder({ value, onChange, fields = [], self }: { value: F
     const timer = setTimeout(() => {
       previewCount(JSON.parse(key))
         .then((c) => {
-          setN(c);
-          setBad(false);
+          if (c !== null) setN(c);
+          setBad(c === null);
         })
         .catch(() => setBad(true));
     }, 350);

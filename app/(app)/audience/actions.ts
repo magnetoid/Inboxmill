@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/session";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
+import { readFilter } from "@/lib/contacts/filter-schema";
 import { countCampaignRecipients } from "@/lib/campaigns/audience";
 import { deleteSavedFilter, FilterError, upsertSavedFilter } from "@/lib/contacts/saved-filters";
 import { filterOptions, type FilterOptions } from "@/lib/contacts/filter-refs";
@@ -98,12 +99,14 @@ export async function removeFilter(id: string): Promise<ActionResult> {
   return { ok: true };
 }
 
-/** How many people a filter keeps. With a campaign's topic or channel, counted the way that campaign will send. */
-export async function previewCount(filter: unknown, campaign?: { topicId?: string | null; channel?: string; resendOf?: string | null }): Promise<number> {
+/** How many people a filter keeps, or null while a condition in it is not finished. With a campaign's topic or channel, counted the way that campaign will send. */
+export async function previewCount(filter: unknown, campaign?: { topicId?: string | null; channel?: string; resendOf?: string | null }): Promise<number | null> {
   await requireUser("view");
+  const asked = filter === null ? null : readFilter(filter);
+  if (filter !== null && !asked) return null;
   if (campaign)
-    return countCampaignRecipients({ filter: filter === null ? null : parseFilter(filter), topicId: campaign.topicId ?? null, channel: campaign.channel, resendOf: campaign.resendOf });
-  return countRecipients(filter === null ? null : parseFilter(filter));
+    return countCampaignRecipients({ filter: asked, topicId: campaign.topicId ?? null, channel: campaign.channel, resendOf: campaign.resendOf });
+  return countRecipients(asked);
 }
 
 /** Everything a filter can name: tags, categories, forms, the owner's own events, and the 2,000 most recently changed products. */

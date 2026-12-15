@@ -226,7 +226,7 @@ function PagePreview({ page }: { page: Page }) {
       <div className="mb-3 inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label={t("Preview size")}>
         {[false, true].map((x) => (
           <button key={String(x)} role="radio" aria-checked={phone === x} onClick={() => setPhone(x)} className={`rounded-md px-2.5 py-1 text-xs font-semibold ${phone === x ? "bg-surface shadow-sm" : "text-muted"}`}>
-            {x ? t("Phone") : t("Desktop")}
+            {x ? t("Phone##device") : t("Desktop")}
           </button>
         ))}
       </div>

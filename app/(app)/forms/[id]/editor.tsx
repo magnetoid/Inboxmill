@@ -6,7 +6,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import type { FormContent, FormGame, FormQuiz, FormTrigger } from "@/db/schema";
 import { Badge, Panel } from "@/components/ui";
-import { ahead, GAMES, MAX_PRIZES, odds, publicContent, type FormSide, type SideNumbers } from "@/lib/site/form-content";
+import { ahead, GAMES, MAX_PRIZES, odds, publicContent, withThanks, type FormSide, type SideNumbers } from "@/lib/site/form-content";
 import { deleteFormAction, saveFormAction, setFormStatusAction } from "../actions";
 import { CopyBox, Dialog, field, KIND_LABEL, primary, quiet } from "../forms-client";
 import { useFormat, useT } from "@/components/i18n";
@@ -39,7 +39,7 @@ function LivePreview({ form }: { form: Pick<EditForm, "id" | "kind" | "content">
   return <iframe title={t("Form preview")} srcDoc={srcDoc} sandbox="allow-scripts" className={`${form.content.wheel || form.content.quiz ? "h-[700px]" : "h-[460px]"} w-full rounded-xl border border-line bg-mist`} />;
 }
 
-export function FormEditor({ form, hasProvider, test, starts, productNames }: { productNames: Record<string, string>; form: EditForm; hasProvider: boolean; /** Numbers of a running A/B test. */ test: Record<FormSide, SideNumbers> | null; starts: Starts }) {
+export function FormEditor({ form, hasProvider, test, starts, thanks, productNames }: { productNames: Record<string, string>; form: EditForm; hasProvider: boolean; /** Numbers of a running A/B test. */ test: Record<FormSide, SideNumbers> | null; starts: Starts; /** The thank-you words a form starts with, in every language. */ thanks: { confirm: string; done: string }[] }) {
   const canSend = useCan("send");
   const t = useT();
   const ask = useConfirm();
@@ -65,6 +65,11 @@ export function FormEditor({ form, hasProvider, test, starts, productNames }: { 
 
   const touch = <T,>(set: (v: T) => void) => (v: T) => (set(v), setSaved(false));
   const c = <K extends keyof FormContent>(k: K, v: FormContent[K]) => touch(setContent)({ ...content, [k]: v });
+  const switchConfirm = (on: boolean) => {
+    touch(setConfirm)(on);
+    setContentA((v) => withThanks(v, on, thanks));
+    setContentB((v) => v && withThanks(v, on, thanks));
+  };
   const setTriggerField = <K extends keyof FormTrigger>(k: K, v: FormTrigger[K]) => touch(setTrigger)({ ...trigger, [k]: v });
   const overlay = form.kind !== "embedded" && form.kind !== "stock";
 
@@ -276,7 +281,7 @@ export function FormEditor({ form, hasProvider, test, starts, productNames }: { 
           <Panel title={t("What happens to a signup")}>
             <div className="space-y-4">
               <label className="flex items-start gap-2 text-[13px]">
-                <input type="checkbox" checked={confirm} onChange={(e) => touch(setConfirm)(e.target.checked)} className="mt-0.5 accent-blue" />
+                <input type="checkbox" checked={confirm} onChange={(e) => switchConfirm(e.target.checked)} className="mt-0.5 accent-blue" />
                 <span>
                   <span className="font-medium">{t("Confirm by email")}</span>
                   <span className="block text-xs text-muted">{t("A new person gets one email with a button and is subscribed only after pressing it. This keeps typos, bots and other people’s addresses off your list.")}</span>

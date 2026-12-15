@@ -36,16 +36,23 @@ function format(locale: Locale, text: string): IntlMessageFormat | null {
   return f;
 }
 
+/**
+ * "Open##state" is the word "Open" where it means a state and not a button: one English word, two translations. What follows
+ * ## is for the translations only and never shown.
+ */
+const MARK = /##[a-z]+$/;
+const english = (text: string) => text.replace(MARK, "");
+
 /** True when the text holds no placeholder, plural or tag, so it can be shown as it is. */
 const plain = (text: string) => !/[{<]/.test(text);
 
 export function makeT(locale: Locale, catalog: Catalog): T {
-  const pick = (english: string) => (locale === "en" ? english : (catalog[english] ?? english));
-  const t = ((english: string, values?: Values) => {
-    const text = pick(english);
+  const pick = (key: string) => (locale === "en" ? english(key) : (catalog[key] ?? english(key)));
+  const t = ((key: string, values?: Values) => {
+    const text = pick(key);
     if (!values && plain(text)) return text;
     // Text already translated, or not a message at all, comes back as it was.
-    const f = format(locale, text) ?? (text !== english ? format("en", english) : null);
+    const f = format(locale, text) ?? (text !== english(key) ? format("en", english(key)) : null);
     if (!f) return text;
     try {
       const out = f.format(values ?? {});
@@ -54,8 +61,8 @@ export function makeT(locale: Locale, catalog: Catalog): T {
       return text;
     }
   }) as T;
-  t.rich = (english, values) => {
-    const text = pick(english);
+  t.rich = (key, values) => {
+    const text = pick(key);
     const f = format(locale, text);
     if (!f) return text;
     try {

@@ -21,7 +21,7 @@ export async function StatusBadge({ status }: { status: string }) {
   return <Badge tone={tone}>{t(label)}</Badge>;
 }
 
-export const KIND: Record<string, string> = { comment: m("Comment"), message: m("Message"), review: m("Review"), mention: m("Mention") };
+export const KIND: Record<string, string> = { comment: m("Comment"), message: m("Message"), review: m("Review##opinion"), mention: m("Mention") };
 /** The inbox's tabs, one for each kind. */
 export const KINDS: Record<string, string> = { comment: m("Comments"), message: m("Messages"), review: m("Reviews"), mention: m("Mentions") };
 

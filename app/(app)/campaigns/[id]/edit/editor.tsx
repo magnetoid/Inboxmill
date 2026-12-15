@@ -356,7 +356,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           ) : (
             <div>
               <label className="block">
-                <span className="mb-1 block text-[13px] font-medium">{t("Send to")}</span>
+                <span className="mb-1 block text-[13px] font-medium">{t("Send to##people")}</span>
                 <select value={audience} onChange={(e) => chooseAudience(e.target.value)} className={input}>
                   <option value="all">{isText ? t("Everyone who agreed to {channel}", { channel: channelName }) : t("Everyone subscribed")}</option>
                   {savedFilters.length > 0 && (
@@ -535,7 +535,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                   />
                 )}
                 {!isText && <CheckRow ok={!!d.previewText.trim()} label={t("Preview text")} value={d.previewText.trim() || t("None: inboxes show the start of the email")} onChange={() => go(1)} />}
-                {!flow && <CheckRow ok label={t("Send to")} value={<>{d.topicId ? t("{audience}, topic {topic}.", { audience: audienceName, topic: topics.find((x) => x.id === d.topicId)?.name ?? "" }) : `${audienceName}.`} <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} resendOf={d.resendOf} inline /></>} onChange={() => go(1)} />}
+                {!flow && <CheckRow ok label={t("Send to##people")} value={<>{d.topicId ? t("{audience}, topic {topic}.", { audience: audienceName, topic: topics.find((x) => x.id === d.topicId)?.name ?? "" }) : `${audienceName}.`} <AudienceCount filter={d.filter} topicId={d.topicId} channel={d.channel} resendOf={d.resendOf} inline /></>} onChange={() => go(1)} />}
                 {(d.coupon || showsCoupon(d)) && (
                   <CheckRow
                     ok={!!d.coupon && couponShop === "ok"}

@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from "vitest";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { countRecipients, parseFilter, type Filter } from "@/lib/contacts/filter";
+import { readFilter } from "@/lib/contacts/filter-schema";
 import { listContacts, setStatus, upsertContact } from "@/lib/contacts/service";
 import { addSuppression } from "@/lib/contacts/suppression";
 import { resetDb } from "./helpers/db";
@@ -75,4 +76,11 @@ test("values are parameters, never SQL", async () => {
   expect(await run(F("all", [{ type: "field", field: "country'; DROP TABLE contacts;--", op: "equals", value: "'; DROP TABLE contacts;--" }]))).toEqual([]);
   const r = await db.execute(sql`select count(*)::int as n from contacts`);
   expect(r.rows[0].n).toBe(6);
+});
+
+test("a filter still being written is unfinished, not an error", () => {
+  const done = F("all", [{ type: "tag", op: "has", tag: "vip" }]);
+  expect(readFilter(done)).toEqual(done);
+  expect(readFilter(F("all", [{ type: "segment", op: "in", segment: "", name: "" }]))).toBeNull();
+  expect(readFilter("nonsense")).toBeNull();
 });

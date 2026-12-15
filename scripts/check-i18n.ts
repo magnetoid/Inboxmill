@@ -115,7 +115,7 @@ export function checkCatalogs(sources: Map<string, { file: string; line: number 
   for (const [english, at] of sources) {
     let want: Shape;
     try {
-      want = shape(parse(english, { ignoreTag: false }));
+      want = shape(parse(english.replace(/##[a-z]+$/, ""), { ignoreTag: false }));
     } catch (e) {
       problems.push({ ...at, text: english, why: `the English does not parse: ${(e as Error).message}` });
       continue;
@@ -126,6 +126,10 @@ export function checkCatalogs(sources: Map<string, { file: string; line: number 
         problems.push({ ...at, text: english, why: `no ${locale} translation` });
         continue;
       }
+      // Every area but "customer" ends up in one list, where a second translation would quietly replace the first.
+      const [first, ...rest] = hits.filter(([area]) => area !== "customer");
+      const other = rest.find(([, c]) => c[english] !== first[1][english]);
+      if (other) problems.push({ ...at, text: english, why: `${locale}: ${first[0]} and ${other[0]} translate it differently` });
       for (const [area, c] of hits) {
         const text = c[english];
         try {

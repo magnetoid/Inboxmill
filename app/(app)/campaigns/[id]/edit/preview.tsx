@@ -46,7 +46,7 @@ export function Preview({ mode, blocks, html, previewText, subject, styles, exac
           <Moon size={13} /> {t("Dark")}
         </button>
         <div className="inline-flex rounded-lg bg-mist p-0.5" role="radiogroup" aria-label={t("Preview size")}>
-          {([["desktop", Monitor, m("Desktop")], ["phone", Smartphone, m("Phone")]] as const).map(([k, Icon, label]) => (
+          {([["desktop", Monitor, m("Desktop")], ["phone", Smartphone, m("Phone##device")]] as const).map(([k, Icon, label]) => (
             <button
               key={k}
               role="radio"

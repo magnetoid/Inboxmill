@@ -14,7 +14,7 @@ import { answersOf } from "@/lib/surveys/types";
 import { surveyTag } from "./survey-links";
 import { stars } from "@/lib/reviews/types";
 import { m, makeT, type T } from "@/lib/i18n/translate";
-import { CATALOGS } from "@/messages";
+import { CUSTOMER_CATALOGS } from "@/messages";
 
 /** Turns "[label](url)" into links (http and https only) and single newlines into line breaks. */
 function inline(text: string, accent: string): ReactNode[] {
@@ -246,7 +246,7 @@ export async function renderBlocks(blocks: Block[], opts: { previewText?: string
   const t = resolveTheme(opts.brand?.theme, opts.styles);
   const locale = opts.locale ?? "en";
   // The few words the email itself adds (the name of a "Website" link). What the owner wrote stays as it is.
-  const words = makeT(locale, locale === "en" ? {} : CATALOGS[locale]);
+  const words = makeT(locale, locale === "en" ? {} : CUSTOMER_CATALOGS[locale]);
   const place = { base: opts.base ?? "", zone: opts.zone ?? "UTC", locale };
   return render(
     <Html lang={locale}>

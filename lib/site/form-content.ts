@@ -9,6 +9,17 @@ export const MAX_PRIZES = 8;
 export const MAX_QUESTIONS = 6;
 export const MAX_ANSWERS = 6;
 export const GAMES = ["wheel", "scratch", "gift"] as const satisfies readonly FormGame[];
+/** The words after a signup that a new form starts with: one for when an email to confirm follows, one for when none does. */
+export const THANKS = {
+  list: { confirm: m("Thank you. Check your inbox to confirm."), done: m("Thank you. You are on the list.") },
+  stock: { confirm: m("Thank you. If you are new here, check your inbox to confirm."), done: m("Thank you. We will write when it is back.") },
+};
+/** The content after "Confirm by email" was switched. Only the words a form starts with change, never the owner's own. `known`: those words in every language. */
+export function withThanks<C extends FormContent>(c: C, confirm: boolean, known: { confirm: string; done: string }[]): C {
+  const hit = known.find((k) => (confirm ? k.done : k.confirm) === c.success);
+  return hit ? { ...c, success: confirm ? hit.confirm : hit.done } : c;
+}
+
 /** What the second step of a form is headed when the owner wrote nothing. Show it with `t(STEP_HEADING)`. */
 export const STEP_HEADING = m("One more thing");
 

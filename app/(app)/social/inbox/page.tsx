@@ -50,7 +50,7 @@ export default async function SocialInbox({ searchParams }: { searchParams: Prom
       ))}
       <div className="mb-4 flex flex-wrap justify-between gap-2">
         <nav aria-label={t("State")} className="flex gap-1">
-          <Link href={url({ status: "open" })} aria-current={status === "open" ? "page" : undefined} className={tab(status === "open")}>{t("Open")}</Link>
+          <Link href={url({ status: "open" })} aria-current={status === "open" ? "page" : undefined} className={tab(status === "open")}>{t("Open##state")}</Link>
           <Link href={url({ status: "done" })} aria-current={status === "done" ? "page" : undefined} className={tab(status === "done")}>{t("Done")}</Link>
         </nav>
         <nav aria-label={t("Kind")} className="flex flex-wrap gap-1">

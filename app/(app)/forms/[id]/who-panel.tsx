@@ -44,7 +44,7 @@ export function WhoPanel({ value, onChange }: { value: FormWho; onChange: (w: Fo
             <span className={label}>{t("Device")}</span>
             <select value={value.device ?? ""} onChange={(e) => set("device", (e.target.value || undefined) as FormWho["device"])} className={field}>
               <option value="">{t("Any")}</option>
-              <option value="phone">{t("Phone")}</option>
+              <option value="phone">{t("Phone##device")}</option>
               <option value="computer">{t("Computer or tablet")}</option>
             </select>
           </label>
