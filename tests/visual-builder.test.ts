@@ -39,6 +39,10 @@ describe("uneven columns", () => {
     expect(await widths(cols({ wide: "left" }))).toEqual(["66.67", "33.33"]);
     expect(await widths(cols({ wide: "right" }))).toEqual(["33.33", "66.67"]);
   });
+  it("headings side by side are the same size, also when one column is wider", async () => {
+    const html = await renderBlocks(parseBlocks([cols({ wide: "left" })]), {});
+    expect([...html.matchAll(/<h1[^>]*font-size:(\d+)px/g)].map((m) => m[1])).toEqual(["20", "20"]);
+  });
   it("three columns stay equal", async () => expect(await widths(cols({ wide: "left", columns: [[h("x")], [h("y")], [h("z")]] }))).toEqual(["33.33", "33.33", "33.33"]));
 });
 

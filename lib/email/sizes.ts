@@ -11,8 +11,8 @@ const HEADING: Record<Size, { wide: [number, number]; narrow: [number, number] }
   m: { wide: [26, 32], narrow: [20, 26] },
   l: { wide: [34, 40], narrow: [24, 30] },
 };
-/** A heading's letters and line in pixels. In a narrow column they are smaller. */
-export const headingSize = (size: Size | undefined, width: number): [number, number] => HEADING[size ?? "m"][width < 300 ? "narrow" : "wide"];
+/** A heading's letters and line in pixels. In a column they are smaller, the same in a wide one and the narrow one beside it. */
+export const headingSize = (size: Size | undefined, width: number): [number, number] => HEADING[size ?? "m"][width < INSIDE * 0.75 ? "narrow" : "wide"];
 
 export const BUTTON: Record<Size, { padding: string; fontSize: number }> = {
   s: { padding: "8px 16px", fontSize: 14 },

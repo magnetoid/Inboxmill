@@ -49,7 +49,7 @@ describe("how a segment grows", () => {
     const bad = await upsertSavedFilter({ name: "Bad", filter: VIP });
     await db.update(savedFilters).set({ filter: { nonsense: true } }).where(eq(savedFilters.id, bad));
     await db.insert(segmentSizes).values({ filterId: id, day: day(at(401)), people: 9 });
-    await db.delete(segmentSizes).where(sql`day = current_date`);
+    await db.delete(segmentSizes).where(eq(segmentSizes.day, day(at(0))));
     await recordSizes();
     expect((await db.select().from(segmentSizes)).map((x) => [x.filterId, x.people])).toEqual([[id, 1]]);
   });
