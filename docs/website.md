@@ -1,4 +1,4 @@
-# Forms and tracking on your shop's site
+# Forms, landing pages and tracking
 
 <img src="screenshots/form-editor.png" alt="The form editor with a live preview" width="820" />
 

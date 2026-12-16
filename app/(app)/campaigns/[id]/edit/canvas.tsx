@@ -69,7 +69,7 @@ function AddHere({ place, index, always = false }: { place: string; index: numbe
         <Plus size={14} strokeWidth={2.5} />
       </button>
       {open && (
-        <div data-choices className="absolute left-1/2 top-full mt-4 w-[300px] max-w-[85vw] -translate-x-1/2 rounded-xl border border-line bg-white p-3 text-ink shadow-xl">
+        <div data-choices className="absolute left-1/2 top-full mt-4 max-h-[60vh] w-[300px] max-w-[85vw] overflow-y-auto -translate-x-1/2 rounded-xl border border-line bg-white p-3 text-ink shadow-xl">
           <Choices onPick={(k) => add(k, { place, index })} />
         </div>
       )}

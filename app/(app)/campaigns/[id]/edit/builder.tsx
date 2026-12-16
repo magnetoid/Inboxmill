@@ -53,7 +53,9 @@ const isPicture = (f: File) => /^image\/(jpeg|png|gif|webp)$/.test(f.type);
 
 export function BuilderProvider({ children, onSelect, onChange, ...given }: Given & { children: React.ReactNode }) {
   const t = useT();
-  const { blocks, shop, selected } = given;
+  const { blocks, shop } = given;
+  // Undo can take the chosen block away.
+  const selected = given.selected && findBlock(blocks, given.selected) ? given.selected : null;
   const page = !!usePageForms();
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const pointer = useRef<{ x: number; y: number } | null>(null);
@@ -254,7 +256,7 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
   return (
     <Context.Provider
       value={{
-        ...given, page, drop, dragging: !!dragging, tab: tab === "block" && !selected ? "blocks" : tab, setTab, adding, setAdding, select, kinds, add, remove, copy, step, files, error, busy: uploads > 0,
+        ...given, selected, page, drop, dragging: !!dragging, tab: tab === "block" && !selected ? "blocks" : tab, setTab, adding, setAdding, select, kinds, add, remove, copy, step, files, error, busy: uploads > 0,
         change: (b) => onChange(replaceBlock(blocks, b)),
         choosePicture: setPicking,
       }}

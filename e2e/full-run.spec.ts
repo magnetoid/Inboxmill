@@ -532,6 +532,8 @@ test("the owner builds an email from a design, adds between blocks, drops in a p
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(kinds).toEqual(["image", "heading", "divider", "text", "image", "button"]);
+  // The chosen block is gone, so the list of blocks is back
+  await expect(list).toBeVisible();
 
   // The check says what is left to do
   await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
