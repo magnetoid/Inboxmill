@@ -8,6 +8,7 @@ import { feedsIn, readFeed } from "@/lib/email/feed";
 import { usesAccount } from "@/lib/email/merge";
 import { getHubSettings } from "@/lib/hub/settings";
 import { everyBlock } from "@/lib/email/tree";
+import { isPlaceholder } from "@/lib/flows/types";
 import { extractLinks, prepareForRecipient } from "@/lib/email/tracking";
 import { reviewCards, reviewsIn } from "@/lib/reviews/email";
 import { baseUrl } from "@/lib/workspace/context";
@@ -30,7 +31,7 @@ export async function hasAddress(): Promise<boolean> {
   return (await getBrand()).footer.trim().length > 0;
 }
 
-const pictures = (blocks: Block[]): number => blocks.reduce((n, b) => n + (b.type === "columns" ? b.columns.reduce((k, c) => k + pictures(c), 0) : b.type === "image" && !b.alt.trim() ? 1 : 0), 0);
+const pictures = (blocks: Block[]): number => blocks.reduce((n, b) => n + (b.type === "columns" ? b.columns.reduce((k, c) => k + pictures(c), 0) : b.type === "image" && b.src && !b.alt.trim() ? 1 : 0), 0);
 /** In pasted HTML a picture with alt="" is marked as decoration on purpose; one without alt was forgotten. */
 const picturesIn = (html: string): number => (html.match(/<img\b[^>]*>/gi) ?? []).filter((tag) => !/\salt\s*=/i.test(tag)).length;
 
@@ -52,6 +53,11 @@ export async function preflight(c: Campaign): Promise<Finding[]> {
   if (!c.previewText.trim()) out.push({ id: "preview", level: "look" });
   const bare = c.mode === "html" ? picturesIn(c.html) : versions.reduce((n, v) => n + pictures(v.blocks), 0);
   if (bare) out.push({ id: "alt", level: "look", n: bare });
+  const all = versions.flatMap((v) => (v.mode === "blocks" ? everyBlock(v.blocks) : []));
+  const empty = all.filter((b) => b.type === "image" && !b.src).length;
+  if (empty) out.push({ id: "empty", level: "look", n: empty });
+  const placeholder = all.filter((b) => b.type === "button" && isPlaceholder(b.href)).length;
+  if (placeholder) out.push({ id: "placeholder", level: "look", n: placeholder });
   const bytes = Math.max(...html.map((h) => sentBytes(h, base)));
   if (bytes > MOST_BYTES) out.push({ id: "size", level: "look", n: Math.round(bytes / 1024) });
   // A countdown that is over by the time the email goes out.

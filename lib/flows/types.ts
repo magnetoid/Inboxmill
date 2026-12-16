@@ -76,6 +76,7 @@ export function aboutOf(type: Trigger["type"]): About["what"][] {
 export const MAX_DEPTH = 3;
 /** Where the buttons of a ready-made flow lead when the shop is not known yet. */
 export const PLACEHOLDER = "https://example.com";
+export const isPlaceholder = (href: string): boolean => href.trim().replace(/\/$/, "") === PLACEHOLDER;
 
 /** What starts the flow, in a sentence. Without `t` it is English, as agents and the API read it. */
 export function describeTrigger(tr: Trigger, t: T = english): string {

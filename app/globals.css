@@ -93,6 +93,14 @@ details[open] > summary + * { animation: drop-in 140ms var(--ease) backwards; }
   }
 }
 
+/* The "+" between two blocks of an email. Shown beside the block under the pointer and the chosen one. */
+.add-here { position: relative; z-index: 5; font-family: var(--font-sans, sans-serif); }
+.add-here[data-open] { z-index: 20; }
+.add-here > button { position: absolute; left: 50%; top: 50%; display: grid; place-items: center; width: 22px; height: 22px; translate: -50% -50%; border-radius: 999px; background: var(--color-blue); color: #fff; opacity: 0; pointer-events: none; transition: opacity .12s; }
+.add-here[data-always] > button, .add-here[data-open] > button, .add-here > button:is(:hover, :focus-visible),
+[data-block]:is(:hover, [data-chosen]) + .add-here > button, .add-here:has(+ [data-block]:is(:hover, [data-chosen])) > button { opacity: 1; pointer-events: auto; }
+[data-dragging] .add-here > button { opacity: 0 !important; pointer-events: none !important; }
+
 /* Text written in the visual email editor. */
 .rich p { margin: 0 0 16px; min-height: 1em; }
 .rich ul, .rich ol { margin: 0 0 16px; padding-left: 24px; }

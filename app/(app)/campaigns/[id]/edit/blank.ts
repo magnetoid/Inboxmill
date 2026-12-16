@@ -1,7 +1,7 @@
 import { isPersonalLink } from "@/lib/email/merge";
 import { ClipboardList, Code, Columns2, Heading, ListChecks, Image as ImageIcon, MessageSquareQuote, Minus, MoveVertical, RectangleHorizontal, Share2, Newspaper, ReceiptText, ShoppingBag, Sparkles, Star, TicketPercent, Timer, Type } from "lucide-react";
 import type { Block, Leaf, ProductSource } from "@/lib/email/blocks";
-import type { Template } from "@/lib/email/templates";
+import type { Template } from "@/lib/email/designs";
 import { m, type T } from "@/lib/i18n/translate";
 
 export const newId = () => Math.random().toString(36).slice(2, 10);
@@ -94,6 +94,12 @@ export function missing(b: Block): string | null {
   }
 }
 
+/** What stops an email from being saved. An empty picture does not: it is left out until one is chosen. */
+export function blocksSaving(b: Block): string | null {
+  if (b.type === "columns") return b.columns.flat().map(blocksSaving).find(Boolean) ?? null;
+  return missing(b.type === "image" && !b.src.trim() ? { ...b, src: "https://example.com" } : b);
+}
+
 /** Puts a tag where the cursor was in a text box. */
 export function putIn(el: HTMLInputElement, text: string, tag: string): string {
   const at = Math.min(el.selectionStart ?? text.length, text.length);
@@ -105,5 +111,6 @@ const NAME_TAG = "{{first_name|there}}";
 const say = (t: T, text: string) => (text.includes(NAME_TAG) ? t(text.split(NAME_TAG).join("{name}"), { name: `{{first_name|${t("there")}}}` }) : t(text));
 const localLeaf = (t: T, b: Block): Block =>
   b.type === "heading" || b.type === "text" ? { ...b, text: say(t, b.text) } : b.type === "button" ? { ...b, label: say(t, b.label) } : b.type === "columns" ? { ...b, columns: b.columns.map((c) => c.map((x) => localLeaf(t, x) as Leaf)) } : b;
+export const localBlocks = (t: T, blocks: Block[]): Block[] => blocks.map((b) => localLeaf(t, b));
 /** A starter layout in the owner's language: once used, its words are the owner's own. The owner's own templates stay as they are. */
-export const localStarter = (t: T, tpl: Template): Template => (tpl.id.startsWith("starter:") ? { ...tpl, name: t(tpl.name), blocks: tpl.blocks.map((b) => localLeaf(t, b)) } : tpl);
+export const localStarter = (t: T, tpl: Template): Template => (tpl.id.startsWith("starter:") ? { ...tpl, name: t(tpl.name), blocks: localBlocks(t, tpl.blocks) } : tpl);

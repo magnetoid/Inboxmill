@@ -9,7 +9,7 @@ import { closeFlowEmails, openFlowEmail } from "@/lib/campaigns/send";
 import { hasAddress, NO_ADDRESS } from "@/lib/campaigns/preflight";
 import { NO_PROVIDER } from "@/lib/campaigns/service";
 import { getActiveProvider } from "@/lib/providers";
-import { aboutOf, allSteps, canBeTransactional, MAX_DEPTH, nobodyHeldBack, PLACEHOLDER, type About, type ChangeKind, type FlowStatus, type Rules, type SplitTest, type Step, type Trigger, type WaitFor } from "./types";
+import { aboutOf, allSteps, canBeTransactional, isPlaceholder, MAX_DEPTH, nobodyHeldBack, type About, type ChangeKind, type FlowStatus, type Rules, type SplitTest, type Step, type Trigger, type WaitFor } from "./types";
 import { branchEmails, splitTests, testCounts, type Side, type TestState } from "./split-test";
 import { listEndpoints } from "@/lib/events/endpoints";
 import { listMembers } from "@/lib/team";
@@ -201,7 +201,7 @@ const NO_ASKING = m("asking for a review counts as advertising in many countries
 const advertises = (blocks: Block[]): boolean => blocks.some((b) => b.type === "products" || b.type === "coupon" || (b.type === "columns" && b.columns.some(advertises)));
 
 /** A button that still leads to the sample address of a ready-made email. */
-const unfinished = (blocks: Block[]): boolean => blocks.some((b) => (b.type === "button" && b.href.trim().replace(/\/$/, "") === PLACEHOLDER) || (b.type === "columns" && b.columns.some(unfinished)));
+const unfinished = (blocks: Block[]): boolean => blocks.some((b) => (b.type === "button" && isPlaceholder(b.href)) || (b.type === "columns" && b.columns.some(unfinished)));
 
 /** Going live locks the flow and opens its emails for sending. Pausing holds everyone where they are. */
 export async function setFlowStatus(id: string, status: "live" | "paused"): Promise<{ ok: true } | { ok: false; error: string }> {
