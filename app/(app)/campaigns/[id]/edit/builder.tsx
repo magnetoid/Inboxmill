@@ -143,6 +143,12 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
   // Pictures from the computer. An upload takes a moment and the email may change meanwhile, so the place is looked up again at the end.
   const latest = useRef({ blocks, onChange });
   latest.current = { blocks, onChange };
+  // Once this email, or this version of it, is no longer on screen, a picture still on its way must not change anything. It stays in the library.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
   const underPointer = (e: React.DragEvent): Drop => {
     const el = document.elementFromPoint(e.clientX, e.clientY);
     const at = el?.closest<HTMLElement>("[data-block-id]");
@@ -165,6 +171,7 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
     let spot = to;
     for (const file of good) {
       const r = await uploadFile(file);
+      if (!here.current) return;
       if ("error" in r) {
         setError(`${file.name}: ${t(r.error)}`);
         continue;

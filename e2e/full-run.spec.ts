@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -21,6 +21,20 @@ const OWNER = { name: "Test Owner", email: "owner@example.com", password: "e2e-o
 async function addBlock(page: Page, name: string) {
   await page.getByRole("tab", { name: "Blocks", exact: true }).click();
   await page.getByRole("region", { name: "Add a block" }).getByRole("button", { name, exact: true }).click();
+}
+
+/** Lets go of a picture from the computer over something, `low` of the way down it. */
+async function dropPicture(page: Page, to: Locator, low: number) {
+  const png = await sharp({ create: { width: 600, height: 300, channels: 3, background: "#7fb08a" } }).png().toBuffer();
+  const box = (await to.boundingBox())!;
+  const at = { clientX: box.x + box.width / 2, clientY: box.y + box.height * low };
+  const dataTransfer = await page.evaluateHandle((bytes) => {
+    const d = new DataTransfer();
+    d.items.add(new File([Uint8Array.from(bytes)], "tea.png", { type: "image/png" }));
+    return d;
+  }, [...png]);
+  await to.dispatchEvent("dragover", { dataTransfer, ...at });
+  await to.dispatchEvent("drop", { dataTransfer, ...at });
 }
 
 let smtp: Awaited<ReturnType<typeof startFakeSmtp>>;
@@ -506,21 +520,9 @@ test("the owner builds an email from a design, adds between blocks, drops in a p
   await expect(blocks.nth(1)).not.toHaveAttribute("data-chosen", "true");
 
   // A picture from the computer fills the empty one, and a second goes where it is let go
-  const png = await sharp({ create: { width: 600, height: 300, channels: 3, background: "#7fb08a" } }).png().toBuffer();
-  const letGo = async (to: ReturnType<typeof blocks.nth>, low: number) => {
-    const box = (await to.boundingBox())!;
-    const at = { clientX: box.x + box.width / 2, clientY: box.y + box.height * low };
-    const dataTransfer = await page.evaluateHandle((bytes) => {
-      const d = new DataTransfer();
-      d.items.add(new File([Uint8Array.from(bytes)], "tea.png", { type: "image/png" }));
-      return d;
-    }, [...png]);
-    await to.dispatchEvent("dragover", { dataTransfer, ...at });
-    await to.dispatchEvent("drop", { dataTransfer, ...at });
-  };
-  await letGo(blocks.nth(0), 0.5);
+  await dropPicture(page, blocks.nth(0), 0.5);
   await expect(blocks.nth(0).locator("img")).toBeVisible();
-  await letGo(blocks.nth(3), 0.9);
+  await dropPicture(page, blocks.nth(3), 0.9);
   await expect.poll(kinds).toEqual(["image", "heading", "divider", "text", "image", "button"]);
 
   // A ready section lands after the chosen block, one side wider
@@ -1354,6 +1356,28 @@ test("the owner sets a message limit, tests a whole email, picks each person's o
   if (shots) await page.screenshot({ path: `${shots}/ab-version-b.png`, fullPage: true });
   await version.getByRole("radio", { name: "Version A" }).click();
   await expect(page.locator('[data-block="heading"]')).toContainText("Only in A");
+
+  // A picture still on its way when the owner turns to the other version, or goes on to the review, changes neither
+  const slowly = async (leave: () => Promise<unknown>) => {
+    let arrive = () => {};
+    const held = new Promise<void>((done) => (arrive = done));
+    await page.route("**/api/media?*", async (r) => (await held, await r.continue()));
+    await dropPicture(page, page.locator('[data-block="heading"]'), 0.9);
+    await expect(page.getByText("Adding the picture")).toBeVisible();
+    await leave();
+    const done = page.waitForResponse((r) => r.url().includes("/api/media?"));
+    arrive();
+    await (await done).finished();
+    await page.waitForTimeout(500);
+    await page.unroute("**/api/media?*");
+  };
+  await slowly(() => version.getByRole("radio", { name: "Version B" }).click());
+  await expect(page.locator('[data-block="heading"]')).toContainText("Only in B");
+  await expect(page.locator('[data-block="image"]')).toHaveCount(0);
+  await slowly(() => page.getByRole("button", { name: "Next: review and send" }).click());
+  await page.getByRole("button", { name: "Back: design" }).click();
+  await expect(page.locator('[data-block="heading"]')).toContainText("Only in A");
+  await expect(page.locator('[data-block="image"]')).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
   await page.getByRole("button", { name: "Next: review and send" }).click();
   const email = page.frameLocator('iframe[title="Email preview"]');

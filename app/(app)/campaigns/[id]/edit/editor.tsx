@@ -419,7 +419,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
 
       {step === 2 && !isText && (
         <>
-          <BuilderProvider shop={couponShop !== "none"} blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} onSaved={() => setKeeping(true)}>
+          <BuilderProvider key={d.side} shop={couponShop !== "none"} blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} onSaved={() => setKeeping(true)}>
           <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
             <section aria-label={t("Content")} className="space-y-3">
               {d.abTest?.blocksB && d.mode === "blocks" && <SideSwitch side={d.side} onChange={showSide} />}
