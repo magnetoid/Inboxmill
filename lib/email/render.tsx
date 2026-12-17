@@ -5,6 +5,7 @@ import { isHttpUrl, type Block } from "./blocks";
 import type { FilledAsk, FilledOrder } from "./personal";
 import type { FilledReviews } from "@/lib/reviews/email";
 import { sanitizeBlockHtml, styleRich } from "./sanitize";
+import { BUTTON, columnWidth, GAP, headingSize, INSIDE, shares } from "./sizes";
 import { SOCIAL_NAMES } from "./social-names";
 import { FONTS, resolveTheme, type Brand, type Theme, type ThemePatch } from "./theme";
 import { countdownUrl } from "@/lib/countdown/link";
@@ -41,8 +42,6 @@ const STAR = "#e8a317";
 /** Where a discount code goes. */
 const CODE = "{{coupon}}";
 const spacer = { s: 12, m: 24, l: 48 };
-const INSIDE = 552;
-const GAP = 12;
 
 /** Where pictures we draw are, and how the reader writes dates. */
 type Place = { base: string; zone: string; locale: Locale };
@@ -54,8 +53,10 @@ function BlockView({ b, t, width, words, place }: Shown) {
   const r = t.corners === "square" ? 0 : 8;
   const align = b.style?.align;
   switch (b.type) {
-    case "heading":
-      return <Heading as="h1" style={{ color: ink, fontSize: width < 300 ? 20 : 26, lineHeight: width < 300 ? "26px" : "32px", margin: "0 0 16px", textAlign: b.align }}>{b.text}</Heading>;
+    case "heading": {
+      const [letters, line] = headingSize(b.size, width);
+      return <Heading as="h1" style={{ color: ink, fontSize: letters, lineHeight: `${line}px`, margin: "0 0 16px", textAlign: b.align }}>{b.text}</Heading>;
+    }
     case "text":
       if (b.html !== undefined) return <div dangerouslySetInnerHTML={{ __html: styleRich(b.html, { color: ink, accent: t.accent, align }) }} />;
       return (
@@ -74,7 +75,7 @@ function BlockView({ b, t, width, words, place }: Shown) {
     case "button":
       return (
         <Section style={{ margin: "8px 0 24px", textAlign: align ?? "center" }}>
-          <Button href={b.href} style={{ background: b.style?.background ?? t.accent, color: b.style?.color ?? "#ffffff", borderRadius: r, padding: "12px 22px", fontSize: 16, fontWeight: 600 }}>{b.label}</Button>
+          <Button href={b.href} style={{ background: b.style?.background ?? t.accent, color: b.style?.color ?? "#ffffff", borderRadius: r, ...BUTTON[b.size ?? "m"], fontWeight: 600, ...(b.wide ? { display: "block", width: "100%", boxSizing: "border-box", textAlign: "center" } : {}) }}>{b.label}</Button>
         </Section>
       );
     case "divider":
@@ -213,12 +214,13 @@ function BlockView({ b, t, width, words, place }: Shown) {
       return <div dangerouslySetInnerHTML={{ __html: sanitizeBlockHtml(b.html) }} />;
     case "columns": {
       const n = b.columns.length;
+      const share = shares(b);
       return (
         <Section style={{ margin: "0 0 8px" }}>
           <Row>
             {b.columns.map((c, i) => (
-              <Column key={i} className="im-col" style={{ width: `${(100 / n).toFixed(2)}%`, verticalAlign: "top", paddingLeft: i ? GAP : 0, paddingRight: i < n - 1 ? GAP : 0 }}>
-                {c.map((x) => <Framed key={x.id} b={x} t={t} width={Math.floor(width / n) - 2 * GAP} words={words} place={place} />)}
+              <Column key={i} className="im-col" style={{ width: `${(100 * share[i]).toFixed(2)}%`, verticalAlign: "top", paddingLeft: i ? GAP : 0, paddingRight: i < n - 1 ? GAP : 0 }}>
+                {c.map((x) => <Framed key={x.id} b={x} t={t} width={columnWidth(width, share[i])} words={words} place={place} />)}
               </Column>
             ))}
           </Row>
@@ -234,6 +236,7 @@ const STACK_COLUMNS = "@media (max-width:480px){.im-col{display:block!important;
 const PAD = { s: 8, m: 16, l: 32 };
 /** A block on its own background, when it has one. */
 function Framed({ b, t, width, words, place }: Shown) {
+  if (b.type === "image" && !b.src) return null;
   const view = <BlockView b={b} t={t} width={width} words={words} place={place} />;
   const background = b.type === "button" ? undefined : b.style?.background;
   const pad = b.style?.pad ? PAD[b.style.pad] : background ? PAD.m : 0;

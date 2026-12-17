@@ -4,14 +4,16 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ExternalLink, Redo2, Undo2 } from "lucide-react";
-import { Badge, Panel, type Tone } from "@/components/ui";
+import { Badge, type Tone } from "@/components/ui";
 import { useT } from "@/components/i18n";
 import { SEND_ONLY, useCan } from "@/components/role";
 import { m } from "@/lib/i18n/translate";
 import type { Block } from "@/lib/email/blocks";
 import { resolveTheme, type Brand, type ThemePatch } from "@/lib/email/theme";
 import { everyBlock, findBlock, replaceBlock } from "@/lib/email/tree";
-import { missing } from "@/app/(app)/campaigns/[id]/edit/blank";
+import { blocksSaving } from "@/app/(app)/campaigns/[id]/edit/blank";
+import { BuilderProvider } from "@/app/(app)/campaigns/[id]/edit/builder";
+import { SidePanel } from "@/app/(app)/campaigns/[id]/edit/side-panel";
 import { Canvas } from "@/app/(app)/campaigns/[id]/edit/canvas";
 import { Inspector, ThemeFields } from "@/app/(app)/campaigns/[id]/edit/inspector";
 import { PageContext, type PageForms } from "@/app/(app)/campaigns/[id]/edit/page-context";
@@ -25,7 +27,7 @@ const label = "mb-1 block text-[13px] font-medium";
 const hint = "mt-1 block text-xs text-muted";
 const icon = "grid h-8 w-8 place-items-center rounded-lg border border-line bg-surface hover:bg-mist disabled:opacity-40";
 
-export function PageEditor({ page, forms, brand, base }: { page: Page; forms: PageForms; brand: Brand; base: string }) {
+export function PageEditor({ page, forms, brand, base, shop }: { shop: boolean; page: Page; forms: PageForms; brand: Brand; base: string }) {
   const t = useT();
   const router = useRouter();
   const canSend = useCan("send");
@@ -68,7 +70,7 @@ export function PageEditor({ page, forms, brand, base }: { page: Page; forms: Pa
   }, [saved]);
 
   const save = async (): Promise<boolean> => {
-    const bad = p.blocks.map(missing).find(Boolean);
+    const bad = p.blocks.map(blocksSaving).find(Boolean);
     if (bad) return setError(t(bad)), false;
     const r = await savePageAction(p.id, { name: p.name, slug: p.slug, title: p.title, description: p.description, blocks: p.blocks, styles: p.styles });
     if ("error" in r) return setError(r.error), false;
@@ -122,6 +124,7 @@ export function PageEditor({ page, forms, brand, base }: { page: Page; forms: Pa
         </p>
       )}
 
+      <BuilderProvider shop={shop} blocks={p.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })}>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <section aria-label={t("Content")} className="min-w-0 space-y-3">
           <div className="flex items-center justify-end gap-1.5">
@@ -134,25 +137,25 @@ export function PageEditor({ page, forms, brand, base }: { page: Page; forms: Pa
           {view === "preview" ? (
             <PagePreview page={p} />
           ) : (
-            <Canvas blocks={p.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={() => {}} trackBlock={() => {}} onSaved={() => {}} />
+            <Canvas />
           )}
         </section>
 
-        <aside className="space-y-5 self-start lg:sticky lg:top-20">
+        <aside className="self-start lg:sticky lg:top-20">
           {view === "design" && (
-            <div className="rounded-2xl border border-line bg-surface p-5">
-              {chosen ? (
+            <SidePanel
+              block={chosen && (
                 <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(p.blocks, b) })} trackBlock={() => {}} savedFilters={[]} />
-              ) : (
+              )}
+              look={
                 <>
                   <h2 className="mb-1 font-display text-base font-semibold">{t("The look of the page")}</h2>
-                  <p className="mb-3 text-xs text-muted">{t("Click a block to change it, or set colours and letters for the whole page here.")}</p>
+                  <p className="mb-3 text-xs text-muted">{t("Colours and letters for the whole page.")}</p>
                   <ThemeFields value={p.styles ?? {}} base={resolveTheme(brand.theme)} onChange={(styles) => change({ styles: Object.keys(styles).length ? styles : null })} />
                 </>
-              )}
-            </div>
-          )}
-          <Panel title={t("The page")}>
+              }
+              about={
+                <section aria-label={t("The page")}>
             <div className="space-y-4">
               <label className="block">
                 <span className={label}>{t("Name")}</span>
@@ -176,10 +179,14 @@ export function PageEditor({ page, forms, brand, base }: { page: Page; forms: Pa
                 <span className={hint}>{t("One or two sentences under the title there.")}</span>
               </label>
             </div>
-          </Panel>
-          <button disabled={locked} onClick={() => setDeleting(true)} className="text-[13px] font-semibold text-stamp hover:underline disabled:opacity-40">{t("Delete this page")}</button>
+          <button disabled={locked} onClick={() => setDeleting(true)} className="mt-5 text-[13px] font-semibold text-stamp hover:underline disabled:opacity-40">{t("Delete this page")}</button>
+                </section>
+              }
+            />
+          )}
         </aside>
       </div>
+      </BuilderProvider>
 
       {deleting && (
         <Dialog label={t("Delete page")} title={t("Delete {name}?", { name: p.name })} onClose={() => setDeleting(false)}>

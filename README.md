@@ -4,131 +4,62 @@
 
 # Inboxmill
 
-**Open-source newsletters, email, SMS and social posts, on your own server.**
+**Open-source newsletters on your own server, with email flows, signup forms, texts and social posts.**
 
-For writers, clubs, studios, makers and shops: anyone who writes to a list. A self-hosted alternative to Mailchimp, Klaviyo and Omnisend. Your contacts, your sending reputation and your data stay with you.
+For writers, clubs, studios, makers and shops: anyone who writes to a list.<br />
+A self-hosted alternative to Mailchimp, Klaviyo and Omnisend.
 
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-1f3fd9)](LICENSE)
-![Self-hosted](https://img.shields.io/badge/self--hosted-Docker-0f1b3d)
-![Next.js 16](https://img.shields.io/badge/Next.js-16-000000)
-![Postgres 16](https://img.shields.io/badge/Postgres-16-336791)
-![MCP server](https://img.shields.io/badge/AI%20agents-MCP-7c3aed)
+[![Checks](https://github.com/magnetoid/Inboxmill/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/magnetoid/Inboxmill/actions/workflows/checks.yml)
+![Self-hosted with Docker](https://img.shields.io/badge/self--hosted-Docker-0f1b3d)
 
-[Quick start](#quick-start) · [Features](#features) · [Tour](#a-tour-in-pictures) · [Help](#help-your-first-hour) · [Guides](#guides) · [AI agents](#ai-agents-with-you-in-charge) · [Development](#development)
+[Quick start](#quick-start) · [What it does](#what-it-does) · [First hour](#your-first-hour) · [Guides](#guides) · [AI agents and API](#ai-agents-and-api) · [Development](#development)
 
 <br />
 
-<img src="docs/screenshots/email-editor.png" alt="The drag-and-drop email editor" width="880" />
+<img src="docs/screenshots/email-editor.png" alt="The email editor: an email on the left, the chosen block's settings beside it" width="880" />
 
 </div>
 
-<br />
-
 ## Why Inboxmill
 
-- **You own it.** One Docker Compose file on your own server. No per-contact pricing, no lock-in.
-- **Your own senders.** Mail goes out through your SMTP server, Amazon SES, Postmark, Resend, Mailgun or SendGrid account. Texts go through your Twilio account.
-- **A newsletter first.** Write, send and grow a list without a shop. Connect one when you sell online, and its orders and products drive segments, flows, revenue reports and predictions.
-- **Safe with AI agents.** An agent can prepare everything. It can never send, post, reply or spend without your approval.
-- **Careful sending.** Every email is tracked through its own state. Temporary failures are retried, and nothing is sent twice without you asking.
+- **It is yours.** Your contacts and reports stay on your server. There is no price per contact.
+- **You choose who delivers.** SMTP, Amazon SES, Postmark, Resend, Mailgun or SendGrid for email, Twilio for texts.
+- **It starts as a newsletter app.** A shop is an optional extra. Connect one, and its orders and products appear in filters, flows, emails and reports.
+- **AI agents can help, and you decide.** An agent can prepare almost anything. Nothing is sent, posted or spent until you approve it.
 
-## Features
+## What it does
 
-<table>
-<tr>
-<td width="50%" valign="top">
+| | |
+|---|---|
+| **Write** | Drag blocks into an email and write in place. Start from eight designs or your own templates, add ready sections, and drop pictures in from your computer. Columns, countdowns, questions, blog posts and saved blocks, with your brand's look. |
+| **Send** | Email, SMS and WhatsApp campaigns in three steps. A/B tests, topics people choose, each person's best time, test sends, and a check for mistakes before anything goes out. |
+| **Automate** | Flows that run by themselves: a welcome, a birthday, your own events, or an order. Start from a ready-made one, then add waits, conditions, branches and tests. |
+| **Grow** | Popups, bars, embedded forms and quizzes from one script tag, and landing pages Inboxmill hosts for you. |
+| **Know your people** | Tags, fields, CSV import, and filters on what people did, read and agreed to. Janus, the built-in assistant, can write a filter from a sentence. |
+| **Post** | Write once for eleven social networks through Zernio. A calendar, an inbox for comments and messages, and paid boosts. |
+| **Stay out of spam** | SPF, DKIM and DMARC checks, a warm-up for new addresses, one-click unsubscribe, and automatic stops after bounces and complaints. |
+| **See what worked** | Reports you arrange yourself, a click map for each email, CSV downloads, and the week in an email. |
+| **Work together** | Invite admins, editors and viewers. Editors prepare, and the owner and admins send. Separate workspaces for separate lists. The app speaks English, Serbian and German. |
 
-### Campaigns
-Email, SMS and WhatsApp, made in three steps: setup, design, review and send. Drag-and-drop editor with columns, blog posts, countdowns, social links and rich text, and products when you connect a shop. Templates, brand colours, personal fields such as `{{first_name|there}}`, A/B tests of the subject line, topics people can choose, test sends, schedule, pause and resume.
+**With a shop** (WooCommerce, Shopify, Vendure, Medusa or Payload) you also get abandoned carts and order emails, products picked for each person, discount codes, product reviews, wish lists and a customer page, revenue for each campaign, and predictions of who will buy again.
 
-</td>
-<td width="50%" valign="top">
+## A look around
 
-### Flows
-Messages that send themselves: welcome, birthdays, a yearly check that people still want your emails, your own events, and with a shop order follow-up, win-back and abandoned cart. Steps for wait, email, SMS, WhatsApp, browser notification, conditions and yes/no branches.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### Social posts
-Write once and post to eleven networks through Zernio. Calendar, inbox for comments and messages, post numbers, and paid boosts on Meta channels.
-
-</td>
-<td valign="top">
-
-### Audience and segments
-Contacts, tags, custom fields and CSV import. Filter on what people did and how often, orders, products and categories, country, consent, engagement and predictions, or describe who you want and let Janus fill in the filter. See how each segment grows and how customers move between groups. Send a saved filter to Meta or Google Ads as an audience, kept in step every night.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### Shop connection (optional)
-WooCommerce, Shopify, Vendure, Medusa or Payload: products and orders, kept up to date. See what each contact bought and what each campaign earned. Customers review what they bought, you decide what is published, and your product pages and emails show it. They see their orders and wish list on a page of their own, without a password.
-
-</td>
-<td valign="top">
-
-### Forms and site tracking
-Popups, slide-ins, bars and embedded forms from one script tag, started from ready designs and shown to the visitors you choose. Prize wheels, scratch cards, gift boxes and product quizzes. Landing pages Inboxmill hosts for you, and products picked for each visitor on your own pages. Confirmation by email, and page and product views after the visitor agrees.
-
-</td>
-</tr>
-<tr>
-<td valign="top">
-
-### Deliverability
-Bounces and complaints from every API provider, a suppression list, one-click unsubscribe, and daily SPF, DKIM and DMARC checks of your sending domains.
-
-</td>
-<td valign="top">
-
-### Reports and predictions
-A page of cards you [arrange yourself](docs/reports.md): where sales come from, what sells and what is bought together, what a customer is worth, opens, clicks, texts and social numbers. Every table downloads as CSV, and the week can come by email. For each customer: the next likely order, the risk of losing them, and expected spend.
-
-</td>
-</tr>
-</table>
-
-## A tour in pictures
-
-All captures are from the real app, taken during the automated browser tests with a made-up tea shop.
+Taken from the real app during its automated browser tests, with a made-up tea shop.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/screenshots/flow-editor.png" alt="A welcome flow with an email step and an SMS step" /></td>
-<td width="50%"><img src="docs/screenshots/social-calendar.png" alt="The social calendar with a published and a scheduled post" /></td>
+<td width="50%" valign="top"><img src="docs/screenshots/email-designs.png" alt="Newsletter designs to choose from, each with a small picture" /><br /><b>Designs.</b> Each one is drawn in your brand's look.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/flow-editor.png" alt="A welcome flow with an email step and an SMS step" /><br /><b>Flows.</b> An email, then an SMS for people who agreed to texts.</td>
 </tr>
 <tr>
-<td align="center"><b>Flows.</b> A welcome flow: an email, then an SMS for people who agreed to texts.</td>
-<td align="center"><b>Social calendar.</b> What went out and what is planned, on every channel.</td>
+<td valign="top"><img src="docs/screenshots/form-editor.png" alt="The form editor with a live preview of a popup" /><br /><b>Forms.</b> Design a popup and try the real thing in the preview.</td>
+<td valign="top"><img src="docs/screenshots/reports.png" alt="Reports with emails sent, opened and clicked" /><br /><b>Reports.</b> What you sent, and what came of it.</td>
 </tr>
 <tr>
-<td><img src="docs/screenshots/social-inbox.png" alt="Answering a customer's Facebook message" /></td>
-<td><img src="docs/screenshots/social-boost.png" alt="A boost waiting for the owner, with the most it can cost" /></td>
-</tr>
-<tr>
-<td align="center"><b>Social inbox.</b> Answer comments and messages without leaving Inboxmill.</td>
-<td align="center"><b>Boosts.</b> You see the most a boost can cost before a cent is spent.</td>
-</tr>
-<tr>
-<td><img src="docs/screenshots/settings-request-review.png" alt="An agent's request to change the mail provider, waiting for approval" /></td>
-<td><img src="docs/screenshots/janus-chat.png" alt="The Janus chat page" /></td>
-</tr>
-<tr>
-<td align="center"><b>Approvals.</b> An agent asked to change the mail provider. Nothing changes until you say so.</td>
-<td align="center"><b>Janus.</b> Ask your own assistant about your list and your messages, inside the app.</td>
-</tr>
-<tr>
-<td><img src="docs/screenshots/form-editor.png" alt="The form editor with a live preview of a popup" /></td>
-<td><img src="docs/screenshots/reports.png" alt="Reports: emails sent, opened and clicked, and sales from email" /></td>
-</tr>
-<tr>
-<td align="center"><b>Forms.</b> Design a popup and try the real thing in the preview.</td>
-<td align="center"><b>Reports.</b> What you sent, and what came of it.</td>
+<td valign="top"><img src="docs/screenshots/social-calendar.png" alt="The social calendar with a published and a scheduled post" /><br /><b>Social calendar.</b> What went out and what is planned.</td>
+<td valign="top"><img src="docs/screenshots/settings-request-review.png" alt="An agent's request to change the mail provider, waiting for approval" /><br /><b>Approvals.</b> An agent asked for a change. It waits for you.</td>
 </tr>
 </table>
 
@@ -169,25 +100,25 @@ Build the `Dockerfile`, give the app a Postgres 16 database, and set four values
 
 </details>
 
-## Help: your first hour
+## Your first hour
 
-Seven steps from an empty install to a first campaign. Each one links to its full guide.
-
-1. **Connect a mail provider.** Settings → **Mail provider** → **Connect a provider**. Choose SMTP, Amazon SES, Postmark, Resend, Mailgun or SendGrid, enter the key and a from address, then press **Send a test email to me**. → [Mail providers](docs/mail-providers.md)
-2. **Check your sending domain.** Settings → **Sending domains** → **Add a domain**. Fix what the SPF, DKIM and DMARC checks report, so your mail does not land in spam. → [Sending domains](docs/mail-providers.md#sending-domains)
-3. **Bring in your contacts.** Audience → **Import CSV**. Upload a CSV of up to 20 MB and choose which column is which. Importing the same file again updates people instead of doubling them.
-4. **If you sell online, connect your shop.** Skip this for a plain newsletter. Settings → **Shop** → **Connect a shop**, with a WooCommerce key, a Shopify app, or a Vendure, Medusa or Payload API key. Orders and products then show on each contact's page and in filters. → [Shop](docs/shop.md)
-5. **Put a signup form on your site.** Forms → **New form**, then paste one script tag into your site's pages. No site? Make a landing page instead. → [Forms and tracking](docs/website.md)
+1. **Connect a mail provider.** Settings → **Mail provider** → **Connect a provider**, then **Send a test email to me**. → [Mail providers](docs/mail-providers.md)
+2. **Add your business name and postal address.** Settings → **Brand**. They go under every email, and campaigns cannot be sent without them.
+3. **Check your sending domain.** Settings → **Sending domains** → **Add a domain**, then fix what the check reports. → [Sending domains](docs/mail-providers.md#sending-domains)
+4. **Bring in your contacts.** Audience → **Import CSV**, up to 20 MB. Importing the same file again updates people instead of doubling them.
+5. **Let people sign up.** Forms → **New form**, then paste one script tag into your site. No site? Choose **New page** for a landing page. → [Forms and landing pages](docs/website.md)
 
    ```html
    <script async src="https://your-address/s.js"></script>
    ```
 
-6. **Send a campaign.** Campaigns → **New campaign**, then three steps: **1 Setup** (subject and who gets it), **2 Design** (drag blocks into the email), **3 Review and send** (check everything, send yourself a test, then send now or pick a time).
-7. **Let it run by itself.** Flows → **New flow** for a welcome series or an order follow-up. → [Flows](docs/flows.md)
+6. **Send your first newsletter.** Campaigns → **New campaign**: set it up, design it, check it and send. → [Campaigns](docs/campaigns.md)
+7. **Welcome new people automatically.** Flows → **Ready-made flows** → **Welcome**. → [Flows](docs/flows.md)
+
+Do you sell online? Settings → **Shop** → **Connect a shop**. → [Shop](docs/shop.md)
 
 <details>
-<summary><b>Common questions</b></summary>
+<summary><b>When something is not right</b></summary>
 
 <br />
 
@@ -199,69 +130,53 @@ Seven steps from an empty install to a first campaign. Each one links to its ful
 
 **Links in emails point to localhost.** Set `APP_URL` to your public https address and restart.
 
-**Texts go out late.** SMS, WhatsApp and browser notifications are held between 21:00 and 08:00 in your customers' time zone. → [Channels](docs/channels.md)
+**Texts go out late.** SMS, WhatsApp and browser notifications wait for the morning in your customers' time zone. → [Channels](docs/channels.md)
 
 **People who bought are not in my audience.** Buying is not agreeing to marketing email. An order is joined to a contact once that person subscribes.
 
 **I changed `APP_SECRET` and nothing works.** It encrypts saved keys and signs links. Put the old value back, or enter your provider keys again.
 
+**I forgot my password and no email works yet.** Run `docker compose exec app ./node_modules/.bin/tsx scripts/reset-password.ts you@example.com` on the server and type a new one.
+
 </details>
 
 ## Guides
 
-| Guide | What it covers |
+| Topic | Guides |
 |---|---|
-| [Reports](docs/reports.md) | Every card and how it counts, downloads, the weekly email |
-| [Mail providers and sending domains](docs/mail-providers.md) | SMTP, Amazon SES, Postmark, Resend, Mailgun, SendGrid, bounce reports, DNS checks |
-| [Connecting your shop](docs/shop.md) | WooCommerce, Shopify, Vendure, Medusa and Payload, what counts as an order, revenue per campaign, segments |
-| [Campaigns](docs/campaigns.md) | The three steps, test sends, topics, A/B tests, SMS and WhatsApp campaigns, CSV export |
-| [Flows](docs/flows.md) | Triggers, steps and branches, turning on and pausing |
-| [SMS, WhatsApp and browser notifications](docs/channels.md) | Twilio, consent per channel, quiet hours, web push |
-| [Product reviews](docs/reviews.md) | Asking for reviews, deciding on them, stars on your shop, reviews in emails |
-| [Customer page and wish lists](docs/customer-page.md) | Orders and wish list without a password, the heart on your product pages, emails that follow |
-| [Forms and tracking on your site](docs/website.md) | The script tag, forms, cookies and consent, reverse proxies |
-| [Social posts](docs/social.md) | Zernio, channels, calendar, inbox, boosts |
-| [Ad audiences](docs/ads.md) | Saved filters sent to Meta and Google Ads as hashed emails, kept in step nightly |
-| [Predictions](docs/predictions.md) | How the numbers are worked out |
-| [AI agents](docs/ai-agents.md) | The MCP server, access keys, what an agent can and cannot do |
-| [REST API and webhooks](docs/api.md) | Endpoints, events about contacts, signed webhooks and retries |
-| [Janus](docs/janus.md) | The assistant inside Inboxmill, and running it with Docker |
+| **Writing and sending** | [Campaigns and the email editor](docs/campaigns.md) · [Flows](docs/flows.md) · [SMS, WhatsApp and browser notifications](docs/channels.md) · [Social posts](docs/social.md) |
+| **Growing and measuring** | [Forms, landing pages and tracking](docs/website.md) · [Reports](docs/reports.md) · [Ad audiences](docs/ads.md) |
+| **Setting up** | [Mail providers and sending domains](docs/mail-providers.md) · [Janus, the assistant](docs/janus.md) |
+| **With a shop** | [Connecting it](docs/shop.md) · [Product reviews](docs/reviews.md) · [Customer page and wish lists](docs/customer-page.md) · [Predictions](docs/predictions.md) |
+| **For developers** | [AI agents](docs/ai-agents.md) · [REST API and webhooks](docs/api.md) |
 
-## AI agents, with you in charge
+## AI agents and API
 
-Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server with 60 tools, so an agent such as Claude Code can work in it the way you do in the screens.
+Inboxmill has a built-in [MCP](https://modelcontextprotocol.io) server with 87 tools, so an agent such as Claude Code can work in it. Make a key in Settings → **Agent and API access**, then:
 
 ```bash
 claude mcp add --transport http inboxmill https://your-address/api/mcp --header "Authorization: Bearer <key>"
 ```
 
-| An agent can | An agent cannot |
+| An agent can | Only you can |
 |---|---|
-| Read contacts, campaigns, flows, reports and shop numbers | Send a campaign: you approve each send and its exact recipients |
-| Write draft campaigns, filters, flows, forms and social posts | Turn on a flow or a form |
-| Suggest answers to comments and messages | Post, answer or boost without your approval |
-| Ask to change a connection | See any key or password, or delete anything |
+| Read contacts, campaigns, flows and reports | Approve a send, and the exact people who get it |
+| Write draft campaigns, filters, flows, forms and posts | Turn on a flow, a form or a landing page |
+| Suggest replies to comments, messages and reviews | Let a post, a reply or a paid boost go out |
+| Ask to change a connection | See or enter keys and passwords, and delete things |
 
-Every call is recorded for 90 days, and a key can be revoked at once. See the [agents guide](docs/ai-agents.md).
+Every call is kept in a log for 90 days, and a key can be revoked at once. → [Agents guide](docs/ai-agents.md)
 
-## REST API and webhooks
-
-The same keys work with a REST API at `/api/v1`, so your own systems can add contacts, record what people did and prepare campaigns, under the same rules as agents. Webhooks tell them when someone subscribes, unsubscribes or bounces, fills in a form, or a campaign finishes. Each delivery is signed and tried again for about two days.
+The same keys open a REST API, under the same rules. Signed webhooks tell your own systems when someone subscribes, leaves or fills in a form. → [API guide](docs/api.md)
 
 ```bash
 curl -X POST https://your-address/api/v1/events -H "Authorization: Bearer <key>" -H "Content-Type: application/json" \
   -d '{"email": "ana@example.com", "name": "Started trial"}'
 ```
 
-The endpoints are listed at `/api/v1/openapi.json`. See the [API guide](docs/api.md).
+## Where it stands
 
-## Status
-
-Inboxmill is at version 0.1 and under active development.
-
-- **One owner account.** Team accounts are planned.
-- **Not yet tried with real accounts:** social posting through Zernio, sending through Postmark, Resend, Mailgun and SendGrid, and the Shopify, Vendure, Medusa and Payload shops. They are tested against stand-in servers only.
-- **Preview panels.** A few panels carry a **Preview** mark and show made-up data for an invented tea shop: the suggestions on Home and the predictions sample on Audience.
+Version 0.1, under active development. Some parts are tested only against stand-ins, not yet with real accounts: social posts through Zernio, sending through Postmark, Resend, Mailgun and SendGrid, and the Shopify, Vendure, Medusa and Payload shops. If you try one, please [say how it went](https://github.com/magnetoid/Inboxmill/issues).
 
 ## Development
 
@@ -276,26 +191,20 @@ pnpm dev                     # the web app, http://localhost:3000
 pnpm worker                  # in a second terminal: imports and sending
 ```
 
-Make a file of test contacts:
-
-```bash
-pnpm exec tsx scripts/make-contacts-csv.ts 1000 > contacts.csv
-```
-
-### Tests
+`pnpm exec tsx scripts/make-contacts-csv.ts 1000 > contacts.csv` makes a file of test contacts.
 
 ```bash
 createdb inboxmill_test
+pnpm exec tsc --noEmit                  # types
+pnpm exec tsx scripts/check-i18n.ts     # every text has its translations
 pnpm test                               # unit and database tests
 pnpm exec playwright install chromium   # once
-pnpm e2e                                # full runs in a browser
+pnpm e2e                                # the app in a browser
 ```
 
-The tests use the `inboxmill_test` database and empty it. Every outside service is replaced by a stand-in inside the test, so no real mail, text or post goes out.
+The tests empty the `inboxmill_test` database. Every outside service is replaced by a stand-in, so no real mail, text or post goes out. GitHub runs the same checks on each pull request.
 
-### Built with
-
-Next.js · React · Tailwind CSS · Postgres · Drizzle · pg-boss · Better Auth
+Built with Next.js, React, Tailwind CSS, Postgres, Drizzle, pg-boss and Better Auth.
 
 ## Licence
 

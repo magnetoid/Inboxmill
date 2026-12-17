@@ -20,9 +20,11 @@ import { brokenLinksAction, checkAction, type CheckView, saveDraftAction, sendIn
 import { resolveTheme, type Brand, type ThemePatch } from "@/lib/email/theme";
 import type { AbTest, CouponSettings } from "@/db/schema";
 import type { SendTime } from "@/lib/campaigns/timing-types";
-import { copyBlock, findBlock, mapBlocks, replaceBlock, sameBlock } from "@/lib/email/tree";
-import { missing, newId } from "./blank";
+import { copyBlock, findBlock, insertBlocks, mapBlocks, replaceBlock, sameBlock, spotAfter } from "@/lib/email/tree";
+import { blocksSaving, newId } from "./blank";
+import { BuilderProvider } from "./builder";
 import { Canvas } from "./canvas";
+import { SidePanel } from "./side-panel";
 import { Inspector, ThemeFields } from "./inspector";
 import { Preview } from "./preview";
 import { SavedBlocksDialog, SavedPart, type SavedBlockView } from "./saved-blocks";
@@ -56,7 +58,7 @@ type Draft = {
 };
 const turned = (d: Draft, side: "a" | "b"): Draft => (d.side === side || !d.abTest?.blocksB ? { ...d, side: d.abTest?.blocksB ? d.side : "a" } : { ...d, side, blocks: d.abTest.blocksB as Block[], abTest: { ...d.abTest, blocksB: d.blocks } });
 /** What is wrong in either version of the content. */
-const badBlock = (d: Draft) => [...d.blocks, ...((d.abTest?.blocksB ?? []) as Block[])].map(missing).find(Boolean);
+const badBlock = (d: Draft) => [...d.blocks, ...((d.abTest?.blocksB ?? []) as Block[])].map(blocksSaving).find(Boolean);
 type TopicChoice = { id: string; name: string };
 
 /** What is saved. Blocks that are not valid yet are left out, so the rest still saves. */
@@ -417,7 +419,8 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
 
       {step === 2 && !isText && (
         <>
-          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
+          <BuilderProvider key={d.side} shop={couponShop !== "none"} blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} onSaved={() => setKeeping(true)}>
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
             <section aria-label={t("Content")} className="space-y-3">
               {d.abTest?.blocksB && d.mode === "blocks" && <SideSwitch side={d.side} onChange={showSide} />}
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -468,26 +471,28 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                   </span>
                 </label>
               ) : (
-                <Canvas shop={couponShop !== "none"} blocks={d.blocks} theme={theme} brand={brand} selected={selected} onSelect={setSelected} onChange={(blocks) => change({ blocks })} track={trackInsert} trackBlock={trackBlock} onSaved={() => setKeeping(true)} />
+                <Canvas />
               )}
             </section>
 
             {d.mode === "blocks" && view === "design" && (
-              <aside className="self-start rounded-2xl border border-line bg-surface p-5 lg:sticky lg:top-20">
-                {chosen ? (
+              <aside className="self-start lg:sticky lg:top-20">
+                <SidePanel
+                  block={chosen && (
                   <Inspector key={chosen.id} b={chosen} theme={theme} onChange={(b) => change({ blocks: replaceBlock(d.blocks, b) })} trackBlock={trackBlock} savedFilters={savedFilters}
                     saved={<SavedPart b={chosen} list={kept} onList={setKept} onChange={(b) => change({ blocks: replaceBlock(latest.current.blocks, b) })} onPushed={pushed} />}
                   />
-                ) : (
-                  <section aria-label={t("Look")}>
+                  )}
+                  look={<section aria-label={t("Look")}>
                     <h2 className="mb-3 font-display text-base font-semibold">{t("Look of this email")}</h2>
                     <ThemeFields value={d.styles ?? {}} base={resolveTheme(brand.theme)} onChange={(v) => change({ styles: Object.keys(v).length ? v : null })} />
                     <p className="mt-3 text-xs text-muted">{t.rich("What you leave alone comes from your brand, in <a>Settings</a>.", { a: (c) => <Link href="/settings#brand" className="underline">{c}</Link> })}</p>
-                  </section>
-                )}
+                  </section>}
+                />
               </aside>
             )}
           </div>
+          </BuilderProvider>
           <div className="mt-5 flex justify-between border-t border-line pt-4">
             <button type="button" onClick={() => go(1)} className={quietButton}>
               <ArrowLeft size={15} /> {t("Back: setup")}
@@ -584,7 +589,8 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
           onList={setKept}
           onClose={() => setKeeping(false)}
           onUse={(b) => {
-            change({ blocks: [...d.blocks, b] });
+            const at = spotAfter(d.blocks, selected, b.type === "columns");
+            change({ blocks: insertBlocks(d.blocks, [b], at.place, at.index) });
             setSelected(b.id);
             setKeeping(false);
           }}
@@ -592,6 +598,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
       )}
       {templates && (
         <TemplatesDialog
+          brand={brand.theme}
           blocks={d.blocks}
           styles={d.styles}
           onClose={() => setTemplates(false)}

@@ -8,6 +8,7 @@ import { titledBy } from "@/lib/page-title";
 import { getPage, notReady } from "@/lib/pages/service";
 import { requireUser } from "@/lib/session";
 import { listForms } from "@/lib/site/forms";
+import { getShop } from "@/lib/shop/connection";
 import { baseUrl } from "@/lib/workspace/context";
 import { PageEditor } from "./page-editor";
 
@@ -18,7 +19,7 @@ export default async function EditLandingPage({ params }: { params: Promise<{ id
   const t = await getT();
   const p = await getPage((await params).id);
   if (!p) notFound();
-  const [forms, brand, base, why] = await Promise.all([listForms(), getBrand(), baseUrl(), p.status === "live" ? notReady(p.blocks) : null]);
+  const [forms, brand, base, shop, why] = await Promise.all([listForms(), getBrand(), baseUrl(), getShop(), p.status === "live" ? notReady(p.blocks) : null]);
   return (
     <>
       <Link href="/forms" className="mb-4 inline-flex items-center gap-1.5 text-[13px] font-medium text-muted hover:text-ink">
@@ -30,6 +31,7 @@ export default async function EditLandingPage({ params }: { params: Promise<{ id
         forms={forms.filter((f) => f.kind === "embedded").map((f) => ({ id: f.id, name: f.name, status: f.status }))}
         brand={brand}
         base={base}
+        shop={!!shop}
       />
     </>
   );

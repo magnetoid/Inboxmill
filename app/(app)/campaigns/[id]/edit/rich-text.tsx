@@ -21,8 +21,11 @@ export const textToHtml = (text: string) =>
     .map((p) => `<p>${esc(p).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\n/g, "<br>")}</p>`)
     .join("");
 
+/** The last click on a block: a text opens with the cursor there. */
+export const clicked = { x: 0, y: 0, at: 0 };
+
 /** Writing in place. Reports its cursor through `onActive`, so a personal field can be put there. */
-export function RichText({ html, onChange, onActive }: { html: string; onChange: (html: string, words: string) => void; onActive: (insert: (tag: string) => void) => void }) {
+export function RichText({ html, onChange, onActive, floating = false }: { /** The buttons lie above the text, not in it. There must be room beside them. */ floating?: boolean; html: string; onChange: (html: string, words: string) => void; onActive: (insert: (tag: string) => void) => void }) {
   const t = useT();
   const change = useRef(onChange);
   change.current = onChange;
@@ -34,6 +37,17 @@ export function RichText({ html, onChange, onActive }: { html: string; onChange:
     onUpdate: ({ editor: e }) => change.current(withoutChips(e.getHTML()), e.getText({ blockSeparator: "\n\n" })),
     onFocus: ({ editor: e }) => onActive((tag) => e.isDestroyed || e.chain().focus().insertContent(partsOf(tag) ? { type: "field", attrs: { tag } } : { type: "text", text: tag }).run()),
   });
+  // Ready to write in at once, where the click was.
+  useEffect(() => {
+    if (!editor) return;
+    const frame = requestAnimationFrame(() => {
+      if (editor.isDestroyed || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "")) return;
+      const at = floating && Date.now() - clicked.at < 1000 ? editor.view.posAtCoords({ left: clicked.x, top: clicked.y })?.pos : undefined;
+      editor.commands.focus(at ?? "end", { scrollIntoView: false });
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor]);
   // Undo, or a template, changed the words from outside. Never while someone types here: the page may be a letter behind.
   useEffect(() => {
     if (editor && !editor.isFocused && html !== withoutChips(editor.getHTML())) editor.commands.setContent(withChips(html), { emitUpdate: false });
@@ -75,7 +89,7 @@ export function RichText({ html, onChange, onActive }: { html: string; onChange:
   };
   return (
     <div>
-      <div role="toolbar" aria-label={t("Text formatting")} className="mb-2 inline-flex rounded-lg border border-line bg-white p-0.5 shadow-sm">
+      <div role="toolbar" aria-label={t("Text formatting")} className={`${floating ? "absolute -top-9 left-0 z-10" : "mb-2"} inline-flex rounded-lg border border-line bg-white p-0.5 shadow-sm`}>
         {tools.map(([label, Icon, active, run]) => (
           <button key={label} type="button" aria-label={t(label)} aria-pressed={!!active} onMouseDown={(e) => e.preventDefault()} onClick={run} className={`grid h-7 w-7 place-items-center rounded-md ${active ? "bg-blue-soft text-blue" : "text-ink hover:bg-mist"}`}>
             <Icon size={14} />

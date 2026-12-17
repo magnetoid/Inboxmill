@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -16,6 +16,26 @@ import { reviewUrl } from "../lib/reviews/link";
 import { E2E } from "../playwright.config";
 
 const OWNER = { name: "Test Owner", email: "owner@example.com", password: "e2e-only-password-1" };
+
+/** From the list beside the email: after the chosen block, or at the end. */
+async function addBlock(page: Page, name: string) {
+  await page.getByRole("tab", { name: "Blocks", exact: true }).click();
+  await page.getByRole("region", { name: "Add a block" }).getByRole("button", { name, exact: true }).click();
+}
+
+/** Lets go of a picture from the computer over something, `low` of the way down it. */
+async function dropPicture(page: Page, to: Locator, low: number) {
+  const png = await sharp({ create: { width: 600, height: 300, channels: 3, background: "#7fb08a" } }).png().toBuffer();
+  const box = (await to.boundingBox())!;
+  const at = { clientX: box.x + box.width / 2, clientY: box.y + box.height * low };
+  const dataTransfer = await page.evaluateHandle((bytes) => {
+    const d = new DataTransfer();
+    d.items.add(new File([Uint8Array.from(bytes)], "tea.png", { type: "image/png" }));
+    return d;
+  }, [...png]);
+  await to.dispatchEvent("dragover", { dataTransfer, ...at });
+  await to.dispatchEvent("drop", { dataTransfer, ...at });
+}
 
 let smtp: Awaited<ReturnType<typeof startFakeSmtp>>;
 let worker: ChildProcess;
@@ -54,12 +74,11 @@ async function createAndSend(page: Page, name: string, expectPeople: string) {
   await page.getByRole("button", { name: "Next: design" }).click();
 
   // Step 2: the email itself
-  const add = page.getByText("Add a block").locator("..");
-  await add.getByRole("button", { name: "Heading", exact: true }).click();
+  await addBlock(page, "Heading");
   await page.getByLabel("Heading", { exact: true }).last().fill("Winter teas are here");
-  await add.getByRole("button", { name: "Text", exact: true }).click();
+  await addBlock(page, "Text");
   await page.getByLabel("Text", { exact: true }).last().fill("Hello {{first_name|there}}, three new teas arrived this week.");
-  await add.getByRole("button", { name: "Button", exact: true }).click();
+  await addBlock(page, "Button");
   await page.getByLabel("Button label").last().fill("See the teas");
   await page.getByLabel("Button link").last().fill("https://shop.example.com/teas");
 
@@ -434,6 +453,97 @@ test("without a shop the owner sees a plain newsletter app", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Where sales come from" })).toHaveCount(0);
 });
 
+test("the owner builds an email from a design, adds between blocks, drops in a picture and uses the keys", async ({ page }) => {
+  const shots = process.env.E2E_SHOTS;
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  page.on("console", (c) => c.type() === "error" && !/Failed to load resource/.test(c.text()) && problems.push(c.text()));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.locator("form button").last().click();
+  await page.waitForURL((u) => u.pathname === "/");
+
+  await page.goto("/campaigns");
+  await page.getByRole("button", { name: "New campaign" }).first().click();
+  await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill("Built by hand");
+  await page.getByRole("button", { name: "Create and edit" }).click();
+  await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
+  await page.getByRole("textbox", { name: "Subject", exact: true }).fill("Built by hand");
+  await page.getByRole("button", { name: "Next: design" }).click();
+  const list = page.getByRole("region", { name: "Add a block" });
+  await expect(list.getByRole("button", { name: "Product", exact: true })).toHaveCount(0);
+  if (shots) await page.screenshot({ path: `${shots}/vb-blocks.png` });
+
+  // A design, chosen by its picture
+  await page.getByRole("button", { name: "Templates" }).click();
+  const designs = page.getByRole("dialog", { name: "Templates" });
+  await expect(designs.getByRole("button", { name: "Use Monthly news" })).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/vb-designs.png` });
+  await designs.getByRole("button", { name: "Use Announcement" }).click();
+  await page.getByRole("button", { name: "Use", exact: true }).click();
+  const blocks = page.locator("[data-place=root] > [data-block]");
+  const kinds = () => blocks.evaluateAll((l) => l.map((b) => (b as HTMLElement).dataset.block));
+  await expect.poll(kinds).toEqual(["image", "heading", "text", "button"]);
+  // Its picture is still empty, and the email is saved all the same
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+
+  // Between two blocks
+  await blocks.nth(1).hover();
+  await page.getByRole("button", { name: "Add a block here" }).nth(2).click();
+  if (shots) await page.screenshot({ path: `${shots}/vb-between.png` });
+  await page.locator("[data-choices]").getByRole("button", { name: "Divider", exact: true }).click();
+  await expect.poll(kinds).toEqual(["image", "heading", "divider", "text", "button"]);
+
+  // The keys: copy, move, delete. Writing is left alone until Escape
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect.poll(kinds).toEqual(["image", "heading", "divider", "divider", "text", "button"]);
+  await page.keyboard.press("Alt+ArrowUp");
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect.poll(kinds).toEqual(["image", "divider", "heading", "divider", "text", "button"]);
+  await page.keyboard.press("Delete");
+  await expect.poll(kinds).toEqual(["image", "heading", "divider", "text", "button"]);
+  await blocks.nth(1).click();
+  const title = page.getByLabel("Heading", { exact: true });
+  await expect(title).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Backspace");
+  await expect(title).toHaveValue("We have something ne");
+  await page.keyboard.type("w");
+  await page.getByLabel("Size").selectOption("s");
+  await expect(title).toHaveCSS("font-size", "20px");
+  await title.click();
+  await page.keyboard.press("Escape");
+  await expect(blocks.nth(1)).toHaveAttribute("data-chosen", "true");
+  await page.keyboard.press("Escape");
+  await expect(blocks.nth(1)).not.toHaveAttribute("data-chosen", "true");
+
+  // A picture from the computer fills the empty one, and a second goes where it is let go
+  await dropPicture(page, blocks.nth(0), 0.5);
+  await expect(blocks.nth(0).locator("img")).toBeVisible();
+  await dropPicture(page, blocks.nth(3), 0.9);
+  await expect.poll(kinds).toEqual(["image", "heading", "divider", "text", "image", "button"]);
+
+  // A ready section lands after the chosen block, one side wider
+  await blocks.nth(2).click({ position: { x: 5, y: 5 } });
+  await addBlock(page, "Event details");
+  await expect.poll(kinds).toEqual(["image", "heading", "divider", "columns", "button", "text", "image", "button"]);
+  await page.getByLabel("Widths").selectOption("left");
+  if (shots) await page.screenshot({ path: `${shots}/vb-built.png`, fullPage: true });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(kinds).toEqual(["image", "heading", "divider", "text", "image", "button"]);
+  // The chosen block is gone, so the list of blocks is back
+  await expect(list).toBeVisible();
+
+  // The check says what is left to do
+  await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
+  await page.getByRole("button", { name: "Next: review and send" }).click();
+  await expect(page.getByText("1 button still leads to example.com. Put your own address there.")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
 test("the owner connects a shop, sees a contact's orders and filters on them", async ({ page }) => {
   const shots = process.env.E2E_SHOTS;
   const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 19);
@@ -553,8 +663,7 @@ test("the owner builds a flow, a tagged person gets its email, and phone consent
   await expect(page.getByRole("button", { name: "3 Review", exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Subject", exact: true }).fill("Welcome aboard");
   await page.getByRole("button", { name: "Next: design" }).click();
-  const add = page.getByText("Add a block").locator("..");
-  await add.getByRole("button", { name: "Text", exact: true }).click();
+  await addBlock(page, "Text");
   await page.getByLabel("Text", { exact: true }).last().fill("Good to have you with us.");
   await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
   await page.getByRole("link", { name: "Back to the flow", exact: true }).last().click();
@@ -1182,12 +1291,11 @@ test("the owner makes a back-in-stock form and flow, with products and a block c
   await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
   await page.getByRole("textbox", { name: "Subject", exact: true }).fill("{{product}} is back");
   await page.getByRole("button", { name: "2 Design", exact: true }).click();
-  const add = page.getByText("Add a block").locator("..");
-  await add.getByRole("button", { name: "Products for each person", exact: true }).click();
+  await addBlock(page, "Products for each person");
   const settings = page.getByRole("region", { name: "Products for each person settings" });
   await settings.getByLabel("Show").selectOption("subject");
   await expect(settings.getByLabel("At most")).toHaveCount(0);
-  await add.getByRole("button", { name: "Products for each person", exact: true }).click();
+  await addBlock(page, "Products for each person");
   await settings.getByLabel("At most").selectOption("2");
   await settings.getByLabel("Who gets this block").selectOption({ label: "Buyers" });
   await expect(page.getByText("Only for: Buyers")).toBeVisible();
@@ -1239,16 +1347,37 @@ test("the owner sets a message limit, tests a whole email, picks each person's o
   await page.getByLabel(/^Test the content too/).check();
   await page.getByRole("button", { name: "Next: design" }).click();
   const version = page.getByRole("radiogroup", { name: "Version" });
-  const add = page.getByText("Add a block").locator("..");
-  await add.getByRole("button", { name: "Heading", exact: true }).click();
+  await addBlock(page, "Heading");
   await page.getByLabel("Heading", { exact: true }).last().fill("Only in A");
   await version.getByRole("radio", { name: "Version B" }).click();
   await expect(page.locator('[data-block="heading"]')).toHaveCount(0);
-  await add.getByRole("button", { name: "Heading", exact: true }).click();
+  await addBlock(page, "Heading");
   await page.getByLabel("Heading", { exact: true }).last().fill("Only in B");
   if (shots) await page.screenshot({ path: `${shots}/ab-version-b.png`, fullPage: true });
   await version.getByRole("radio", { name: "Version A" }).click();
   await expect(page.locator('[data-block="heading"]')).toContainText("Only in A");
+
+  // A picture still on its way when the owner turns to the other version, or goes on to the review, changes neither
+  const slowly = async (leave: () => Promise<unknown>) => {
+    let arrive = () => {};
+    const held = new Promise<void>((done) => (arrive = done));
+    await page.route("**/api/media?*", async (r) => (await held, await r.continue()));
+    await dropPicture(page, page.locator('[data-block="heading"]'), 0.9);
+    await expect(page.getByText("Adding the picture")).toBeVisible();
+    await leave();
+    const done = page.waitForResponse((r) => r.url().includes("/api/media?"));
+    arrive();
+    await (await done).finished();
+    await page.waitForTimeout(500);
+    await page.unroute("**/api/media?*");
+  };
+  await slowly(() => version.getByRole("radio", { name: "Version B" }).click());
+  await expect(page.locator('[data-block="heading"]')).toContainText("Only in B");
+  await expect(page.locator('[data-block="image"]')).toHaveCount(0);
+  await slowly(() => page.getByRole("button", { name: "Next: review and send" }).click());
+  await page.getByRole("button", { name: "Back: design" }).click();
+  await expect(page.locator('[data-block="heading"]')).toContainText("Only in A");
+  await expect(page.locator('[data-block="image"]')).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
   await page.getByRole("button", { name: "Next: review and send" }).click();
   const email = page.frameLocator('iframe[title="Email preview"]');
@@ -1808,7 +1937,7 @@ test("the owner is told what to fix before sending, chooses what counts as a sal
   const edit = page.url();
   await page.getByRole("textbox", { name: "Subject", exact: true }).fill("A letter to check");
   await page.getByRole("button", { name: "Next: design" }).click();
-  await page.getByText("Add a block").locator("..").getByRole("button", { name: "Button", exact: true }).click();
+  await addBlock(page, "Button");
   await page.getByLabel("Button label").last().fill("Gone");
   await page.getByLabel("Button link").last().fill("http://nowhere.invalid/teas");
   await page.getByRole("button", { name: "Next: review and send" }).click();
@@ -2013,13 +2142,12 @@ test("the owner keeps a block for many emails, adds a countdown, a code and blog
       await page.getByRole("textbox", { name: "Subject", exact: true }).fill(name);
       return page.url();
     };
-    const add = page.getByText("Add a block", { exact: true }).locator("..");
     const saved = page.getByRole("status").filter({ hasText: /^Saved$/ });
 
     // A text with a personal field, shown as a label and kept as it was
     const first = await start("Tea letter one");
     await page.getByRole("button", { name: "Next: design" }).click();
-    await add.getByRole("button", { name: "Text", exact: true }).click();
+    await addBlock(page, "Text");
     const words = page.getByRole("textbox", { name: "Text", exact: true });
     await words.click();
     await words.pressSequentially("Hi ");
@@ -2052,17 +2180,17 @@ test("the owner keeps a block for many emails, adds a countdown, a code and blog
     await expect(dialog.getByText(/in 1 draft or template/)).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/a6-saved.png` });
     await dialog.getByRole("button", { name: "Use Greeting" }).click();
-    await add.getByRole("button", { name: "Discount code", exact: true }).click();
-    await add.getByRole("button", { name: "Countdown", exact: true }).click();
+    await addBlock(page, "Discount code");
+    await addBlock(page, "Countdown");
     await page.getByLabel("Counts down to").selectOption("coupon");
     await page.getByLabel("Counts down to").selectOption("hours");
     await page.getByLabel(/^Hours/).fill("24");
     if (shots) await page.screenshot({ path: `${shots}/a6-countdown.png`, fullPage: true });
-    await add.getByRole("button", { name: "Products for each person" }).click();
+    await addBlock(page, "Products for each person");
     await page.getByLabel(/^Show/).first().selectOption("newest");
     await page.getByLabel("Price up to").fill("50");
     if (shots) await page.screenshot({ path: `${shots}/a6-products.png`, fullPage: true });
-    await add.getByRole("button", { name: "Blog posts", exact: true }).click();
+    await addBlock(page, "Blog posts");
     await page.getByLabel("Address of your blog").fill(address);
     await page.getByRole("button", { name: "Find the posts" }).click();
     await expect(page.getByText("Found. The newest post: How we pick our tea")).toBeVisible();
@@ -2233,9 +2361,8 @@ test("a customer reviews what they bought, the owner publishes and answers it, a
     await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
     await page.getByRole("textbox", { name: "Subject", exact: true }).fill("What people say");
     await page.getByRole("button", { name: "Next: design" }).click();
-    const add = page.getByText("Add a block", { exact: true }).locator("..");
-    await add.getByRole("button", { name: "Ask for a review", exact: true }).click();
-    await add.getByRole("button", { name: "Reviews", exact: true }).click();
+    await addBlock(page, "Ask for a review");
+    await addBlock(page, "Reviews");
     await page.getByRole("checkbox", { name: /Fresh and green/ }).check();
     if (shots) await page.screenshot({ path: `${shots}/a5-block.png`, fullPage: true });
     await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();
@@ -2503,6 +2630,7 @@ test("the owner starts a form from a design, makes a landing page with a quiz, a
     await expect(page.getByText("Live", { exact: true })).toBeVisible();
 
     await page.goto(editorUrl);
+    await page.getByRole("tab", { name: "Page", exact: true }).click();
     await page.getByLabel(/^Title/).fill("Find your tea");
     await page.getByLabel(/^Description/).fill("Two clicks to the tea that suits you.");
     await expect(page.getByText("Not saved yet")).toBeVisible();
@@ -2564,9 +2692,8 @@ test("the owner starts a form from a design, makes a landing page with a quiz, a
     await page.getByRole("button", { name: "Create and edit" }).click();
     await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
     await page.getByRole("button", { name: "Next: design" }).click();
-    const add = page.getByText("Add a block").locator("..");
-    await expect(add.getByRole("button", { name: "Signup form", exact: true })).toHaveCount(0);
-    await add.getByRole("button", { name: "Question", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Add a block" }).getByRole("button", { name: "Signup form", exact: true })).toHaveCount(0);
+    await addBlock(page, "Question");
     await expect(page.getByLabel("The question")).toBeVisible();
     if (shots) await page.screenshot({ path: `${shots}/a7-survey-editor.png`, fullPage: true });
     await walk.close();

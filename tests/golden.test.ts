@@ -20,4 +20,9 @@ describe("emails made before the visual editor", () => {
     await expect(await renderBlocks(old, { previewText: "New teas" })).toMatchFileSnapshot("./golden/blocks.html");
     await expect(await renderBlocks(old.slice(2, 3), {})).toMatchFileSnapshot("./golden/text.html");
   });
+  it("columns, headings and buttons without a size look as they did before sizes came", async () => {
+    const leaf = (n: string) => [{ id: `h${n}`, type: "heading", text: "Two", align: "left" }, { id: `b${n}`, type: "button", label: "See it", href: "https://shop.example.com/" }, { id: `i${n}`, type: "image", src: "https://img.example.com/x.png", alt: "Tin", width: 50 }];
+    const list = [{ id: "c2", type: "columns", columns: [leaf("1"), leaf("2")] }, { id: "c3", type: "columns", columns: [leaf("3"), leaf("4"), []] }, { id: "s", type: "button", label: "Styled", href: "https://shop.example.com/", style: { align: "left", background: "#112233", color: "#ffeedd" } }] as Block[];
+    await expect(await renderBlocks(list, {})).toMatchFileSnapshot("./golden/columns.html");
+  });
 });

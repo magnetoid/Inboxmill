@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { MediaPicker } from "@/components/media-picker";
 import { Dialog } from "@/app/(app)/forms/forms-client";
 import { field, quiet } from "@/app/(app)/forms/styles";
+import type { Size } from "@/lib/email/sizes";
 import { SOCIAL_NAMES } from "@/lib/email/social-names";
 import type { Block, BlockStyle } from "@/lib/email/blocks";
 import type { Theme, ThemePatch } from "@/lib/email/theme";
 import { findProductsAction } from "../../actions";
-import type { TrackBlock } from "./canvas";
+import type { TrackBlock } from "./look";
 import { CountdownFields, CouponBlockFields, OnlyFields, PageFormFields, PostsFields, ReviewsFields, SurveyFields } from "./block-fields";
 import { blockMeta, putIn, SOURCES } from "./blank";
 import { usePageForms } from "./page-context";
@@ -78,8 +79,22 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters, saved 
           </label>
         </>
       )}
+      {(b.type === "heading" || b.type === "button") && (
+        <label className={label}>
+          {t("Size")}
+          <select className={inp} value={b.size ?? "m"} onChange={(e) => onChange({ ...b, size: e.target.value === "m" ? undefined : (e.target.value as Size) })}>
+            <option value="s">{t("Small")}</option>
+            <option value="m">{t("Medium")}</option>
+            <option value="l">{t("Large")}</option>
+          </select>
+        </label>
+      )}
       {b.type === "button" && (
         <>
+          <label className="flex items-center gap-2 text-[13px] font-medium">
+            <input type="checkbox" checked={!!b.wide} onChange={(e) => onChange({ ...b, wide: e.target.checked || undefined })} className="h-4 w-4 accent-blue" />
+            {t("Full width")}
+          </label>
           <label className={label}>
             {t("Button label")}
             <input className={inp} value={b.label} maxLength={100} onChange={(e) => onChange({ ...b, label: e.target.value })} onFocus={(e) => {
@@ -222,13 +237,24 @@ export function Inspector({ b, theme, onChange, trackBlock, savedFilters, saved 
             onChange={(e) => {
               // Going from three to two keeps the third column's blocks, at the end of the second.
               const c = b.columns;
-              onChange({ ...b, columns: e.target.value === "3" ? [...c, []].slice(0, 3) : [c[0], c.slice(1).flat()] });
+              onChange({ ...b, wide: undefined, columns: e.target.value === "3" ? [...c, []].slice(0, 3) : [c[0], c.slice(1).flat()] });
             }}
           >
             <option value={2}>{t("Two")}</option>
             <option value={3}>{t("Three")}</option>
           </select>
           <span className="block text-xs font-normal text-muted">{t("On a phone they go under each other.")}</span>
+        </label>
+      )}
+
+      {b.type === "columns" && b.columns.length === 2 && (
+        <label className={label}>
+          {t("Widths")}
+          <select className={inp} value={b.wide ?? ""} onChange={(e) => onChange({ ...b, wide: (e.target.value || undefined) as typeof b.wide })}>
+            <option value="">{t("Equal")}</option>
+            <option value="left">{t("Wider on the left")}</option>
+            <option value="right">{t("Wider on the right")}</option>
+          </select>
         </label>
       )}
 

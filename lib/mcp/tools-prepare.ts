@@ -45,10 +45,10 @@ const fieldsArg = z
 const newId = () => randomUUID().slice(0, 8);
 /** The shapes alone: what an answer to blocks that are not valid repeats. */
 const BLOCK_SHAPES =
-  'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center" }, { "type": "text", "text": "..." } (a text block may also hold "html", which is sent in place of "text": leave "html" out when you rewrite the text), ' +
-  '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://..." }, { "type": "divider" }, ' +
+  'A list of blocks, top to bottom. Each is one of: { "type": "heading", "text": "...", "align": "left" | "center", "size": "s" | "m" | "l" }, { "type": "text", "text": "..." } (a text block may also hold "html", which is sent in place of "text": leave "html" out when you rewrite the text), ' +
+  '{ "type": "image", "src": "https://...", "alt": "...", "href": "https://..." }, { "type": "button", "label": "...", "href": "https://...", "size": "s" | "m" | "l", "wide": true } (size and wide are optional; wide fills the width), { "type": "divider" }, ' +
   '{ "type": "spacer", "size": "s" | "m" | "l" }, { "type": "product", "name": "...", "price": "...", "image": "https://...", "href": "https://...", "label": "Shop now" }, ' +
-  '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]] } (two or three columns, no columns inside), ' +
+  '{ "type": "social", "links": [{ "network": "instagram", "url": "https://..." }] }, { "type": "columns", "columns": [[blocks], [blocks]], "wide": "left" | "right" } (two or three columns, no columns inside; wide is optional and, with two columns, gives that side two thirds), ' +
   '{ "type": "products", "source": "cart" | "subject" | "for_you" | "viewed" | "wishlist" | "best_sellers" | "newest", "max": 1-9, "perRow": 1-3, "label": "Shop now" } (real products chosen for each person when the email goes out; subject is the product a flow is about; left out for someone with nothing to show), ' +
   '{ "type": "order", "pictures": true } (what they bought and the total: the order a flow is about, or their last one), ' +
   '{ "type": "ask_review", "pictures": true } (the products of that order not reviewed yet, with stars to click), ' +

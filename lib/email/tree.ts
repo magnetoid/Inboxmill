@@ -34,6 +34,24 @@ export function insertBlock(blocks: Block[], block: Block, place: string, index:
   return placed ? out : blocks;
 }
 
+/** Several blocks at one place, in their order. When one of them cannot stand there, nothing changes. */
+export function insertBlocks(blocks: Block[], list: Block[], place: string, index: number): Block[] {
+  let out = blocks;
+  for (const [i, b] of list.entries()) {
+    const next = insertBlock(out, b, place, index + i);
+    if (next === out) return blocks;
+    out = next;
+  }
+  return out;
+}
+
+/** The place right after a block, or the end when there is none. `whole`: it cannot stand in a column, so it goes after the columns. */
+export function spotAfter(blocks: Block[], id: string | null, whole: boolean): { place: string; index: number } {
+  const hit = id ? findBlock(blocks, id) : null;
+  if (!hit) return { place: "root", index: blocks.length };
+  return whole && hit.place !== "root" ? spotAfter(blocks, hit.place.split(":")[0], true) : { place: hit.place, index: hit.index + 1 };
+}
+
 /** `index` counts as the list stood before the move. */
 export function moveBlock(blocks: Block[], id: string, place: string, index: number): Block[] {
   const from = findBlock(blocks, id);

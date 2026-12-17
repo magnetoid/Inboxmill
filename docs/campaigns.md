@@ -8,7 +8,17 @@ Campaigns → **New campaign**. Give it a name and choose **Email**, **SMS** or 
 
 ## The block editor
 
-Drag a block into the email, or click it to add it at the end. Some blocks do more than show words:
+**Templates** shows eight designs to start from, and your own, each with a small picture of it in your brand's look.
+
+The panel beside the email has the settings of the block you chose, the list of **Blocks**, and the **Look** of the whole email.
+
+- **Add a block:** drag it from the list, or click it. A click puts it after the chosen block, or at the end. Between two blocks, the **+** opens the same list at that place.
+- **Ready sections,** such as a picture beside text or event details, put in several blocks at once. After that they are blocks like any other.
+- **Pictures:** drop one from your computer on the email, where you want it or on an empty picture. Click an empty picture to choose from your library. A picture left empty is not sent, and **Review and send** tells you about it.
+- **Sizes:** headings and buttons come in three, a button can fill the width, and one of two columns can be wider.
+- **Keys,** with a block chosen: **Delete** removes it, **Cmd** or **Ctrl** with **D** copies it, **Alt** with the up or down arrow moves it. While you write in a block, press **Escape** first.
+
+Some blocks do more than show words:
 
 - **Saved blocks.** Choose a block and press **Save this block**. It is then under **Saved blocks** in every email. Change a copy and press **Save to all drafts**: every draft and template that shows the old version gets the new one. A copy you changed in one email stays as it is, and so does everything sent, scheduled or waiting for approval.
 - **Ask for a review** and **Reviews.** Five stars under each product of their order, and published reviews you choose. → [Product reviews](reviews.md)
