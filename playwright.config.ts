@@ -7,6 +7,7 @@ export const E2E = {
   // Always the same: after a failed test Playwright starts over, and the app still has the old address of the mail server.
   smtpPort: 3993,
   env: {
+    E2E: "1",
     DATABASE_URL: process.env.E2E_DATABASE_URL ?? "postgres://localhost:5432/inboxmill_test",
     APP_URL: "http://localhost:3998",
     APP_SECRET: "e2e-secret-e2e-secret-e2e-secret-0123456789",
