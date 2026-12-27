@@ -167,17 +167,17 @@ test("owner sets up, imports, sends, tracks and a reader unsubscribes", async ({
   // Saved with a server that does not answer, then a save that is refused: what was typed since is not thrown away by one Escape
   await page.getByRole("button", { name: "Edit" }).click();
   await provider.getByRole("spinbutton", { name: "Port" }).fill("1");
-  await provider.getByRole("button", { name: "Save" }).click();
+  await provider.getByRole("button", { name: "Save", exact: true }).click();
   await expect(provider.getByText(/Saved, but the check of these details failed/)).toBeVisible({ timeout: 30_000 });
   await provider.getByRole("spinbutton", { name: "Port" }).fill(String(smtp.port));
   await provider.getByLabel("From address").fill("hello@example");
-  await provider.getByRole("button", { name: "Save" }).click();
+  await provider.getByRole("button", { name: "Save", exact: true }).click();
   await expect(provider.getByRole("alert").filter({ hasText: "from address" })).toBeVisible();
   await provider.getByLabel("From address").press("Escape");
   await expect(page.getByText("Close without saving?")).toBeVisible();
   await page.keyboard.press("Escape");
   await provider.getByLabel("From address").fill("hello@example.com");
-  await provider.getByRole("button", { name: "Save" }).click();
+  await provider.getByRole("button", { name: "Save", exact: true }).click();
   await expect(provider).toHaveCount(0);
   // A sending domain is checked as soon as it is added
   await page.getByRole("button", { name: "Add a domain" }).click();
