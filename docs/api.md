@@ -78,9 +78,9 @@ Settings → **Webhooks** → **Add a webhook**. Give an `https://` address on t
 | Event | When |
 |---|---|
 | `contact.subscribed` | Someone is subscribed: added with consent, confirmed a signup, or re-subscribed by you. Not sent for each row of a CSV import. |
-| `contact.unsubscribed` | Someone unsubscribed, or was unsubscribed |
-| `contact.bounced` | Email to someone bounced for good |
-| `contact.complained` | Someone reported an email as spam |
+| `contact.unsubscribed` | Someone unsubscribed, or was unsubscribed. Not sent for each row of a CSV import. |
+| `contact.bounced` | Email to someone bounced for good. Not sent for each row of a CSV import. |
+| `contact.complained` | Someone reported an email as spam. Not sent for each row of a CSV import. |
 | `form.submitted` | Someone signed up through one of your forms. `must_confirm` says whether they still have to confirm by email |
 | `campaign.sent` | A campaign finished sending, with how many went out and how many failed |
 | `review.written` | Someone wrote or changed a [review](reviews.md) of a product, with the stars, the words and whether it waits for you |

@@ -2,7 +2,7 @@
 
 Settings, then **Connect a provider**.
 
-**SMTP**: server, port, username, password, and the name and address to send from. Bounces that arrive later are not detected with plain SMTP.
+**SMTP**: server, port, username, password, and the name and address to send from. Bounces that arrive later are not detected with plain SMTP. An address the server refuses at once because the mailbox does not exist is marked as bounced and is not emailed again.
 
 **Amazon SES**: region, access key ID and secret access key of an IAM user allowed to call `ses:SendEmail`, and optionally a configuration set. To get bounces and complaints back:
 
@@ -27,7 +27,7 @@ Inboxmill counts opens and clicks itself, so each service's own tracking is swit
 
 **Bounces and complaints.** The dialog shows an address for the service's webhook settings, with the steps for that service. A hard bounce or a spam complaint puts the address on the suppression list. A soft bounce is only noted. Keep the address to yourself: it is what lets the service report to Inboxmill.
 
-Press **Send a test email to me** after saving. A wrong key shows there.
+When you save, Inboxmill asks the provider whether it accepts the details. They are saved either way; if the check fails, the reason is shown and Settings says **Needs a look**. Press **Send a test email to me** to see if sending works: the first email that goes out clears the note.
 
 ## Sending domains
 

@@ -21,7 +21,7 @@ const KINDS: { type: Trigger["type"]; label: string; hint: string }[] = [
   { type: "no_order", label: m("Someone has not ordered for a while"), hint: m("Checked once a night. Starts for subscribed contacts whose last paid order is that old.") },
   { type: "cart_abandoned", label: m("Someone leaves items in their cart"), hint: m("Needs the site script on your shop. Checked every 15 minutes; an order after the cart stops it.") },
   { type: "browse_abandoned", label: m("Someone looks at a product and does not buy"), hint: m("Needs the site script. Not for people who put something in the cart or ordered since. At most once a day.") },
-  { type: "date", label: m("A date comes round each year"), hint: m("A birthday or any date in a contact field (YYYY-MM-DD or MM-DD), or the day they signed up. Checked through the day, in UTC.") },
+  { type: "date", label: m("A date comes round each year"), hint: m("A birthday or any date in a contact field (YYYY-MM-DD or MM-DD), or the day they signed up. The day goes by the time zone of your quiet hours, which you set in Settings.") },
   { type: "event", label: m("A custom event happens"), hint: m("An event your own app sends to the API, for example “Started trial”.") },
   { type: "back_in_stock", label: m("A product is back in stock"), hint: m("For people who asked through a “Back in stock” form on your product page. Works with WooCommerce and Shopify. Checked every 15 minutes.") },
   { type: "price_drop", label: m("A product gets cheaper"), hint: m("For people who looked at it in the 30 days before, or have it on their wish list, and have not bought it. Needs the site script. At most once in three days for each person.") },

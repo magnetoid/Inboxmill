@@ -45,7 +45,7 @@ const triggerArg = z
   .describe(
     'What starts the flow: {"type":"subscribed"}, {"type":"tag_added","tag":"vip"}, {"type":"order_placed"}, {"type":"no_order","days":60}, ' +
       '{"type":"cart_abandoned","hours":2} (items left in the cart; needs the site script), {"type":"browse_abandoned","hours":4} (looked at a product, did not buy), ' +
-      '{"type":"date","field":"birthday","days_before":0} (every year on a date in a contact field, YYYY-MM-DD or MM-DD; field "created_at" is the signup anniversary), ' +
+      '{"type":"date","field":"birthday","days_before":0} (every year on a date in a contact field, YYYY-MM-DD or MM-DD, by the day in the quiet-hours time zone; field "created_at" is the signup anniversary), ' +
       'or {"type":"event","name":"Started trial"} (a custom event sent to the API), ' +
       '{"type":"back_in_stock"} (people who asked through a "stock" form), {"type":"price_drop","percent":10} (a product they looked at or wished for got that much cheaper), {"type":"wishlist","days":3} (something has been on their wish list that long and they did not buy it), {"type":"wishlist_low","left":3} (that many or fewer are left of something on their wish list; the shop must count its stock), {"type":"order_shipped"}, {"type":"order_delivered"}, {"type":"order_refunded"}, {"type":"order_cancelled"} (once for each order), ' +
       '{"type":"replenish","days_before":3} (a product they bought is about to run out; list_refill_products shows which products this works for). {"type":"order_placed","every":true} starts for every order, without "every" once per person. All but the first four may bring a person in again for each new cart, day, year, event or product.',
@@ -106,7 +106,7 @@ const STEPS_HELP =
   '{"type":"sms","text":"..."}, {"type":"whatsapp","text":"..."}, {"type":"push","title":"...","text":"...","url":"https://..."}, {"type":"check","filter":{...}} (only people matching the filter go on), ' +
   '{"type":"split","filter":{...},"yes":[steps],"no":[steps]} (people matching the filter take the yes branch, others the no branch; both then go on with the step after the split; at most 3 deep), or with "percent":50 instead of the filter, a random share of people takes the yes branch; add "test":{"metric":"opens"|"clicks"|"orders","people":200} and the better branch gets everyone once that many went through each. Or "about" instead of the filter: see rules.about. ' +
   '{"type":"webhook","address_id":"..."}, {"type":"notify","member_id":"...","text":"..."} (ids from list_flow_options), {"type":"change","what":"field"|"tag_add"|"tag_remove"|"topic_stop","name":"the field, the tag or the topic id","value":"for a field; empty clears it"}, ' +
-  '{"type":"until","event":"order"|"click"|"event","name":"for event","amount":3,"unit":"days"} (waits for it at most that long, then goes on either way), {"type":"clock","at":"09:00","days":[1,2,3,4,5]} (the next such time; 1 is Monday). Pass a step\'s id to keep it as the same step.';
+  '{"type":"until","event":"order"|"click"|"event","name":"for event","amount":3,"unit":"days"} (waits for it at most that long, then goes on either way), {"type":"clock","at":"09:00","days":[1,2,3,4,5]} (the next such time; 1 is Monday; as the first step of a date flow it goes on at once when that time has already passed today). Pass a step\'s id to keep it as the same step.';
 
 const flowOut = (f: Flow) => ({
   id: f.id,
@@ -400,7 +400,7 @@ export const buildTools = [
   tool({
     name: "set_quiet_hours_time_zone",
     title: "Set the quiet-hours time zone",
-    description: "Texts and browser notifications wait between 21:00 and 08:00 in this time zone. Use a name such as Europe/Dublin.",
+    description: "Texts and browser notifications wait between 21:00 and 08:00 in this time zone. It also decides which day it is for flows that start on a date, and the hour of clock steps. Use a name such as Europe/Dublin.",
     access: "prepare",
     input: { time_zone: z.string().trim().min(1).max(64) },
     summary: (a) => a.time_zone,

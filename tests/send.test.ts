@@ -141,17 +141,17 @@ describe("send engine", () => {
     expect((await getCampaign(c.id))?.status).toBe("sent");
   });
 
-  it("permanent failure does not retry", async () => {
+  it("a mailbox that does not exist is a bounce and is not retried", async () => {
     await setup({ rejectRecipients: ["gone@example.com"] });
     await makeContact({ email: "gone@example.com" });
     await makeContact();
     const c = await draft();
     await startCampaign(c.id);
     await run(c.id);
-    const failed = await rows(c.id, "failed");
-    expect(failed).toHaveLength(1);
-    expect(failed[0]).toMatchObject({ email: "gone@example.com", attempts: 0 });
-    expect(failed[0].error).toBeTruthy();
+    const bounced = await rows(c.id, "bounced");
+    expect(bounced).toHaveLength(1);
+    expect(bounced[0]).toMatchObject({ email: "gone@example.com", attempts: 0 });
+    expect(bounced[0].error).toBeTruthy();
     expect(smtp.messages).toHaveLength(1);
     expect((await getCampaign(c.id))?.status).toBe("sent");
   });

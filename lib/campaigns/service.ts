@@ -2,7 +2,7 @@ import { m } from "@/lib/i18n/translate";
 import { customerLocale, customerT } from "@/lib/i18n/server";
 import type { Locale } from "@/lib/i18n/locales";
 import { baseUrl } from "@/lib/workspace/context";
-import { isNull, and, desc, eq, inArray } from "drizzle-orm";
+import { isNull, and, desc, eq, getTableColumns, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { campaigns, flows, testSends, type FeedPost } from "@/db/schema";
@@ -250,6 +250,20 @@ export async function listCampaigns(status?: CampaignStatus | CampaignStatus[]):
     .where(and(isNull(campaigns.flowId), status ? inArray(campaigns.status, Array.isArray(status) ? status : [status]) : undefined))
     .orderBy(desc(campaigns.createdAt));
   return rows.map(toCampaign);
+}
+
+/** A campaign without the email itself, which can be long. */
+export type CampaignRow = Omit<Campaign, "html" | "blocks" | "posts" | "styles">;
+
+/** One page of the list, newest first. Asked for a page that is not there, it gives the nearest one. */
+export async function listCampaignPage(status?: CampaignStatus[], page = 1, pageSize = 50): Promise<{ rows: CampaignRow[]; total: number; page: number; pages: number }> {
+  const where = and(isNull(campaigns.flowId), status ? inArray(campaigns.status, status) : undefined);
+  const total = await db.$count(campaigns, where);
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const at = Math.min(pages, Math.max(1, Math.floor(page) || 1));
+  const { html: _html, blocks: _blocks, posts: _posts, styles: _styles, ...columns } = getTableColumns(campaigns);
+  const rows = await db.select(columns).from(campaigns).where(where).orderBy(desc(campaigns.createdAt), desc(campaigns.id)).limit(pageSize).offset((at - 1) * pageSize);
+  return { rows, total, page: at, pages };
 }
 
 const plain = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();

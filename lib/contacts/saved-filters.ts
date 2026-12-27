@@ -2,7 +2,7 @@ import { desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { campaigns, flows, savedFilters } from "@/db/schema";
 import { m } from "@/lib/i18n/translate";
-import { recordSize } from "./growth";
+import { latestSizes, recordSize } from "./growth";
 import { countRecipients, parseFilter, segmentIds, type Filter } from "./filter";
 
 export type SavedFilter = { id: string; name: string; filter: Filter };
@@ -10,9 +10,17 @@ export type SavedFilter = { id: string; name: string; filter: Filter };
 /** Something about a saved filter the owner or the agent has to change, in plain words. */
 export class FilterError extends Error {}
 
-export async function listSavedFilters(): Promise<(SavedFilter & { count: number })[]> {
+/** `count` is the size written down last: on save, after an import and every night. With `live` every filter is counted now, which is slow on a big list. */
+export async function listSavedFilters(opts: { live?: boolean } = {}): Promise<(SavedFilter & { count: number })[]> {
   const rows = await db.select().from(savedFilters).orderBy(desc(savedFilters.createdAt));
-  return Promise.all(rows.map(async (r) => ({ id: r.id, name: r.name, filter: parseFilter(r.filter), count: await countRecipients(parseFilter(r.filter)) })));
+  const sizes = opts.live ? null : await latestSizes();
+  const out = [];
+  // One after another: each count can go through all contacts, and there are few connections.
+  for (const r of rows) {
+    const filter = parseFilter(r.filter);
+    out.push({ id: r.id, name: r.name, filter, count: sizes?.get(r.id) ?? (await countRecipients(filter)) });
+  }
+  return out;
 }
 
 export async function getSavedFilter(id: string): Promise<SavedFilter | null> {
@@ -46,6 +54,11 @@ export async function upsertSavedFilter(input: { id?: string; name: string; filt
   const changed = sql`case when ${savedFilters.filter} = ${JSON.stringify(input.filter)}::jsonb then ${savedFilters.countedSince} else now() end`;
   await db.update(savedFilters).set({ name: input.name, filter: input.filter, countedSince: changed }).where(eq(savedFilters.id, input.id));
   await recordSize(input.id, input.filter);
+  // The filters this one is part of find other people now too.
+  for (const r of await db.select().from(savedFilters).where(ne(savedFilters.id, input.id))) {
+    const filter = parseFilter(r.filter);
+    if ((await leadsTo(filter)).has(input.id)) await recordSize(r.id, filter).catch((e) => console.error("[segments] could not count a saved filter", r.id, e instanceof Error ? e.message : e));
+  }
   return input.id;
 }
 

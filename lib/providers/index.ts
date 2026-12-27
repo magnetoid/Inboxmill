@@ -1,4 +1,4 @@
-import { getConnection, saveConnection } from "@/lib/connectors/store";
+import { getConnection, noteError, saveConnection } from "@/lib/connectors/store";
 import { decryptSecret } from "@/lib/crypto";
 import { createSmtpProvider } from "./smtp";
 import { createSesProvider } from "./ses";
@@ -52,7 +52,29 @@ export async function getActiveProviderRow() {
   if (!row) return null;
   const { fromName, fromEmail, ratePerSecond, ...config } = row.config as { fromName: string; fromEmail: string; ratePerSecond: number } & Record<string, unknown>;
   const heard = row.state.lastNotificationAt;
-  return { id: row.id, kind: row.connector as ProviderKind, config, secret: row.secret, fromName, fromEmail, ratePerSecond, lastNotificationAt: typeof heard === "string" ? new Date(heard) : null };
+  return { id: row.id, kind: row.connector as ProviderKind, config, secret: row.secret, fromName, fromEmail, ratePerSecond, lastNotificationAt: typeof heard === "string" ? new Date(heard) : null, lastError: row.lastError };
+}
+
+/** After a failed check, the first email that goes out clears it: that proves more than the check did. */
+function clearing(provider: MailProvider, id: string, lastError: string): MailProvider {
+  let noted = false;
+  return {
+    ...provider,
+    async send(email) {
+      const r = await provider.send(email);
+      if (r.ok && !noted) {
+        noted = true;
+        try {
+          // Not when the details were saved again meanwhile and failed in their own way.
+          if ((await getActiveProviderRow())?.lastError === lastError) await noteError(id, null);
+        } catch (e) {
+          // The email went out. Nothing here may make it look as if it did not.
+          console.error("[mail provider] could not clear the failed check:", e instanceof Error ? e.name : "error");
+        }
+      }
+      return r;
+    },
+  };
 }
 
 /** `keepOpen` reuses one SMTP connection between sends; the caller must call `provider.close()` when done. */
@@ -60,5 +82,25 @@ export async function getActiveProvider(opts: { keepOpen?: boolean } = {}): Prom
   const row = await getActiveProviderRow();
   if (!row || !KINDS[row.kind]) return null;
   const provider = KINDS[row.kind].make(row.config as Config, decryptSecret(row.secret), { fromName: row.fromName, fromEmail: row.fromEmail }, !!opts.keepOpen);
-  return { provider, kind: row.kind, fromName: row.fromName, fromEmail: row.fromEmail, ratePerSecond: row.ratePerSecond };
+  return { provider: row.lastError ? clearing(provider, row.id, row.lastError) : provider, kind: row.kind, fromName: row.fromName, fromEmail: row.fromEmail, ratePerSecond: row.ratePerSecond };
+}
+
+/**
+ * Asks the saved provider whether it accepts the details, for at most `limitMs`. Returns what went wrong, or null. The details stay
+ * saved either way: some servers and keys refuse this question and still send.
+ */
+export async function checkActiveProvider(limitMs = 15_000): Promise<string | null> {
+  const row = await getActiveProviderRow();
+  const active = await getActiveProvider();
+  if (!row || !active) return null;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<{ ok: false; error: string }>((r) => {
+    timer = setTimeout(() => r({ ok: false, error: m("The mail provider did not answer in time.") }), limitMs);
+  });
+  const r = await Promise.race([active.provider.verify(), late]);
+  clearTimeout(timer);
+  active.provider.close?.();
+  const error = r.ok ? null : r.error;
+  await noteError(row.id, error);
+  return error;
 }

@@ -12,12 +12,14 @@ import type { StepInput, StepStat } from "@/lib/flows/service";
 import { Dialog, primary, quiet } from "../../forms/forms-client";
 import { onceOrAgain, TriggerFields } from "../flows-client";
 import { HOLDOUT_CHOICES } from "@/lib/campaigns/holdout-types";
+import { campaignControlAction } from "../../campaigns/actions";
 import { deleteFlowAction, flowStatusAction, restartTestAction, saveFlowAction } from "../actions";
 import { PeopleDialog } from "./people-dialog";
 import { RulesPanel } from "./rules-panel";
 import { StepFields } from "./step-fields";
 import { blank, describe, GROUPS, kinds, type Options, type Ready } from "./steps";
 import { useFormat, useT } from "@/components/i18n";
+import { showMessage } from "@/lib/campaigns/messages";
 import { m, type T } from "@/lib/i18n/translate";
 
 type FlowView = { id: string; name: string; status: FlowStatus; trigger: Trigger; steps: Step[]; agentNote?: string | null; holdoutPercent: number; transactional: boolean; rules: Rules };
@@ -83,6 +85,22 @@ function TestResult({ test, settings, where, pending, onRestart }: { test: NonNu
       {!test.winner && <p className="text-muted">{t("Needs at least {n, number} people in each, three days after the split.", { n: settings.people })}</p>}
       <button type="button" className="font-semibold text-blue hover:underline disabled:opacity-50" disabled={pending || !canSend} title={canSend ? undefined : t(SEND_ONLY)} aria-label={t("Start the test at {where} over", { where })} onClick={onRestart}>
         {t("Start over")}
+      </button>
+    </div>
+  );
+}
+
+/** The email of a live flow is paused, which the flow itself does not show. */
+function StoppedEmail({ stopped, where, pending, onResume }: { stopped: NonNullable<StepStat["stopped"]>; where: string; pending: boolean; onResume: () => void }) {
+  const t = useT();
+  const canSend = useCan("send");
+  return (
+    <div role="alert" className="mt-2.5 space-y-1 rounded-lg bg-stamp-soft px-3 py-2 text-xs">
+      <p className="font-semibold text-stamp">{t("This email is paused while the flow goes on. People move to the next steps without it.")}</p>
+      {stopped.reason && <p className="break-words">{t("{reason} Check the mail provider in Settings, then resume.", { reason: showMessage(t, stopped.reason) })}</p>}
+      {stopped.queued > 0 && <p>{t("{n, plural, one {# person waits} other {# people wait}} for it. Resuming sends it right away.", { n: stopped.queued })}</p>}
+      <button type="button" className="font-semibold text-blue hover:underline disabled:opacity-50" disabled={pending || !canSend} title={canSend ? undefined : t(SEND_ONLY)} aria-label={t("Resume the email at {where}", { where })} onClick={onResume}>
+        {t("Resume")}
       </button>
     </div>
   );
@@ -155,6 +173,12 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready, options, 
       router.refresh();
     });
   };
+  const resume = (campaignId: string) =>
+    start(async () => {
+      const r = await campaignControlAction(campaignId, "resume");
+      setError("error" in r ? r.error : null);
+      router.refresh();
+    });
   /** What a step did, in a few words each. */
   const numbers = (s: Step, st: StepStat | undefined): string[] => {
     if (!st) return [];
@@ -227,6 +251,7 @@ export function FlowEditor({ flow, stats, counts, tags, fields, ready, options, 
                   )}
                 </span>
               </div>
+              {s.type === "email" && stat?.stopped && <StoppedEmail stopped={stat.stopped} where={whereLower} pending={pending} onResume={() => resume(s.campaignId)} />}
               {s.type === "split" && s.test && stat?.test && <TestResult test={stat.test} settings={s.test} where={whereLower} pending={pending} onRestart={() => restart(s.id)} />}
             </div>
             {s.type === "split" && (

@@ -32,6 +32,7 @@ import { campaignHoldout } from "@/lib/campaigns/holdout";
 import { heldOf } from "@/lib/campaigns/holdout-types";
 import { clickMap } from "@/lib/campaigns/click-map";
 import { showMessage } from "@/lib/campaigns/messages";
+import { hiddenPart } from "@/lib/contacts/service";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { AutoRefresh, ResendUnconfirmed, StatusControls } from "./report-controls";
@@ -462,6 +463,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
                               <Link href={`/audience/${r.contactId}`} className="font-medium hover:text-blue">
                                 {r.email}
                               </Link>
+                            ) : hiddenPart(r.email) ? (
+                              <span className="text-muted">{t("Deleted contact")}</span>
                             ) : (
                               r.email
                             )}

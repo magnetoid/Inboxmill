@@ -2,12 +2,13 @@ import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, flowPasses, flowRuns, flows, suppressions } from "@/db/schema";
 import { queueFlowEmail } from "@/lib/campaigns/send";
+import { ownerZone } from "@/lib/campaigns/timing";
 import { mayGetOrderEmail } from "@/lib/channels/consent";
 import { deliverStep } from "@/lib/channels/deliver";
 import { COUNTED } from "@/lib/shop/link";
 import { quietZone } from "@/lib/channels/settings";
 import { aboutMatches, startedBy, type Start } from "./about";
-import { nextClock } from "./clock";
+import { clockPassed, nextClock } from "./clock";
 import { changeContact, notifyTeam, tellWebhook } from "./do";
 import { eventKey, HAPPENED, mayEnter, ORDERED, plainKey } from "./enter";
 import { contactMatches, letIn } from "./let-in";
@@ -24,6 +25,19 @@ const HOLD_MINUTES = 10;
 const REMOVED = m("The step they were waiting at was removed.");
 
 /**
+ * From when an order counts against a reminder: the moment of the cart, or of the last look at a product, as when people come in. They come in hours later,
+ * so an order placed right after that and paid by bank transfer later is older than "came in less the hours". That is only for a visit that was cleaned up since.
+ */
+function visitSince(run: Due, trigger: Extract<Trigger, { type: "cart_abandoned" | "browse_abandoned" }>): SQL {
+  const latest = sql`(select entered_at from flow_runs where id = ${run.id}) - make_interval(hours => ${trigger.hours})`;
+  const visit =
+    trigger.type === "cart_abandoned"
+      ? sql`select e.created_at from site_events e where e.contact_id = ${run.contact_id} and e.id::text = ${run.entry_key.split(":")[1] ?? ""}`
+      : sql`select max(e.created_at) from site_events e where e.contact_id = ${run.contact_id} and e.kind = 'product_view' and e.created_at <= ${latest}`;
+  return sql`coalesce((${visit}), ${latest})`;
+}
+
+/**
  * Why a run has nothing left to say, or null: the person ordered what the flow reminds them of, or the product is gone again.
  * Looked at before every message, because days can pass between two of them.
  */
@@ -32,7 +46,7 @@ async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
   const entered = sql`(select entered_at from flow_runs where id = ${run.id})`;
   const [, id] = run.entry_key.split(":");
   if (trigger.type === "cart_abandoned" || trigger.type === "browse_abandoned") {
-    if ((await db.execute(ordered(sql`${entered} - make_interval(hours => ${trigger.hours})`))).rows.length) return m("Ordered.");
+    if ((await db.execute(ordered(visitSince(run, trigger)))).rows.length) return m("Ordered.");
     if (trigger.type === "browse_abandoned") return null;
     const since = sql`(${entered} - make_interval(days => ${LOOK_BACK_DAYS}))`;
     return (await db.execute<{ gone: boolean }>(sql`select ${cartEmptied(sql`${run.contact_id}::uuid`, since)} as gone`)).rows[0]?.gone ? m("Took everything out of the cart.") : null;
@@ -53,10 +67,11 @@ async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
   return null;
 }
 
-/** They ordered after coming in, and it was not the order that brought them. */
-async function orderedSince(run: Due): Promise<boolean> {
+/** They ordered after coming in (for a cart or a look: after that visit), and it was not the order that brought them. */
+async function orderedSince(run: Due, trigger: Trigger): Promise<boolean> {
+  const since = trigger.type === "cart_abandoned" || trigger.type === "browse_abandoned" ? visitSince(run, trigger) : sql`(select entered_at from flow_runs where id = ${run.id})`;
   const own = run.entry_key.startsWith("order:") ? sql`and o.id <> ${run.entry_key.split(":")[1]}::uuid` : sql``;
-  return (await db.execute(sql`select 1 from orders o where o.contact_id = ${run.contact_id} and o.status in (${counted}) and o.placed_at >= (select entered_at from flow_runs where id = ${run.id}) ${own} limit 1`)).rows.length > 0;
+  return (await db.execute(sql`select 1 from orders o where o.contact_id = ${run.contact_id} and o.status in (${counted}) and o.placed_at >= ${since} ${own} limit 1`)).rows.length > 0;
 }
 
 /** Moves one person as far as they can go right now: up to the next wait, or to the end. */
@@ -85,11 +100,13 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
     if (id === "") return void (await save({ step: passed, stepId: "", status: "done" }));
     const step = findStep(steps, id);
     if (!step) return void (await save({ status: "left", reason: REMOVED }));
-    if (rules.exit?.ordered && (await orderedSince(run))) return void (await save({ step: passed, stepId: id, status: "left", reason: ORDERED }));
+    if (rules.exit?.ordered && (await orderedSince(run, trigger))) return void (await save({ step: passed, stepId: id, status: "left", reason: ORDERED }));
     if (rules.exit?.filter && (await matches(rules.exit.filter))) return void (await save({ step: passed, stepId: id, status: "left", reason: m("Matched the condition for leaving.") }));
     let next = stepAfter(steps, id) ?? "";
     let outcome: string | null = null;
-    if (step.type === "wait" || step.type === "clock") {
+    // Whoever comes into a date flow later in the day, because it was just turned on or they were just added, still hears on the day.
+    const late = step.type === "clock" && trigger.type === "date" && id === steps[0].id && clockPassed(now, await quietZone(), step.at, step.days);
+    if (step.type === "wait" || (step.type === "clock" && !late)) {
       const until = step.type === "wait" ? new Date(now.getTime() + waitMinutes(step) * 60_000) : nextClock(now, await quietZone(), step.at, step.days);
       await pass(id);
       return void (await save({ step: passed + 1, stepId: next, nextAt: until, waitingAt: id }));
@@ -118,7 +135,7 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
     } else if (step.type === "webhook") await tellWebhook(doing, step);
     else if (step.type === "notify") await notifyTeam(doing, step);
     else if (step.type === "change") await changeContact(doing, step);
-    else if (step.type !== "until") {
+    else if (step.type !== "until" && step.type !== "clock") {
       const r = await deliverStep({ runId: run.id, contactId: run.contact_id, step, now, entryKey: run.entry_key, transactional: flow.transactional });
       if (typeof r === "object") return void (await save({ step: passed, stepId: id, nextAt: r.waitUntil, waitingAt: id })); // quiet hours: the same step again later
     }
@@ -214,20 +231,7 @@ export async function enterTimedFlows(now: Date = new Date()): Promise<number> {
       and ${noOrderSince(sql`e.contact_id`, sql`e.created_at`)} and ${notWaiting(sql`f.id`, sql`e.contact_id`)}
     on conflict do nothing`);
   entered += browsing.rowCount ?? 0;
-  // The day the flow is about: today, or some days ahead. A field holds YYYY-MM-DD or MM-DD; the year in it does not matter.
-  const day = sql`((${at} at time zone 'UTC')::date + (f.trigger ->> 'daysBefore')::int)`;
-  const dates = await db.execute(sql`
-    insert into flow_runs (flow_id, contact_id, entry_key)
-    select f.id, c.id, 'date:' || to_char(${day}, 'YYYY') from flows f
-    join contacts c on c.status = 'subscribed'
-    where f.status = 'live' and f.trigger ->> 'type' = 'date' and ${mayEnter(sql`c.id`, "always")}
-      and case when f.trigger ->> 'field' = 'created_at'
-        then to_char(c.created_at at time zone 'UTC', 'MM-DD') = to_char(${day}, 'MM-DD') and extract(year from c.created_at at time zone 'UTC') < extract(year from ${day})
-        else coalesce(c.fields ->> (f.trigger ->> 'field'), '') ~ '^([0-9]{4}-)?[0-9]{2}-[0-9]{2}$' and right(c.fields ->> (f.trigger ->> 'field'), 5) = to_char(${day}, 'MM-DD')
-      end
-      and ${notWaiting(sql`f.id`, sql`c.id`)}
-    on conflict do nothing`);
-  entered += dates.rowCount ?? 0;
+  entered += await enterDates(at);
   // One request at a time for each person: the next one follows in a later round.
   // Entering the flow and marking the request go together: a request left unmarked would be picked again and again, and hold up the next ones.
   const stock = await db.transaction(async (tx) => {
@@ -247,6 +251,33 @@ export async function enterTimedFlows(now: Date = new Date()): Promise<number> {
   entered += await enterPriceDrops(at);
   entered += await enterWishes(at);
   return entered;
+}
+
+/**
+ * A date that comes round each year. The day is today where the owner is, or some days ahead. A field holds YYYY-MM-DD or MM-DD; the year in it does not matter.
+ * After a change of time zone the same day can come again, for a sign-up near New Year even under another year: so not within two days.
+ */
+async function enterDates(at: SQL): Promise<number> {
+  const live = await db.execute(sql`select 1 from flows where status = 'live' and trigger ->> 'type' = 'date' limit 1`);
+  if (!live.rows.length) return 0;
+  const zone = sql`${await ownerZone()}::text`;
+  const day = sql`((${at} at time zone ${zone})::date + (f.trigger ->> 'daysBefore')::int)`;
+  const joined = sql`(c.created_at at time zone ${zone})`;
+  // The day before 1 March is also for 29 February, which most years do not have.
+  const isDay = (monthDay: SQL) => sql`${monthDay} in (to_char(${day}, 'MM-DD'), case when to_char(${day} + 1, 'MM-DD') = '03-01' then '02-29' end)`;
+  const dates = await db.execute(sql`
+    insert into flow_runs (flow_id, contact_id, entry_key)
+    select f.id, c.id, 'date:' || to_char(${day}, 'YYYY') from flows f
+    join contacts c on c.status = 'subscribed'
+    where f.status = 'live' and f.trigger ->> 'type' = 'date' and ${mayEnter(sql`c.id`, "always")}
+      and case when f.trigger ->> 'field' = 'created_at'
+        then ${isDay(sql`to_char(${joined}, 'MM-DD')`)} and extract(year from ${joined}) < extract(year from ${day})
+        else coalesce(c.fields ->> (f.trigger ->> 'field'), '') ~ '^([0-9]{4}-)?[0-9]{2}-[0-9]{2}$' and ${isDay(sql`right(c.fields ->> (f.trigger ->> 'field'), 5)`)}
+      end
+      and ${notWaiting(sql`f.id`, sql`c.id`)}
+      and not exists (select 1 from flow_runs lately where lately.flow_id = f.id and lately.contact_id = c.id and lately.entry_key like 'date:%' and lately.entered_at > ${at} - interval '2 days')
+    on conflict do nothing`);
+  return dates.rowCount ?? 0;
 }
 
 /**

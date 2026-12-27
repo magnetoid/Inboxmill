@@ -34,10 +34,10 @@ function dayIn(now: Date, timeZone: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 
-/** The owner's time zone, when the database knows it too. */
-async function ownerZone(): Promise<string> {
+/** The owner's time zone as the database spells it, or UTC when it does not know it. */
+export async function ownerZone(): Promise<string> {
   const zone = await quietZone();
-  return (await db.execute(sql`select 1 from pg_timezone_names where name = ${zone}`)).rows.length ? zone : "UTC";
+  return (await db.execute<{ name: string }>(sql`select name from pg_timezone_names where lower(name) = ${zone.toLowerCase()} limit 1`)).rows[0]?.name ?? "UTC";
 }
 
 export type Warmup = { cap: number; left: number; nextDay: Date; day: number };

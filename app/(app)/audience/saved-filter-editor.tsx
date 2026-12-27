@@ -3,10 +3,11 @@
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Plus, Sparkles, X } from "lucide-react";
+import { Plus, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui";
 import { FilterBuilder } from "@/components/filter-builder";
 import { emptyFilter, type Filter } from "@/lib/contacts/filter-types";
+import { Dialog } from "../forms/forms-client";
 import { describeToFilter, removeFilter, saveFilter } from "./actions";
 import { useT } from "@/components/i18n";
 import { useCan } from "@/components/role";
@@ -109,14 +110,8 @@ export function SavedFilterEditor({ initial, fields, trigger, janus = false }: {
         </button>
       )}
       {open && (
-        <div className="fixed inset-0 z-20 grid place-items-center bg-ink/40 p-4" onClick={() => setOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-label={t("Saved filter")} onClick={(e) => e.stopPropagation()} className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-surface p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="font-display text-xl font-semibold">{initial ? t("Edit filter") : t("New filter")}</h2>
-              <button aria-label={t("Close")} onClick={() => setOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
-                <X size={17} />
-              </button>
-            </div>
+        <Dialog label={t("Saved filter")} title={initial ? t("Edit filter") : t("New filter")} onClose={() => setOpen(false)} width="max-w-3xl">
+          <div>
             {!initial && mayAsk && (
               <FromWords
                 janus={janus}
@@ -164,7 +159,7 @@ export function SavedFilterEditor({ initial, fields, trigger, janus = false }: {
               </div>
             </div>
           </div>
-        </div>
+        </Dialog>
       )}
     </>
   );

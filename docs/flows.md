@@ -15,7 +15,7 @@ To build your own: Flows → **New flow**. Give it a name and choose what starts
 - **Someone leaves items in their cart**: their last add-to-cart is that many hours old (1 to 72), and no paid order came after it. Needs the [site script](website.md) on the shop. Checked every 15 minutes.
 - **Someone looks at a product and does not buy**: their last product view is that many hours old, and they put nothing in the cart and ordered nothing since. At most once a day per person.
 - **Something waits on a wish list**, or **is almost sold out**: needs the [wish list button](customer-page.md). Checked every 15 minutes.
-- **A date comes round each year**: a date in a contact field, written `YYYY-MM-DD` or `MM-DD` (a birthday, a renewal), or the day they signed up. Can start up to 30 days before. Dates are read in UTC.
+- **A date comes round each year**: a date in a contact field, written `YYYY-MM-DD` or `MM-DD` (a birthday, a renewal), or the day they signed up. Can start up to 30 days before. The day goes by the time zone of your quiet hours, which you set in Settings. 29 February comes on 28 February in other years.
 - **A custom event happens**: an event your own app sends to the [API](api.md), such as "Started trial".
 
 Only carts and views from the last 7 days count, so turning a flow on does not write to people about old carts.
@@ -40,7 +40,7 @@ Then add steps. They run from top to bottom:
 - **Email**: written in the same editor as a campaign. It goes to each person when they reach the step.
 - **SMS**, **WhatsApp**, **Notification**: see the next section. A person who did not agree to that channel skips the step and goes on.
 - **Wait until they act**: until they order, click in an email, or your app reports an event, but at most as long as you say. Then they go on either way; put a split after it to treat the two differently.
-- **Wait for a time**: until a time of day on the days you choose, in the time zone of your quiet hours. "Weekdays at 9:00" keeps an email out of the weekend.
+- **Wait for a time**: until a time of day on the days you choose, in the time zone of your quiet hours. "Weekdays at 9:00" keeps an email out of the weekend. As the first step of a flow for a date, it lets people who come in later that day go on at once.
 - **Change the contact**: set or empty a field, put a tag on or take one off, or stop a topic. A tag put on here can start another flow, at most once a day for a person, so two flows cannot chase each other.
 - **Tell the team**: an email to one person of your team, with your words and a link to the contact. At most 50 a day from one step.
 - **Webhook**: sends the contact, and the order or event the flow is about, to one of your [webhook addresses](api.md#webhooks).

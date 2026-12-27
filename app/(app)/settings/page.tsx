@@ -144,6 +144,7 @@ export default async function Settings() {
         fromEmail: row.fromEmail,
         ratePerSecond: row.ratePerSecond,
         lastNotificationAt: row.lastNotificationAt?.toISOString() ?? null,
+        lastError: row.lastError,
       }
     : null;
   const keys: KeyRow[] = (await listKeys()).map((k) => ({
@@ -184,7 +185,7 @@ export default async function Settings() {
       <Team meId={me.id} canManage />
       <WorkspaceSettings />
 
-      <Panel id="mail" title={t("Mail provider")} aside={row ? <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="wheat">{t("Not connected")}</Badge>} className="mb-5" flush>
+      <Panel id="mail" title={t("Mail provider")} aside={row ? row.lastError ? <Badge tone="wheat">{t("Needs a look")}</Badge> : <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="wheat">{t("Not connected")}</Badge>} className="mb-5" flush>
         <ProviderPanel saved={saved} webhookUrl={`${base}/api/webhooks/ses`} hookUrls={hookUrls} />
       </Panel>
 

@@ -1,0 +1,2 @@
+CREATE INDEX "sends_claimed" ON "sends" USING btree ("claimed_at") WHERE "sends"."status" = 'sending';--> statement-breakpoint
+CREATE INDEX "sends_handing" ON "sends" USING btree ("handed_at") WHERE "sends"."status" = 'handing';

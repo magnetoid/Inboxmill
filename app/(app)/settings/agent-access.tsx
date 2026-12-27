@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { Copy, KeyRound, ListChecks, X } from "lucide-react";
+import { Copy, KeyRound, ListChecks } from "lucide-react";
 import { Badge } from "@/components/ui";
+import { Dialog } from "../forms/forms-client";
 import { createKeyAction, listActionsAction, revokeKeyAction, type ActionRow } from "./agent-actions";
 import { useFormat, useT } from "@/components/i18n";
 import { m } from "@/lib/i18n/translate";
@@ -13,28 +14,6 @@ const field = "h-9 w-full rounded-lg border border-line bg-surface px-3 text-[13
 const quiet = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3.5 text-[13px] font-semibold hover:bg-mist disabled:opacity-50";
 const primary = "inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue px-3.5 text-[13px] font-semibold text-white hover:bg-[#1b39c4] disabled:opacity-50";
 const accessLabel = { read: m("Read only"), prepare: m("Read and prepare") } as const;
-
-function Dialog({ label, title, onClose, wide, children }: { label: string; title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {
-  const t = useT();
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-20 grid place-items-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={label} onClick={(e) => e.stopPropagation()} className={`w-full ${wide ? "max-w-3xl" : "max-w-lg"} space-y-4 rounded-2xl bg-surface p-6 shadow-xl`}>
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-xl font-semibold">{title}</h2>
-          <button type="button" aria-label={t("Close")} onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-mist">
-            <X size={16} />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
 
 function CreateKeyDialog({ address, api, onClose }: { address: string; api: string; onClose: () => void }) {
   const t = useT();
@@ -147,7 +126,7 @@ function ActivityDialog({ keys, onClose }: { keys: KeyRow[]; onClose: () => void
     };
   }, [keyId]);
   return (
-    <Dialog label={t("Agent activity")} title={t("Agent activity")} onClose={onClose} wide>
+    <Dialog label={t("Agent activity")} title={t("Agent activity")} onClose={onClose} width="max-w-3xl">
       <label className="flex items-center gap-2 text-[13px]">
         <span className="font-medium">{t("Key")}</span>
         <select value={keyId} onChange={(e) => setKeyId(e.target.value)} className="h-9 rounded-lg border border-line bg-surface px-2 text-[13px]">

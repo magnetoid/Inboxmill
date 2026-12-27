@@ -6,7 +6,8 @@ import { Check, FileUp, LoaderCircle } from "lucide-react";
 import { Panel } from "@/components/ui";
 import type { Mapping, Target } from "@/lib/contacts/import";
 import { importProgress, readHeader, startImport } from "./actions";
-import { useFormat, useT } from "@/components/i18n";
+import { decodeCsv } from "./decode";
+import { useFormat, useLocale, useT } from "@/components/i18n";
 
 type Progress = Awaited<ReturnType<typeof importProgress>>;
 const MAX = 20 * 1024 * 1024;
@@ -16,6 +17,7 @@ const targetValue = (t: Target) => (typeof t === "object" ? "field" : t);
 export function Importer() {
   const t = useT();
   const f = useFormat();
+  const locale = useLocale();
   const fmt = (n: number) => f.number(n);
   const [file, setFile] = useState<{ name: string; csv: string } | null>(null);
   const [head, setHead] = useState<{ columns: string[]; sample: string[][] } | null>(null);
@@ -45,7 +47,7 @@ export function Importer() {
     setError(null);
     if (!picked) return;
     if (picked.size > MAX) return setError(t("This file is too large. Split it and import in parts."));
-    const csv = await picked.text();
+    const csv = decodeCsv(await picked.arrayBuffer(), locale);
     start(async () => {
       const h = await readHeader(csv);
       if (!h.columns.length) return setError(t("This file looks empty."));
@@ -150,6 +152,7 @@ export function Importer() {
                     <option value="firstName">{t("First name")}</option>
                     <option value="lastName">{t("Last name")}</option>
                     <option value="tags">{t("Tags")}</option>
+                    <option value="status">{t("Email status")}</option>
                     <option value="phone">{t("Phone number")}</option>
                     <option value="smsConsent">{t("Agreed to SMS (yes or no)")}</option>
                     <option value="whatsappConsent">{t("Agreed to WhatsApp (yes or no)")}</option>

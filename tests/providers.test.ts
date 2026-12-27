@@ -63,6 +63,11 @@ describe("SES provider", () => {
   it("returns the message id", async () => {
     expect(await withClient(async () => ({ MessageId: "m-1" })).send(mail("a@example.com"))).toEqual({ ok: true, messageId: "m-1" });
   });
+  it("a key that may only send passes the check, a wrong key does not", async () => {
+    const check = (name: string) => withClient(async () => { throw sesError(name, 403); }).verify();
+    expect(await check("AccessDeniedException")).toEqual({ ok: true });
+    for (const name of ["UnrecognizedClientException", "InvalidSignatureException", "SignatureDoesNotMatch"]) expect(await check(name)).toEqual({ ok: false, error: name });
+  });
   it("maps throttling to temporary", async () => {
     const r = await withClient(async () => { throw sesError("ThrottlingException"); }).send(mail("a@example.com"));
     expect(r).toMatchObject({ ok: false, permanent: false });

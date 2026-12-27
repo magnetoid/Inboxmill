@@ -129,7 +129,7 @@ export function ContactEditor({ contact }: { contact: C }) {
         <button
           disabled={pending}
           onClick={async () => {
-            if (!(await ask(t("Delete {email}? This cannot be undone.", { email: contact.email }), t("Delete contact")))) return;
+            if (!(await ask(t("Delete {email}? Their name, address, phone number and messages are deleted. Report numbers and any orders and reviews stay, without their name. A blocked address stays blocked. This cannot be undone.", { email: contact.email }), t("Delete contact")))) return;
             start(async () => {
               await removeContact(contact.id);
               router.push("/audience");

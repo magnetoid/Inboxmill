@@ -68,6 +68,7 @@ export default async function Flows() {
                     <td className={td}>
                       <Link href={`/flows/${fl.id}`} className="flex flex-wrap items-center gap-2 font-medium hover:text-blue">
                         {fl.name} <Badge tone={statusLabel[fl.status][1]}>{t(statusLabel[fl.status][0])}</Badge>
+                        {fl.stopped > 0 && <Badge tone="stamp">{t("{n, plural, one {# email paused} other {# emails paused}}", { n: fl.stopped })}</Badge>}
                       </Link>
                       <p className="text-xs text-muted">
                         {describeTrigger(fl.trigger, t)}

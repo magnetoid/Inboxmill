@@ -58,6 +58,8 @@ export function createSesProvider(cfg: SesInput, sender: Sender, client?: Client
         await ses.send(new GetAccountCommand({}));
         return { ok: true };
       } catch (e) {
+        // The key is genuine, it just may not read the account: a key that may only send is enough.
+        if ((e as AwsError).name === "AccessDeniedException") return { ok: true };
         return { ok: false, error: errorText(e) };
       }
     },

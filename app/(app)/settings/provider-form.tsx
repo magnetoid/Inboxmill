@@ -1,10 +1,11 @@
 "use client";
 
 import { startTransition, useActionState, useEffect, useState, useTransition } from "react";
-import { Pencil, Plug, X } from "lucide-react";
+import { Pencil, Plug } from "lucide-react";
 import type { ProviderKind } from "@/lib/providers/types";
 import { useFormat, useT } from "@/components/i18n";
 import { m } from "@/lib/i18n/translate";
+import { Dialog } from "../forms/forms-client";
 import { saveProviderAction, sendTestEmailAction, type ProviderFormState } from "./actions";
 
 export type SavedProvider = {
@@ -14,6 +15,8 @@ export type SavedProvider = {
   fromEmail: string;
   ratePerSecond: number;
   lastNotificationAt: string | null;
+  /** Why the last check of the details failed. */
+  lastError: string | null;
 } | null;
 
 const field = "h-9 w-full rounded-lg border border-line bg-surface px-3 text-[13px]";
@@ -52,6 +55,7 @@ function Secret({ name, label, saved }: { name: string; label: string; saved: bo
 function Message({ state }: { state: ProviderFormState }) {
   const t = useT();
   if (!state) return null;
+  if (state.warning) return <p role="alert" className="min-w-0 break-words text-[13px] text-stamp">{t("Saved, but the check of these details failed: {error}", { error: t(state.warning) })}</p>;
   return state.error ? (
     <p role="alert" className="text-[13px] text-stamp">{t(state.error)}</p>
   ) : (
@@ -78,18 +82,13 @@ function ProviderDialog({ saved, webhookUrl, hookUrls, onClose }: { saved: Saved
   const [kind, setKind] = useState<ProviderKind>(saved?.kind ?? "smtp");
   const [state, action, saving] = useActionState(saveProviderAction, null);
   useEffect(() => {
-    if (state?.ok) onClose();
+    if (state?.ok && !state.warning) onClose();
   }, [state, onClose]);
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
   const c = saved?.kind === kind ? saved.config : {};
   const hasSecret = saved?.kind === kind;
 
   return (
-    <div className="fixed inset-0 z-20 grid place-items-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
+    <Dialog wide label={t("Mail provider")} title={saved ? t("Edit mail provider") : t("Connect a mail provider")} onClose={onClose}>
     <form
       // Submitted by hand, not as a form action: React would empty every field after a failed save.
       onSubmit={(e) => {
@@ -97,18 +96,8 @@ function ProviderDialog({ saved, webhookUrl, hookUrls, onClose }: { saved: Saved
         const data = new FormData(e.currentTarget);
         startTransition(() => action(data));
       }}
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("Mail provider")}
-      onClick={(e) => e.stopPropagation()}
-      className="w-full max-w-2xl space-y-5 rounded-2xl bg-surface p-6 shadow-xl"
+      className="space-y-5"
     >
-      <div className="flex items-center justify-between">
-        <h2 className="font-display text-xl font-semibold">{saved ? t("Edit mail provider") : t("Connect a mail provider")}</h2>
-        <button type="button" aria-label={t("Close")} onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
-          <X size={17} />
-        </button>
-      </div>
       <div role="radiogroup" aria-label={t("Provider")} className="inline-flex flex-wrap rounded-lg bg-mist p-1">
         {(Object.keys(LABEL) as ProviderKind[]).map((k) => (
           <label key={k} className={`cursor-pointer rounded-md px-3 py-1.5 text-[13px] font-semibold ${kind === k ? "bg-surface shadow-sm" : "text-muted"}`}>
@@ -211,12 +200,12 @@ function ProviderDialog({ saved, webhookUrl, hookUrls, onClose }: { saved: Saved
           {saving ? t("Saving") : t("Save")}
         </button>
         <button type="button" onClick={onClose} className="inline-flex h-9 items-center rounded-lg border border-line px-3.5 text-[13px] font-semibold hover:bg-mist">
-          {t("Cancel")}
+          {state?.warning ? t("Close") : t("Cancel")}
         </button>
         <Message state={state} />
       </div>
     </form>
-    </div>
+    </Dialog>
   );
 }
 
@@ -258,6 +247,11 @@ export function ProviderPanel({ saved, webhookUrl, hookUrls }: { saved: SavedPro
         </dl>
       ) : (
         <p className="text-[13px] text-muted">{t("Connect SMTP, Amazon SES, Postmark, Resend, Mailgun or SendGrid to send campaigns. Nothing is sent until you do.")}</p>
+      )}
+      {saved?.lastError && (
+        <p className="mt-3 max-w-[70ch] break-words text-[13px] text-stamp">
+          {t("The last check of these details failed: {error}", { error: t(saved.lastError) })} {t("Send yourself a test email to see if sending works.")}
+        </p>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <button

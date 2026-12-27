@@ -41,13 +41,13 @@ import { orders, products, topicOptouts } from "@/db/schema";
 import { contactOrders, shopOverview } from "@/lib/shop/stats";
 import { COUNTED } from "@/lib/shop/link";
 import { countRecipients, parseFilter, type Filter } from "@/lib/contacts/filter";
-import { audienceCounts, getContact, listContacts, listFieldNames, listTagNames } from "@/lib/contacts/service";
+import { audienceCounts, getContact, hiddenPart, listContacts, listFieldNames, listTagNames } from "@/lib/contacts/service";
 import { getSavedFilter, listSavedFilters } from "@/lib/contacts/saved-filters";
 import { FILTER_HELP } from "@/lib/contacts/filter-help";
 import { checkRefs, filterOptions } from "@/lib/contacts/filter-refs";
 import { growthOf } from "@/lib/contacts/growth";
 import { groupMovement } from "@/lib/predictions/moves";
-import { versionB, campaignHtml, endsOf, getCampaign, listCampaigns, type Campaign } from "@/lib/campaigns/service";
+import { versionB, campaignHtml, endsOf, getCampaign, listCampaignPage, listCampaigns, type Campaign, type CampaignRow } from "@/lib/campaigns/service";
 import { campaignHoldout } from "@/lib/campaigns/holdout";
 import { campaignStats, funnel, linkStats, listRecipients, listStats, OUTCOMES, overviewStats } from "@/lib/campaigns/stats";
 import { contactWishes } from "@/lib/hub/wishlist";
@@ -109,7 +109,7 @@ export const contactOut = (c: ContactLike) => ({
 });
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
-export const campaignOut = (c: Campaign) => ({
+export const campaignOut = (c: CampaignRow) => ({
   id: c.id,
   name: c.name,
   status: c.status,
@@ -243,7 +243,7 @@ export const readTools = [
     access: "read",
     input: {},
     summary: () => "",
-    run: async () => ({ filters: (await listSavedFilters()).map((f) => ({ id: f.id, name: f.name, filter: f.filter, people: f.count })) }),
+    run: async () => ({ filters: (await listSavedFilters({ live: true })).map((f) => ({ id: f.id, name: f.name, filter: f.filter, people: f.count })) }),
   }),
   tool({
     name: "count_filter",
@@ -324,7 +324,7 @@ export const readTools = [
     input: { status: z.enum(STATUSES).optional() },
     summary: (a) => (a.status ? `status ${a.status}` : ""),
     async run(a) {
-      const rows = (await listCampaigns(a.status ? [a.status] : undefined)).slice(0, 200);
+      const { rows } = await listCampaignPage(a.status ? [a.status] : undefined, 1, 200);
       const stats = await listStats(rows.map((r) => r.id));
       return { campaigns: rows.map((c) => ({ ...campaignOut(c), filter: undefined, numbers: stats.get(c.id) ?? null })) };
     },
@@ -384,7 +384,7 @@ export const readTools = [
           total: recipients.total,
           page: a.page ?? 1,
           page_size: PAGE_SIZE,
-          rows: recipients.rows.map((r) => ({ email: r.email, contact_id: r.contactId, status: r.status, sent_at: iso(r.sentAt), opened: r.opened, clicked: r.clicked })),
+          rows: recipients.rows.map((r) => ({ email: hiddenPart(r.email) ? null : r.email, contact_id: r.contactId, status: r.status, sent_at: iso(r.sentAt), opened: r.opened, clicked: r.clicked })),
         },
       };
     },
