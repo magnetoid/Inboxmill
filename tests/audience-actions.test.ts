@@ -147,7 +147,7 @@ test("a tick that was there for the old number does not end the new number's STO
   await withdrawByPhone(NEW, "sms");
   // Nobody touched the box: it still speaks of the old number.
   const left = await saveChannels({ id: contact.id, phone: NEW, sms: true, whatsapp: false, seen: { sms: true, whatsapp: false } });
-  expect(left).toEqual({ error: "This number took its agreement to texts back. Tick the box again only if they agreed since then." });
+  expect(left).toEqual({ error: "This number took its agreement to texts back. Tick the box again only if they agreed since then.", untick: ["sms"] });
   expect(await getContact(contact.id)).toMatchObject({ phone: PHONE, smsConsentAt: expect.any(Date) });
   expect(await stoppedChannels(NEW)).toEqual(["sms"]);
   // Ticked for the new number, by the owner.
@@ -166,7 +166,9 @@ test("the dialog clears the boxes as soon as the number is another one", () => {
   // Back at the number they agreed for.
   expect(boxesFor(contact, "+35386123456", "+353861234567")).toEqual(agreed);
   expect(boxesFor(contact, "+35386123456", "00353 86 123-4567")).toEqual(agreed);
-  expect(boxesFor({ phone: null, sms: null, whatsapp: null }, "", "+3")).toEqual(none);
+  // A box ticked before there was any number was ticked for the one typed next.
+  expect(boxesFor({ phone: null, sms: null, whatsapp: null }, "", "+3")).toBeNull();
+  expect(boxesFor({ phone: null, sms: null, whatsapp: null }, "+3", "+35")).toBeNull();
 });
 
 test("an import keeps who started it and when they confirmed consent", async () => {

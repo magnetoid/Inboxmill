@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { contacts, visitors } from "@/db/schema";
+import { contacts, textStops, visitors } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
 import { startFakeSmtp } from "./helpers/smtp";
@@ -64,20 +64,22 @@ describe("a browser known only by a link in an email", () => {
     expect(await person(c.email)).toMatchObject({ phone: NEW, smsConsentAt: null });
   });
 
-  it("may not replace a number, nor agree to texts for one that was there", async () => {
+  it("may not replace a number, but may agree to texts for the one that is there", async () => {
     const c = await makeContact({ email: "mia@example.com", firstName: "Mia" });
     await setPhone(c.id, OLD);
     const formId = await form();
     const v = await byLink(c.id);
-    for (const phone of [NEW, OLD]) {
-      await send({ formId, email: c.email, visitorId: v, phone });
-      expect(await person(c.email)).toMatchObject({ phone: OLD, smsConsentAt: null });
-    }
-    await setChannelConsent(c.id, "sms", true);
     await send({ formId, email: c.email, visitorId: v, phone: NEW });
-    const now = await person(c.email);
-    expect(now.phone).toBe(OLD);
-    expect(now.smsConsentAt).toBeInstanceOf(Date);
+    expect(await person(c.email)).toMatchObject({ phone: OLD, smsConsentAt: null });
+    // Whoever types the number we have changes no number. A subscriber who came from the newsletter does just that.
+    await send({ formId, email: c.email, visitorId: v, phone: OLD });
+    expect(await person(c.email)).toMatchObject({ phone: OLD, smsConsentAt: expect.any(Date) });
+    await send({ formId, email: c.email, visitorId: v, phone: NEW });
+    expect(await person(c.email)).toMatchObject({ phone: OLD, smsConsentAt: expect.any(Date) });
+    // A STOP holds all the same: we do not know that it is the person.
+    await withdrawByPhone(OLD, "sms");
+    await send({ formId, email: c.email, visitorId: v, phone: OLD });
+    expect(await person(c.email)).toMatchObject({ phone: OLD, smsConsentAt: null });
   });
 
   it("is held to the same in the second step of a form", async () => {
@@ -95,6 +97,10 @@ describe("a browser known only by a link in an email", () => {
     await completeSignup({ ticket, phone: OLD });
     await step(OLD);
     expect(await person(c.email)).toMatchObject({ phone: NEW, firstName: "Mia" });
+    await setChannelConsent(c.id, "sms", false);
+    await db.delete(textStops);
+    await step(NEW);
+    expect((await person(c.email)).smsConsentAt).toBeInstanceOf(Date);
     const fresh = await send({ formId, email: "fresh@example.com" });
     expect(ticket.length).toBe(fresh.ticket!.length);
   });

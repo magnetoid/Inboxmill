@@ -130,7 +130,7 @@ const TICK_AGAIN = m("This number took its agreement to texts back. Tick the box
  * The owner states what the person agreed to. A changed number clears both first, so only what is ticked now holds.
  * `seen` is what the boxes said when the dialog opened: one left alone changes nothing, also when a STOP came in since.
  */
-export async function saveChannels(input: { id: string; phone: string; sms: boolean; whatsapp: boolean; seen?: { sms: boolean; whatsapp: boolean } }): Promise<ActionResult> {
+export async function saveChannels(input: { id: string; phone: string; sms: boolean; whatsapp: boolean; seen?: { sms: boolean; whatsapp: boolean } }): Promise<ActionResult | { error: string; /** Boxes to clear, so that the next tick is a new one. */ untick: ("sms" | "whatsapp")[] }> {
   const me = await requireUser("edit");
   const t = await getT();
   const id = String(input?.id ?? "");
@@ -146,7 +146,8 @@ export async function saveChannels(input: { id: string; phone: string; sms: bool
   if (changed.some((ch) => input[ch] && (editor || leftOver(ch)))) {
     const stopped = (await stoppedChannels(phone)).filter((ch) => input[ch]);
     if (editor && stopped.length) return { error: t(TEXTS_STOPPED) };
-    if (stopped.some(leftOver)) return { error: t(TICK_AGAIN) };
+    const left = stopped.filter(leftOver);
+    if (left.length) return { error: t(TICK_AGAIN), untick: left };
   }
   const r = await setPhone(id, phone);
   if (!r.ok) return { error: t(r.error) };

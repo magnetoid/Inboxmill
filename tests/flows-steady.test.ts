@@ -327,6 +327,21 @@ describe("flows that keep steady", () => {
         expect(await queuedFor(birthday, [nine(), letter], at(9 * HOUR + MINUTE), at(14 * HOUR))).toEqual([null]);
       });
 
+      it("a second pause, in the middle of the time they were moved to, does not move them again", async () => {
+        const steps: StepInput[] = [nine(WEEKDAYS), letter];
+        expect(await queuedFor(GO, steps, at(9 * HOUR + MINUTE), NIGHT)).toEqual([MONDAY]);
+        const [f] = await listFlows();
+        await setFlowStatus(f.id, "paused");
+        clock(new Date(MONDAY.getTime() + 5 * MINUTE));
+        expect(await setFlowStatus(f.id, "live")).toEqual({ ok: true });
+        expect((await db.select().from(sends))[0].nextAttemptAt).toEqual(MONDAY);
+        // Missed again, by hours: then it is the day after.
+        await setFlowStatus(f.id, "paused");
+        clock(new Date(MONDAY.getTime() + 5 * HOUR));
+        expect(await setFlowStatus(f.id, "live")).toEqual({ ok: true });
+        expect((await db.select().from(sends))[0].nextAttemptAt).toEqual(new Date(MONDAY.getTime() + DAY));
+      });
+
       it("what is already sent stays as it was", async () => {
         expect(await queuedFor(GO, [nine(WEEKDAYS), letter], at(9 * HOUR + MINUTE), NIGHT, "sent")).toEqual([null]);
       });

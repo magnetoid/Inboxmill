@@ -280,7 +280,8 @@ const LATE_MINUTES = 15;
  * A step waits for a time of day, and that time passed while the flow was paused: they wait for the next one, or an email for nine in the
  * morning would go out the moment the owner is back, at night too. Done here and not by the worker, which cannot tell a pause from a long
  * queue: with thousands of people at nine it is still busy at half past, and those must not wait another day.
- * The same holds for emails that such a step had just queued when the owner pressed Pause.
+ * The same holds for emails that such a step had just queued when the owner pressed Pause. One that was moved before counts from the time it was
+ * moved to, or a second pause would move it once more.
  */
 async function waitAgain(f: Flow): Promise<void> {
   const now = new Date();
@@ -294,7 +295,7 @@ async function waitAgain(f: Flow): Promise<void> {
     const next = nextClock(now, zone, s.at, s.days);
     await db.update(flowRuns).set({ nextAt: next }).where(and(eq(flowRuns.flowId, f.id), eq(flowRuns.status, "waiting"), eq(flowRuns.waitingAt, s.id), lt(flowRuns.nextAt, missed)));
     const queued = emails.get(s.id) ?? [];
-    if (queued.length) await db.update(sends).set({ nextAttemptAt: next }).where(and(inArray(sends.campaignId, queued), eq(sends.status, "queued"), lt(sends.createdAt, missed)));
+    if (queued.length) await db.update(sends).set({ nextAttemptAt: next }).where(and(inArray(sends.campaignId, queued), eq(sends.status, "queued"), sql`coalesce(${sends.nextAttemptAt}, ${sends.createdAt}) < ${missed.toISOString()}::timestamptz`));
   }
 }
 

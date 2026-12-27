@@ -116,7 +116,7 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   // A buyer who only got messages about their order signs up like anyone new.
   const before = known?.customerOnly ? undefined : known;
   const browser = known ? await browserOf(input.visitorId, known.id) : null;
-  // Known only by a link in an email, and emails get forwarded: it may add a phone number where there is none, but change no number and no name.
+  // Known only by a link in an email, and emails get forwarded: it may add a phone number where there is none and agree to texts for the one that is there, but change no number and no name.
   const byLink = browser === "link";
   const firstName = (!byLink && input.firstName?.trim().slice(0, 200)) || undefined;
   let contact = known;
@@ -137,7 +137,7 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   // whoever merely types an address must not be able to send its texts elsewhere. The answer says nothing of this.
   const theirs = !before || !!browser;
   if (theirs) await keepZone(contact.id, input.timeZone);
-  if (phone && theirs && !(byLink && known?.phone)) await keepPhone(contact.id, phone, content, byLink);
+  if (phone && theirs && !(byLink && known?.phone && known.phone !== phone)) await keepPhone(contact.id, phone, content, byLink);
   if (form.kind === "stock") {
     const productId = await matchProduct(cleanProduct(input.product));
     if (productId) {
@@ -186,7 +186,7 @@ export async function completeSignup(input: { ticket: string; firstName?: string
   if (!contact) return { ok: true };
   const firstName = content.askFirstName && !byLink ? input.firstName?.trim().slice(0, 200) : undefined;
   if (firstName) await upsertContact({ email: contact.email, firstName });
-  if (phone && !(byLink && contact.phone)) await keepPhone(contact.id, phone, content, byLink);
+  if (phone && !(byLink && contact.phone && contact.phone !== phone)) await keepPhone(contact.id, phone, content, byLink);
   return { ok: true };
 }
 

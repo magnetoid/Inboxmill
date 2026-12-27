@@ -73,6 +73,11 @@ export function ContactChannels({ contact }: { contact: View }) {
               e.preventDefault();
               start(async () => {
                 const r = await saveChannels({ id: contact.id, phone, sms, whatsapp, seen });
+                if (r && "untick" in r) {
+                  if (r.untick.includes("sms")) setSms(false);
+                  if (r.untick.includes("whatsapp")) setWhatsapp(false);
+                  setSeen((was) => ({ sms: was.sms && !r.untick.includes("sms"), whatsapp: was.whatsapp && !r.untick.includes("whatsapp") }));
+                }
                 if (r && "error" in r) return setError(t(r.error));
                 router.refresh();
                 setOpen(false);
