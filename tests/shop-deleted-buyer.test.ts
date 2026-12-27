@@ -51,3 +51,15 @@ it("still follows a changed address of a buyer who was not deleted", async () =>
   await storeOrder(wooOrder(1, "new@example.com", { status: "completed", date_created_gmt: gmt(), date_modified_gmt: gmt() }));
   expect((await db.select().from(orders)).map((o) => o.email)).toEqual(["new@example.com"]);
 });
+
+it("a real address that starts with 'deleted-' is a buyer like any other", async () => {
+  await buyersFlow();
+  const real = "deleted-sales@example.com";
+  await storeOrder(wooOrder(1, "first@example.com", { status: "processing", date_created_gmt: gmt(), date_modified_gmt: gmt() }));
+  await storeOrder(wooOrder(1, real, { status: "processing", date_created_gmt: gmt(), date_modified_gmt: gmt() }));
+  await storeOrder(wooOrder(1, real, { status: "completed", date_created_gmt: gmt(), date_modified_gmt: gmt() }));
+  expect((await db.select().from(contacts)).map((c) => c.email)).toEqual([real]);
+  expect(await db.select().from(flowRuns)).toHaveLength(1);
+  await storeOrder(wooOrder(1, "later@example.com", { status: "completed", date_created_gmt: gmt(), date_modified_gmt: gmt() }));
+  expect((await db.select().from(orders)).map((o) => o.email)).toEqual(["later@example.com"]);
+});
