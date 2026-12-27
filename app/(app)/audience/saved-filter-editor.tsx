@@ -57,7 +57,7 @@ function FromWords({ janus, onFilter }: { janus: boolean; onFilter: (f: Filter, 
         <p className="mt-2 text-xs text-muted">
           {t.rich("Janus can fill in the conditions for you. Connect it in <a>Settings</a> first.", {
             a: (c) => (
-              <Link href="/settings" className="underline">
+              <Link href="/settings#janus" className="underline">
                 {c}
               </Link>
             ),
@@ -110,7 +110,7 @@ export function SavedFilterEditor({ initial, fields, trigger, janus = false }: {
         </button>
       )}
       {open && (
-        <Dialog label={t("Saved filter")} title={initial ? t("Edit filter") : t("New filter")} onClose={() => setOpen(false)} width="max-w-3xl">
+        <Dialog label={t("Saved filter")} title={initial ? t("Edit filter") : t("New filter")} onClose={() => setOpen(false)} unsaved={name !== (initial?.name ?? "") || JSON.stringify(filter) !== JSON.stringify(initial?.filter ?? emptyFilter())} width="max-w-3xl">
           <div>
             {!initial && mayAsk && (
               <FromWords

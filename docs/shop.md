@@ -14,6 +14,8 @@ Settings → **Shop** → **Connect a shop**, then choose what your shop runs on
 
 Inboxmill then copies your products and orders, and checks every 15 minutes for anything new or changed. WooCommerce and Shopify also report changes themselves. If your shop cannot reach Inboxmill (for example while you try it on your own computer), the 15-minute check does all the work. Vendure and Medusa products link to your shop's website followed by `/products/` and the product's handle, so give that address if you want product blocks in emails to link anywhere.
 
+**A shop on your own network.** Inboxmill calls only public addresses. A shop whose name leads to a private one (such as `10.x`, `172.16.x`, `192.168.x` or `localhost`) is refused. A shop on the same server that is reached by its public domain works without any setting. If yours can be reached only by a private address, set `WEBHOOK_ALLOW_PRIVATE=1` in Inboxmill's `.env` and restart it. The setting covers the whole install: every admin of every workspace can then point a shop, webhook or blog at addresses inside your network. The shop's address must still start with `https://`.
+
 Each shop's order states are read the same way: an order is **paid for** when Shopify says paid (or partly refunded), Vendure says its payment is settled, shipped or delivered, Medusa says its payment was captured, or Payload says processing or completed. Open carts are not orders. Vendure, Medusa and Payload do not tell Inboxmill when a product is deleted, so a deleted product stays listed until you disconnect.
 
 **Payload** stores less than the other shops, so a few things work differently:

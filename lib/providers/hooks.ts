@@ -23,8 +23,11 @@ export type Report = { id: string; email: string; messageId: string; kind: "boun
 type Any = Record<string, any>;
 const str = (v: unknown) => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
 
-/** Postmark's hard kinds of bounce, and anything it has stopped sending to. */
-const POSTMARK_HARD = new Set(["HardBounce", "BadEmailAddress", "ManuallyDeactivated", "Blocked", "SpamNotification"]);
+/**
+ * Postmark's kinds of bounce that mean the address does not work. "Blocked" and "SpamNotification" are not among them: there the mail
+ * service turned down the sender or the words, not the person. For every kind, `Inactive` says that Postmark has stopped sending to the address.
+ */
+const POSTMARK_HARD = new Set(["HardBounce", "BadEmailAddress", "ManuallyDeactivated"]);
 
 export function readReports(connector: HookKind, body: unknown, headers: Headers): Report[] {
   const b = (body ?? {}) as Any;

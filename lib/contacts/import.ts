@@ -1,11 +1,11 @@
 import Papa from "papaparse";
-import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, imports, messages, sends } from "@/db/schema";
-import { hiddenAddress, normalizeEmail, setStatus, upsertContact } from "./service";
+import { forgetFieldNames, hiddenAddress, normalizeEmail, setStatus, upsertContact } from "./service";
 import { addSuppression, getSuppression, type SuppressionReason } from "./suppression";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
-import { enqueue, JOBS } from "@/lib/queue";
+import { enqueue, getBoss, JOBS } from "@/lib/queue";
 import { isStopping } from "@/lib/stopping";
 import { recordSizes } from "./growth";
 import { m } from "@/lib/i18n/translate";
@@ -24,6 +24,8 @@ const YES = /^(yes|y|true|1|x)$/i;
 const STOPPED: readonly string[] = ["unsubscribed", "bounced", "complained"] satisfies SuppressionReason[];
 /** A running import that showed life this recently is not started again. */
 const ALIVE_MS = 5 * 60_000;
+/** An import without a sign of life for this long is over: the queue tries four times, for two hours at most each. */
+const ABANDONED_MS = 24 * 3_600_000;
 
 /** Our own export puts a ' before a cell that looks like a formula, also before a phone number (see csvCell). */
 const cellText = (v: string | undefined) => (v ?? "").trim().replace(/^'(?=[=+\-@])/, "");
@@ -31,8 +33,9 @@ const cellText = (v: string | undefined) => (v ?? "").trim().replace(/^'(?=[=+\-
 const stripBom = (s: string) => s.replace(/^﻿/, "");
 
 function parseAll(csv: string): string[][] {
-  const r = Papa.parse<string[]>(stripBom(csv), { skipEmptyLines: false, delimiter: "" /* auto-detect */ });
-  const rows = r.data;
+  // The separator is guessed as for the header the owner saw: empty lines on top would lead to another guess.
+  const { delimiter } = Papa.parse<string[]>(stripBom(csv), { preview: 1, skipEmptyLines: "greedy", delimiter: "" }).meta;
+  const rows = Papa.parse<string[]>(stripBom(csv), { skipEmptyLines: false, delimiter }).data;
   // papaparse yields one trailing [""] row for a final newline
   if (rows.length && rows.at(-1)!.length === 1 && rows.at(-1)![0] === "") rows.pop();
   return rows;
@@ -63,7 +66,8 @@ export function guessMapping(columns: string[]): Mapping {
 
 /**
  * Which of these numbers and addresses were here before: a number we texted, an address of a contact deleted since.
- * No STOP is written down, so any of them may have sent one, and a file does not make them agree again.
+ * A STOP is written down now (text_stops), but was not always: any of them may have sent one before that, and a file does not
+ * make them agree again.
  */
 async function hereBefore(numbers: string[], addresses: string[]): Promise<Set<string>> {
   if (!numbers.length || !addresses.length) return new Set();
@@ -79,19 +83,20 @@ async function hereBefore(numbers: string[], addresses: string[]): Promise<Set<s
 }
 
 /** Validates the file and mapping and stores an import, ready for runImport. */
-export async function createImport(input: { fileName: string; csv: string; mapping: Mapping }): Promise<string> {
+export async function createImport(input: { fileName: string; csv: string; mapping: Mapping; /** Who started it (their email), and when they confirmed that these people agreed to get email. */ startedBy?: string; consentAt?: Date }): Promise<string> {
   if (Buffer.byteLength(input.csv) > MAX_BYTES) throw new Error(TOO_LARGE);
   let lines = 0;
   for (let i = input.csv.indexOf("\n"); i !== -1; i = input.csv.indexOf("\n", i + 1)) if (++lines > MAX_ROWS + 1) throw new Error(TOO_LARGE);
   if (!Object.values(input.mapping).includes("email")) throw new Error(NO_EMAIL);
-  const [row] = await db.insert(imports).values({ fileName: input.fileName.slice(0, 200), csv: input.csv, mapping: input.mapping }).returning({ id: imports.id });
+  const [row] = await db.insert(imports).values({ fileName: input.fileName.slice(0, 200), csv: input.csv, mapping: input.mapping, startedBy: input.startedBy, consentAt: input.consentAt }).returning({ id: imports.id });
   return row.id;
 }
 
 /** Job body: imports every row, updating progress after each chunk. When the worker stops, the next one goes on at the row after the last. */
 export async function runImport(importId: string): Promise<void> {
   const [imp] = await db.select().from(imports).where(eq(imports.id, importId));
-  if (!imp || imp.status === "done") return;
+  // Without its file it was given up (see pruneImports).
+  if (!imp || imp.status === "done" || !imp.csv) return;
   // The queue may start a job again while a slow first run is still going. Leave a live run alone.
   if (imp.status === "running" && imp.heartbeatAt && Date.now() - imp.heartbeatAt.getTime() < ALIVE_MS) return;
   // Every row counts as one of the three, so together they say where a stopped run ended. After a crash that is not certain: from the top.
@@ -99,7 +104,10 @@ export async function runImport(importId: string): Promise<void> {
   await db.update(imports).set({ ...sofar, status: "running", heartbeatAt: new Date() }).where(eq(imports.id, importId));
 
   try {
-    const [header = [], ...rows] = parseAll(imp.csv);
+    const lines = parseAll(imp.csv);
+    // The header is the first line that says something, as on the screen where the columns were matched.
+    const top = lines.findIndex((cells) => cells.some((v) => v.trim()));
+    const [header = [], ...rows] = top < 0 ? [] : lines.slice(top);
     const cols = header.map((h) => h.trim());
     const mapping = imp.mapping as Mapping;
     const targetAt = cols.map((c) => mapping[c] ?? "ignore");
@@ -141,12 +149,15 @@ export async function runImport(importId: string): Promise<void> {
         let phone = "";
         let stopped: SuppressionReason | undefined;
         let confirmed: boolean | undefined;
-        const agreed = { sms: false, whatsapp: false };
+        const agreed: { sms?: boolean; whatsapp?: boolean } = {};
+        /** With two such columns a no in either is a no. An empty cell says nothing. */
+        const yes = (sofar: boolean | undefined, v: string) => (v ? YES.test(v) && sofar !== false : sofar);
         targetAt.forEach((t, i) => {
           const v = cellText(cells[i]);
-          if (t === "email") email = v;
-          else if (t === "firstName") firstName = v || undefined;
-          else if (t === "lastName") lastName = v || undefined;
+          // Two columns can be matched to the same thing: an empty one does not wipe what the other says.
+          if (t === "email") email = v || email;
+          else if (t === "firstName") firstName = v || firstName;
+          else if (t === "lastName") lastName = v || lastName;
           else if (t === "status") {
             const s = v.toLowerCase();
             // A file can have two such columns, when an earlier import kept one as an extra field.
@@ -155,9 +166,9 @@ export async function runImport(importId: string): Promise<void> {
             } else if (s === "subscribed" || s === "pending") confirmed ??= s === "subscribed";
             // Another word may mean anything ("lead", "vip"): keep it as an extra field, change nothing else.
             else if (v) fields[cols[i]] = v;
-          } else if (t === "phone") phone = v;
-          else if (t === "smsConsent") agreed.sms = YES.test(v);
-          else if (t === "whatsappConsent") agreed.whatsapp = YES.test(v);
+          } else if (t === "phone") phone = v || phone;
+          else if (t === "smsConsent") agreed.sms = yes(agreed.sms, v);
+          else if (t === "whatsappConsent") agreed.whatsapp = yes(agreed.whatsapp, v);
           else if (t === "tags") tags.push(...v.split(/[,;]/).map((x) => x.trim()).filter(Boolean));
           else if (typeof t === "object" && v) fields[t.field] = v;
         });
@@ -179,7 +190,7 @@ export async function runImport(importId: string): Promise<void> {
         if (buyer) note(m("Unsubscribed in the file, but only a buyer here: not put on the do-not-email list"));
         // Before the contact is made, so it is never subscribed. A reason already known here stays, unless the file reports spam.
         if (stopped && !buyer && (stopped === "complained" || !(await getSuppression(email)))) await addSuppression(email, stopped);
-        const r = await upsertContact({ email, firstName, lastName, fields, tags, fromImport: true, customerOnly: buyer });
+        const r = await upsertContact({ email, firstName, lastName, fields, tags, source: `import: ${imp.fileName}`, fromImport: true, customerOnly: buyer });
         if (r.outcome === "added") added++;
         else updated++;
         const { status } = r.contact;
@@ -200,19 +211,48 @@ export async function runImport(importId: string): Promise<void> {
           taken.add(full);
           const returns = isNew && !others.length && (before.has(full) || before.has(address));
           const may = asked.filter((ch) => isNew && !returns && others.every((o) => o[ch]));
-          for (const ch of may) await setChannelConsent(r.contact.id, ch, true);
-          if (may.length < asked.length) note(returns ? m("Agreement to texts left out, this person or number was here before") : m("Agreement to texts not changed, the number was already here"));
+          let stop = false;
+          // The STOP is looked up in the same step that writes the consent, so one that arrives now still counts.
+          for (const ch of may) if (!(await setChannelConsent(r.contact.id, ch, true, { keepStop: true })).ok) stop = true;
+          if (stop) note(m("Agreement to texts left out, this number took it back before"));
+          else if (may.length < asked.length) note(returns ? m("Agreement to texts left out, this person or number was here before") : m("Agreement to texts not changed, the number was already here"));
         }
       }
       await db.update(imports).set({ added, updated, skipped, skipReasons: reasons, heartbeatAt: new Date() }).where(eq(imports.id, importId));
     }
     // the file is no longer needed once imported
     await db.update(imports).set({ status: "done", csv: "" }).where(eq(imports.id, importId));
+    await forgetFieldNames();
     await recordSizes().catch((e) => console.error("[segments] counting sizes failed", e instanceof Error ? e.message : e));
   } catch (e) {
-    await db.update(imports).set({ status: "failed", error: e instanceof Error ? e.message : String(e) }).where(eq(imports.id, importId));
+    // Another try needs the file. After the last one nothing does, and it is full of addresses.
+    const over = await lastTry(importId).catch(() => false);
+    await db.update(imports).set({ status: "failed", error: e instanceof Error ? e.message : String(e), ...(over ? { csv: "" } : {}) }).where(eq(imports.id, importId));
     throw e;
   }
+}
+
+/** Whether the queue will not start this import again once the present try has failed. When that is not certain: false. */
+async function lastTry(importId: string): Promise<boolean> {
+  const jobs = await (await getBoss()).findJobs<{ importId: string }>(JOBS.importContacts, { data: { importId } });
+  const open = jobs.filter((j) => j.state === "created" || j.state === "retry" || j.state === "active");
+  return open.length > 0 && open.every((j) => j.state === "active" && j.retryCount >= j.retryLimit);
+}
+
+/** Every night: deletes the files of imports that failed or were abandoned. One that still waits in the queue keeps its file. */
+export async function pruneImports(now = new Date()): Promise<void> {
+  const waiting = await (await getBoss()).findJobs<{ importId: string }>(JOBS.importContacts, { queued: true, limit: 100_000 });
+  await db
+    .update(imports)
+    .set({ csv: "", status: "failed", error: sql`coalesce(${imports.error}, ${m("The import did not finish. Upload the file again.")})` })
+    .where(
+      and(
+        ne(imports.status, "done"),
+        ne(imports.csv, ""),
+        lt(sql`coalesce(${imports.heartbeatAt}, ${imports.createdAt})`, new Date(now.getTime() - ABANDONED_MS).toISOString()),
+        notInArray(imports.id, waiting.map((j) => j.data.importId)),
+      ),
+    );
 }
 
 export async function getImport(id: string) {

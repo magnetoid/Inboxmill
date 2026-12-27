@@ -5,6 +5,8 @@ import { BlockList, isIP } from "node:net";
 import { lookup as dnsLookup, type LookupAddress } from "node:dns";
 import http from "node:http";
 import https from "node:https";
+import { Readable, type Transform } from "node:stream";
+import { constants as zlib, createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { m } from "@/lib/i18n/translate";
 
 const blocked = new BlockList();
@@ -44,16 +46,17 @@ export async function checkUrl(raw: string): Promise<string | null> {
   return null;
 }
 
-/** Only connects to public addresses, whatever the name says when it is looked up again. */
-const guardedLookup: typeof dnsLookup = ((host: string, opts: object, cb: (e: Error | null, a: string | LookupAddress[], f?: number) => void) => {
+const lookupOnly = (allowed: (address: string) => boolean): typeof dnsLookup => ((host: string, opts: object, cb: (e: Error | null, a: string | LookupAddress[], f?: number) => void) => {
   dnsLookup(host, { ...opts, all: true }, (e, list) => {
     if (e) return cb(e, []);
-    const ok = (list as LookupAddress[]).filter((a) => allowPrivate() || !isPrivateAddress(a.address));
+    const ok = (list as LookupAddress[]).filter((a) => allowed(a.address));
     if (!ok.length) return cb(Object.assign(new Error(m("That address leads to a private network.")), { code: "EPRIVATE" }), []);
     if ((opts as { all?: boolean }).all) cb(null, ok);
     else cb(null, ok[0].address, ok[0].family);
   });
 }) as typeof dnsLookup;
+/** Only connects to public addresses, whatever the name says when it is looked up again. */
+const guardedLookup = lookupOnly((a) => allowPrivate() || !isPrivateAddress(a));
 
 export type PostResult = { status: number | null; body: string; error?: string };
 
@@ -224,5 +227,94 @@ function ask(u: URL, method: "HEAD" | "GET", timeoutMs: number): Promise<{ statu
       resolve({ status: null, code: e.code });
     });
     req.end();
+  });
+}
+
+const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+const isLoopback = (address: string) => address === "::1" || /^127\./.test(address);
+
+export type SafeInit = { method?: string; headers?: Record<string, string>; body?: string; timeoutMs: number };
+
+/**
+ * `fetch` for an address someone typed in, with the guard on every connection, also after a redirect. An address inside
+ * the network rejects with the code EPRIVATE, an answer that takes too long with a TimeoutError. While developing, an
+ * address that names this computer is allowed: a shop to try things on often runs there.
+ */
+export async function safeFetch(url: string | URL, init: SafeInit): Promise<Response> {
+  let at = new URL(url);
+  let { method = "GET", headers = {}, body } = init;
+  const own = process.env.NODE_ENV !== "production" && LOOPBACK.includes(at.hostname);
+  const allowed = (a: string) => allowPrivate() || !isPrivateAddress(a) || (own && isLoopback(a));
+  const until = Date.now() + init.timeoutMs;
+  for (let hop = 0; hop < 10; hop++) {
+    const res = await send(at, { method, headers, body }, allowed, until);
+    const to = [301, 302, 303, 307, 308].includes(res.status) ? res.headers.get("location") : null;
+    if (!to) return res;
+    await res.body?.cancel();
+    const next = new URL(to, at);
+    if (next.protocol !== "https:" && next.protocol !== at.protocol) throw new Error("A redirect away from https.");
+    // The rest is what fetch does: another address does not get the sign-in, and only 307 and 308 repeat a POST.
+    if (next.origin !== at.origin) headers = Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== "authorization"));
+    if (method === "POST" && res.status < 307) {
+      method = "GET";
+      body = undefined;
+      headers = Object.fromEntries(Object.entries(headers).filter(([k]) => k.toLowerCase() !== "content-type"));
+    }
+    at = next;
+  }
+  throw new Error("Too many redirects.");
+}
+
+function send(u: URL, init: { method: string; headers: Record<string, string>; body?: string }, allowed: (address: string) => boolean, until: number): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Not a web address.");
+    // An address written as numbers is never looked up, so it is checked here.
+    const literal = u.hostname.replace(/^\[|\]$/g, "");
+    if (isIP(literal) && !allowed(literal)) throw Object.assign(new Error(m("That address leads to a private network.")), { code: "EPRIVATE" });
+    const req = (u.protocol === "https:" ? https : http).request(
+      u,
+      {
+        method: init.method,
+        // What fetch says about itself: some shops' firewalls refuse a caller that says nothing.
+        headers: { accept: "*/*", "accept-language": "*", "user-agent": "node", "accept-encoding": "gzip, br", ...init.headers, ...(init.body === undefined ? {} : { "content-length": Buffer.byteLength(init.body).toString() }) },
+        lookup: lookupOnly(allowed),
+        // A connection of its own: one opened elsewhere in the app was not checked by this guard.
+        agent: false,
+      },
+      (res) => {
+        const coding = String(res.headers["content-encoding"] ?? "").trim().toLowerCase();
+        const unpack: Transform | null = coding === "gzip" || coding === "x-gzip" ? createGunzip({ finishFlush: zlib.Z_SYNC_FLUSH }) : coding === "br" ? createBrotliDecompress() : coding === "deflate" ? createInflate() : null;
+        const stream: Readable = unpack ? res.pipe(unpack) : res;
+        if (unpack) res.on("error", (e) => unpack.destroy(e));
+        halt = (e) => {
+          stream.destroy(e);
+          res.destroy();
+        };
+        // Nobody may be reading when it fails: the reader is told through the body.
+        stream.on("error", () => {});
+        stream.on("close", () => {
+          clearTimeout(late);
+          res.destroy();
+        });
+        try {
+          const headers = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) if (typeof v === "string") headers.set(k, v);
+          const empty = init.method === "HEAD" || [204, 205, 304].includes(res.statusCode ?? 0);
+          if (empty) stream.destroy();
+          resolve(new Response(empty ? null : (Readable.toWeb(stream) as ReadableStream), { status: res.statusCode, headers }));
+        } catch (e) {
+          stream.destroy();
+          reject(e);
+        }
+      },
+    );
+    let halt = (e: Error) => void req.destroy(e);
+    // One deadline for the whole exchange, reading the answer included.
+    const late = setTimeout(() => halt(new DOMException("The answer took too long.", "TimeoutError")), Math.max(1, until - Date.now()));
+    req.on("error", (e) => {
+      clearTimeout(late);
+      reject(e);
+    });
+    req.end(init.body);
   });
 }

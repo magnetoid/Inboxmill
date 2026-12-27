@@ -16,6 +16,13 @@ export function clockPassed(now: Date, zone: string, at: string, days: number[])
   return today.asUtc >= moment && days.includes(new Date(moment).getUTCDay() || 7);
 }
 
+/** When today began in the zone. */
+export function dayStart(now: Date, zone: string): Date {
+  const today = wall(now, zone);
+  const local = Date.UTC(today.y, today.m - 1, today.d);
+  return new Date(local - offset(new Date(local - offset(new Date(local), zone)), zone));
+}
+
 /** The next moment after `now` when it is `at` ("09:30") in the zone, on one of these days (1 Monday to 7 Sunday). */
 export function nextClock(now: Date, zone: string, at: string, days: number[]): Date {
   const [hour, minute] = at.split(":").map(Number);

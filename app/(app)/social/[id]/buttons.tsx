@@ -26,7 +26,7 @@ function DecisionInner({ id, seenHash, label, blocked }: { id: string; seenHash:
       </div>
       {line}
       {declining && (
-        <Dialog label={t("Decline this post")} title={t("Decline this post")} onClose={() => setDeclining(false)}>
+        <Dialog label={t("Decline this post")} title={t("Decline this post")} onClose={() => setDeclining(false)} unsaved={!!reason.trim()}>
           <label className="block text-[13px] font-medium">
             {t("Reason")}
             <textarea rows={3} maxLength={500} className="mt-1 w-full rounded-lg border border-line bg-surface px-3 py-2 text-[13px]" value={reason} onChange={(e) => setReason(e.target.value)} />

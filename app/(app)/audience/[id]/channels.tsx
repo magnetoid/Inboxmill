@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Dialog, field, primary, quiet } from "../../forms/forms-client";
 import { saveChannels } from "../actions";
 import { useFormat, useT } from "@/components/i18n";
+import { boxesFor } from "./number-boxes";
 
 type View = { id: string; phone: string | null; sms: string | null; whatsapp: string | null; browsers: number };
 
@@ -17,6 +18,8 @@ export function ContactChannels({ contact }: { contact: View }) {
   const [phone, setPhone] = useState(contact.phone ?? "");
   const [sms, setSms] = useState(!!contact.sms);
   const [whatsapp, setWhatsapp] = useState(!!contact.whatsapp);
+  /** What the boxes said before anyone touched them. */
+  const [seen, setSeen] = useState({ sms: !!contact.sms, whatsapp: !!contact.whatsapp });
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const line = (label: string, at: string | null) => (
@@ -25,6 +28,24 @@ export function ContactChannels({ contact }: { contact: View }) {
       <dd className="font-medium">{at ? t("Agreed {day}", { day: f.date(at) }) : t("Not agreed")}</dd>
     </div>
   );
+  // What is known now: a STOP may have come in since this page was first shown.
+  const show = () => {
+    const now = { sms: !!contact.sms, whatsapp: !!contact.whatsapp };
+    setPhone(contact.phone ?? "");
+    setSms(now.sms);
+    setWhatsapp(now.whatsapp);
+    setSeen(now);
+    setError(null);
+    setOpen(true);
+  };
+  const typed = (number: string) => {
+    const boxes = boxesFor(contact, phone, number);
+    setPhone(number);
+    if (!boxes) return;
+    setSms(boxes.sms);
+    setWhatsapp(boxes.whatsapp);
+    setSeen(boxes);
+  };
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-3 px-5 pb-4 pt-2">
@@ -40,7 +61,7 @@ export function ContactChannels({ contact }: { contact: View }) {
             <dd className="font-medium">{contact.browsers ? t("{n, plural, one {1 browser agreed} other {{count} browsers agreed}}", { n: contact.browsers, count: String(contact.browsers) }) : t("No browser agreed")}</dd>
           </div>
         </dl>
-        <button type="button" className={quiet} onClick={() => setOpen(true)}>
+        <button type="button" className={quiet} onClick={show}>
           {t("Change")}
         </button>
       </div>
@@ -51,7 +72,7 @@ export function ContactChannels({ contact }: { contact: View }) {
             onSubmit={(e) => {
               e.preventDefault();
               start(async () => {
-                const r = await saveChannels({ id: contact.id, phone, sms, whatsapp });
+                const r = await saveChannels({ id: contact.id, phone, sms, whatsapp, seen });
                 if (r && "error" in r) return setError(t(r.error));
                 router.refresh();
                 setOpen(false);
@@ -60,7 +81,7 @@ export function ContactChannels({ contact }: { contact: View }) {
           >
             <label className="block text-[13px] font-medium">
               {t("Phone number, with country code")}
-              <input className={`${field} num mt-1`} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+353 86 123 4567" inputMode="tel" />
+              <input className={`${field} num mt-1`} value={phone} onChange={(e) => typed(e.target.value)} placeholder="+353 86 123 4567" inputMode="tel" />
             </label>
             <label className="flex items-start gap-2 text-[13px]">
               <input type="checkbox" className="mt-0.5" checked={sms} onChange={(e) => setSms(e.target.checked)} />

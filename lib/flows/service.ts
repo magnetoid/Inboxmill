@@ -1,6 +1,6 @@
 import { asksForReview } from "@/lib/email/order";
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { campaigns, flowRuns, flows, sends } from "@/db/schema";
@@ -20,6 +20,8 @@ import { ensureCoupon } from "@/lib/campaigns/coupons";
 import { HOLDOUT_INVALID, isHoldout } from "@/lib/campaigns/holdout";
 import { formatFor } from "@/lib/format";
 import { getT } from "@/lib/i18n/server";
+import { quietZone } from "@/lib/channels/settings";
+import { clockPassed, dayStart, nextClock } from "./clock";
 import { m } from "@/lib/i18n/translate";
 
 export type { FlowStatus, Step, Trigger } from "./types";
@@ -265,10 +267,56 @@ export async function setFlowStatus(id: string, status: "live" | "paused"): Prom
       if (!made.ok) return { ok: false, error: t("{where}: {error}", { where: e.where, error: t(made.error) }) };
     }
   }
+  // Before its emails open: those that are queued already go out the moment they do.
+  if (f.status === "paused") await waitAgain(f);
   for (const cid of emailIds) await openFlowEmail(cid);
   // Turning it on is the owner saying they have read it, so the "an agent changed this" mark goes.
   await db.update(flows).set({ status: "live", agentNote: null }).where(eq(flows.id, id));
   return { ok: true };
+}
+
+const LATE_MINUTES = 15;
+/**
+ * A step waits for a time of day, and that time passed while the flow was paused: they wait for the next one, or an email for nine in the
+ * morning would go out the moment the owner is back, at night too. Done here and not by the worker, which cannot tell a pause from a long
+ * queue: with thousands of people at nine it is still busy at half past, and those must not wait another day.
+ * The same holds for emails that such a step had just queued when the owner pressed Pause.
+ */
+async function waitAgain(f: Flow): Promise<void> {
+  const now = new Date();
+  const zone = await quietZone();
+  const emails = emailsByClock(f.steps);
+  for (const s of allSteps(f.steps)) {
+    if (s.type !== "clock") continue;
+    // A date is about its day: whoever should have heard this morning still hears today, as people do who come in late.
+    const onTheDay = f.trigger.type === "date" && s.id === f.steps[0].id && clockPassed(now, zone, s.at, s.days);
+    const missed = new Date(Math.min(now.getTime() - LATE_MINUTES * 60_000, onTheDay ? dayStart(now, zone).getTime() : Infinity));
+    const next = nextClock(now, zone, s.at, s.days);
+    await db.update(flowRuns).set({ nextAt: next }).where(and(eq(flowRuns.flowId, f.id), eq(flowRuns.status, "waiting"), eq(flowRuns.waitingAt, s.id), lt(flowRuns.nextAt, missed)));
+    const queued = emails.get(s.id) ?? [];
+    if (queued.length) await db.update(sends).set({ nextAttemptAt: next }).where(and(inArray(sends.campaignId, queued), eq(sends.status, "queued"), lt(sends.createdAt, missed)));
+  }
+}
+
+/** The emails that go out at the time of day a step waits for: those after it, up to the next wait. By the id of that step. */
+function emailsByClock(steps: Step[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  /** Returns the time of day that still holds after these steps, or null. */
+  const walk = (list: Step[], clock: string | null): string | null => {
+    for (const s of list) {
+      if (s.type === "clock") clock = s.id;
+      else if (s.type === "wait" || s.type === "until") clock = null;
+      else if (s.type === "email" && clock) out.set(clock, [...(out.get(clock) ?? []), s.campaignId]);
+      else if (s.type === "split") {
+        const [yes, no] = [walk(s.yes, clock), walk(s.no, clock)];
+        // Whoever waited in one of the branches comes out at another time.
+        clock = yes === no ? yes : null;
+      }
+    }
+    return clock;
+  };
+  walk(steps, null);
+  return out;
 }
 
 /** Removes the flow, everyone's place in it, and its emails with their reports. */
@@ -276,16 +324,24 @@ export async function deleteFlow(id: string): Promise<void> {
   if (isId(id)) await db.delete(flows).where(eq(flows.id, id));
 }
 
-export type FlowRow = Flow & { entered: number; /** Held back to compare with; not in the other numbers. */ held: number; waiting: number; done: number; left: number; /** Emails of a live flow that are paused: people go past them without getting them. */ stopped: number };
+export type FlowCounts = { entered: number; /** Held back to compare with; not in the other numbers. */ held: number; waiting: number; done: number; left: number };
+const NOBODY: FlowCounts = { entered: 0, held: 0, waiting: 0, done: 0, left: 0 };
+/** People by flow: of every flow, or of one. One flow is read by its index; for all of them the whole table is as quick, because who was held back is not in the index. */
+async function countRuns(id?: string): Promise<Map<string, FlowCounts>> {
+  const { rows } = await db.execute<FlowCounts & { flow_id: string }>(
+    sql`select flow_id, count(*) filter (where not held_out and status <> 'skipped')::int as entered, count(*) filter (where held_out)::int as held, count(*) filter (where status = 'waiting')::int as waiting, count(*) filter (where status = 'done')::int as done, count(*) filter (where status = 'left' and not held_out)::int as left from flow_runs ${id ? sql`where flow_id = ${id}` : sql``} group by flow_id`,
+  );
+  return new Map(rows.map(({ flow_id, ...n }) => [flow_id, n]));
+}
+export const flowCounts = async (id: string): Promise<FlowCounts> => (isId(id) && (await countRuns(id)).get(id)) || NOBODY;
+
+export type FlowRow = Flow & FlowCounts & { /** Emails of a live flow that are paused: people go past them without getting them. */ stopped: number };
 export async function listFlows(): Promise<FlowRow[]> {
   const rows = (await db.select().from(flows).orderBy(flows.createdAt)).map(toFlow);
-  const counts = await db.execute<{ flow_id: string; entered: number; held: number; waiting: number; done: number; left: number }>(
-    sql`select flow_id, count(*) filter (where not held_out and status <> 'skipped')::int as entered, count(*) filter (where held_out)::int as held, count(*) filter (where status = 'waiting')::int as waiting, count(*) filter (where status = 'done')::int as done, count(*) filter (where status = 'left' and not held_out)::int as left from flow_runs group by flow_id`,
-  );
+  const by = await countRuns();
   const paused = await db.execute<{ flow_id: string; n: number }>(sql`select c.flow_id, count(*)::int as n from campaigns c join flows f on f.id = c.flow_id where f.status = 'live' and c.status = 'paused' group by 1`);
   const stopped = new Map(paused.rows.map((r) => [r.flow_id, r.n]));
-  const by = new Map(counts.rows.map((c) => [c.flow_id, c]));
-  return rows.map((f) => ({ ...f, held: by.get(f.id)?.held ?? 0, entered: by.get(f.id)?.entered ?? 0, waiting: by.get(f.id)?.waiting ?? 0, done: by.get(f.id)?.done ?? 0, left: by.get(f.id)?.left ?? 0, stopped: stopped.get(f.id) ?? 0 }));
+  return rows.map((f) => ({ ...f, ...(by.get(f.id) ?? NOBODY), stopped: stopped.get(f.id) ?? 0 }));
 }
 
 export type StepStat = {

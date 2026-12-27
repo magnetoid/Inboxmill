@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { Code2, Copy, Plus, X } from "lucide-react";
 import { field, primary, quiet } from "./styles";
 import { addSiteAction, createFormAction, removeSiteAction } from "./actions";
+import { useConfirm } from "@/components/confirm";
 import { useFormat, useT } from "@/components/i18n";
+import { watchFields, type Field } from "@/components/watch-fields";
 import { m } from "@/lib/i18n/translate";
 import { KIND_LABEL } from "@/lib/site/form-content";
 import { FORM_DESIGNS, type FormDesign } from "@/lib/site/form-designs";
@@ -38,20 +40,60 @@ function DialogTitle({ children }: { children: string }) {
   return <h2 ref={title} className="font-display text-xl font-semibold">{children}</h2>;
 }
 
-export function Dialog({ label, title, onClose, wide, width = wide ? "max-w-2xl" : "max-w-lg", children }: { label: string; title: string; onClose: () => void; wide?: boolean; /** For the few that are neither. */ width?: "max-w-md" | "max-w-3xl" | "max-w-2xl" | "max-w-lg"; children: React.ReactNode }) {
+type DialogProps = {
+  label: string;
+  title: string;
+  onClose: () => void;
+  wide?: boolean;
+  /** For the few that are neither. */
+  width?: "max-w-md" | "max-w-3xl" | "max-w-2xl" | "max-w-lg";
+  /** Whether closing would lose something. Left out, the dialog looks at the fields of the forms in it. */
+  unsaved?: boolean;
+  /** Changes with each save that leaves the dialog open: what is in the fields is safe then. */
+  saved?: unknown;
+  children: React.ReactNode;
+};
+
+/** A click beside it or Escape asks before typed text is lost. Its own buttons call `onClose` and close at once. */
+export function Dialog({ label, title, onClose, wide, width = wide ? "max-w-2xl" : "max-w-lg", unsaved, saved, children }: DialogProps) {
   const t = useT();
+  const ask = useConfirm();
+  const box = useRef<HTMLDialogElement>(null);
+  const [fields] = useState(watchFields);
+  const pressedBeside = useRef(false);
+  const stay = useRef(false);
+  useLayoutEffect(() => {
+    fields.start(box.current!.querySelectorAll<Field>("input, textarea, select"));
+  }, [fields, saved]);
+  const loses = () => unsaved ?? fields.changed();
+  const leave = async () => {
+    if (!loses() || (await ask(t("Close without saving? What you changed here will be lost."), t("Close without saving")))) onClose();
+  };
   return (
     <dialog
+      ref={box}
       // Written out for the email builder, which looks for it before it answers a key.
       role="dialog"
       aria-label={label}
       onCancel={(e) => {
         // Leaving the file chooser of a field in here is a "cancel" too, and not one for the dialog.
         if (e.target !== e.currentTarget) return;
+        // Pressed again with nothing done in between, Escape closes it whatever we say here. Then it is opened again to ask.
+        if (!e.cancelable && loses()) return void (stay.current = true);
         e.preventDefault();
-        onClose();
+        void leave();
       }}
-      onClick={onClose}
+      onClose={(e) => {
+        if (!stay.current) return;
+        stay.current = false;
+        e.currentTarget.showModal();
+        void leave();
+      }}
+      onFocus={(e) => "value" in e.target && fields.seen(e.target as unknown as Field)}
+      onInput={(e) => fields.typed(e.target as Field)}
+      // Selecting text and letting go beside the box is not a click beside it.
+      onMouseDown={(e) => (pressedBeside.current = e.target === e.currentTarget)}
+      onClick={(e) => pressedBeside.current && e.target === e.currentTarget && void leave()}
       className="fade-in h-full max-h-none w-full max-w-none place-items-center overflow-y-auto bg-transparent p-4 text-ink backdrop:bg-ink/40 open:grid"
     >
       <div onClick={(e) => e.stopPropagation()} className={`w-full ${width} pop-in space-y-4 rounded-2xl bg-surface p-6 shadow-xl`}>

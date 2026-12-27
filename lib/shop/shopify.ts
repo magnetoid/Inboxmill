@@ -4,7 +4,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { normalizeEmail } from "@/lib/contacts/service";
 import type { OrderItem } from "@/db/schema";
-import { categoriesOf, cents, idOf, left, nameOf, placeOf, quantity, secondBefore, CodeTaken, ShopError, shopFetch, text, TOO_SLOW, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
+import { askShop, categoriesOf, cents, idOf, left, nameOf, placeOf, quantity, secondBefore, CodeTaken, ShopError, shopFetch, text, trackingOf, webAddress, webUrl, when, type ShopConnector, type ShopKeys, type ShopOrder, type OrderStage, type ShopProduct } from "./types";
 import { m } from "@/lib/i18n/translate";
 
 const VERSION = () => process.env.SHOPIFY_API_VERSION || "2026-10";
@@ -29,19 +29,12 @@ async function token(k: ShopKeys, fresh = false): Promise<string> {
   const id = `${k.url}|${k.key}|${createHmac("sha256", "inboxmill-token-cache").update(k.secret).digest("base64url")}`;
   const have = tokens.get(id);
   if (have && !fresh && have.until > Date.now()) return have.token;
-  let res: Response;
-  try {
-    res = await fetch(`${k.url}/admin/oauth/access_token`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-      body: new URLSearchParams({ grant_type: "client_credentials", client_id: k.key, client_secret: k.secret }),
-      signal: AbortSignal.timeout(30_000),
-      cache: "no-store",
-    });
-  } catch (e) {
-    if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
-    throw new ShopError(m("Could not reach the shop. Check the address."));
-  }
+  const res = await askShop(`${k.url}/admin/oauth/access_token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams({ grant_type: "client_credentials", client_id: k.key, client_secret: k.secret }).toString(),
+    timeoutMs: 30_000,
+  });
   if (res.status === 404) throw new ShopError(NOT_SHOPIFY);
   if (res.status >= 400 && res.status < 500) throw new ShopError(REFUSED);
   if (!res.ok) throw new ShopError(`The shop answered with an error (${res.status}).`);

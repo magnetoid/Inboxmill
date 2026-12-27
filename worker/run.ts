@@ -2,7 +2,7 @@ import { bossFor, JOBS, stopBoss } from "@/lib/queue";
 import { currentWorkspace, defaultWorkspace, runInWorkspace, type Workspace } from "@/lib/workspace/context";
 import { checkPendingDomains, freshWorkspace, readyWorkspaces } from "@/lib/workspace/service";
 import { recheckDue } from "@/lib/domains/service";
-import { runImport } from "@/lib/contacts/import";
+import { pruneImports, runImport } from "@/lib/contacts/import";
 import { makePostDrafts } from "@/lib/email/new-posts";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
 import { setStopping } from "@/lib/stopping";
@@ -176,6 +176,7 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
     await pruneWebhookEvents();
     await pruneDeliveries();
     await pruneCustomEvents();
+    await pruneImports().catch((e) => console.error("[import] deleting files of failed imports failed", e instanceof Error ? e.message : e));
     await pruneAutoOpens().catch((e) => console.error("[events] clearing automatic opens failed", e instanceof Error ? e.message : e));
     await enterWinback();
     await computeProductPairs().catch((e) => console.error("[products] counting what is bought together failed", e instanceof Error ? e.message : e));

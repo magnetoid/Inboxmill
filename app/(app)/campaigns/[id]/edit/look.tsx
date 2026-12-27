@@ -15,7 +15,7 @@ import { useT } from "@/components/i18n";
 import { putIn, SOURCES } from "./blank";
 import { Chipped } from "./chipped";
 import { usePageForms } from "./page-context";
-import { RichText, textToHtml } from "./rich-text";
+import { justMoved, RichText, textToHtml } from "./rich-text";
 
 export type Track = (insert: (tag: string) => void) => void;
 export type TrackBlock = (id: string, add: (b: Block, tag: string) => Block) => void;
@@ -31,7 +31,7 @@ export const frameOf = (b: Block, theme: Theme): React.CSSProperties => {
 
 /** Ready to write in, with the cursor after the last word. */
 const atEnd = (el: HTMLInputElement | null) => {
-  if (!el) return;
+  if (!el || justMoved()) return;
   el.focus({ preventScroll: true });
   el.setSelectionRange(el.value.length, el.value.length);
 };
@@ -122,7 +122,7 @@ export function Look({ b, t: theme, width, editing = false, still = false, onCha
         const bare = !html.replace(/<[^>]+>/g, "").trim();
         return (
           <div style={{ color, fontSize: 16, lineHeight: "26px", textAlign: b.style?.align, "--rich-link": theme.accent } as React.CSSProperties}>
-            {editing ? <RichText html={html} onChange={(h, words) => onChange({ ...b, text: words.slice(0, 20_000), html: h })} onActive={track} floating={!small} /> : bare ? <p className="opacity-40">{t("Text")}</p> : <RichText.View html={html} />}
+            {editing ? <RichText html={html} onChange={(h, words) => onChange({ ...b, text: words.slice(0, 20_000), html: h })} onActive={track} /> : bare ? <p className="opacity-40">{t("Text")}</p> : <RichText.View html={html} />}
           </div>
         );
       }

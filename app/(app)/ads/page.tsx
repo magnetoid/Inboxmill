@@ -58,7 +58,7 @@ export default async function AdAudiences() {
           <p className="text-[13.5px]">
             {t.rich("Connect Meta ads or Google Ads in <a>Settings</a> first. You use your own ad account; Inboxmill sends only hashed emails.", {
               a: (c) => (
-                <Link href="/settings" className="underline">
+                <Link href="/settings#connections" className="underline">
                   {c}
                 </Link>
               ),

@@ -15,7 +15,7 @@ import { listStats, overviewStats } from "@/lib/campaigns/stats";
 import { audienceChange, comingUp, firstSteps, homeSales, homeState, sendingHealth, stoppedFlows, suggestions, topFlows } from "@/lib/home";
 import { money } from "@/lib/money";
 import { tracking } from "@/lib/tracking";
-import { NewCampaignButton } from "./campaigns/list-client";
+import { NewCampaign } from "@/components/new-campaign";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { titled } from "@/lib/page-title";
@@ -118,7 +118,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
         actions={
           <>
             {figures && <Period days={days} ranges={RANGES} />}
-            <NewCampaignButton />
+            <NewCampaign />
           </>
         }
       />
@@ -148,7 +148,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   async function Steps() {
     const ready = await firstSteps();
     const steps = [
-      { done: ready.provider, title: t("Connect a mail provider"), body: t("SMTP or Amazon SES. Nothing is sent until you do."), href: "/settings", action: t("Open Settings") },
+      { done: ready.provider, title: t("Connect a mail provider"), body: t("The service that delivers your emails, such as Postmark, Resend, Mailgun, SendGrid, Amazon SES or any SMTP server. Nothing is sent until you connect one."), href: "/settings#mail", action: t("Open Settings") },
       { done: ready.address, title: t("Add your business name and postal address"), body: t("They go under every email. Emails are not sent without them."), href: "/settings#brand", action: t("Open Brand settings") },
       { done: ready.contacts, title: t("Import contacts"), body: t("Upload a CSV file of people who agreed to hear from you."), href: "/audience/import", action: t("Import a CSV") },
       { done: false, title: t("Send a campaign"), body: t("Write it, send yourself a test, then send it to everyone or to a saved filter."), href: "/campaigns", action: t("Go to Campaigns") },
@@ -233,7 +233,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
             {t("The arrows compare with the {days} days before.", { days })}{" "}
             {s.shop
               ? t("An order counts for Inboxmill when it was paid for within {days, plural, one {# day} other {# days}} after a click in one of your emails. Days are in UTC.", { days: clickDays })
-              : t.rich("Selling online? Connect your shop in <a>Settings</a> to see what your emails and flows sell.", { a: (c) => <Link href="/settings" className="font-semibold text-ink underline">{c}</Link> })}
+              : t.rich("Selling online? Connect your shop in <a>Settings</a> to see what your emails and flows sell.", { a: (c) => <Link href="/settings#shop" className="font-semibold text-ink underline">{c}</Link> })}
           </p>
         </div>
 

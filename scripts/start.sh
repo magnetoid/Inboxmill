@@ -1,8 +1,9 @@
 #!/bin/sh
-# Starts the web app: brings the database up to date first.
+# Starts the web app: checks the settings and brings the database up to date first.
 # With WORKER_IN_APP=1 the worker (imports, sending, flows) runs in the same container,
 # for hosts that run one container per app. Docker Compose runs the worker on its own instead.
 set -e
+./node_modules/.bin/tsx scripts/check-env.ts
 ./node_modules/.bin/tsx db/migrate.ts
 [ "$WORKER_IN_APP" = "1" ] || exec node .next/standalone/server.js
 

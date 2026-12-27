@@ -55,11 +55,11 @@ export default async function Calendar({ searchParams }: { searchParams: Promise
               <div key={d} className="border-b border-line px-2 py-2 text-xs font-medium text-muted">{f.dateWith(new Date(`${d}T00:00:00Z`), { weekday: "short", timeZone: "UTC" })}</div>
             ))}
             {days.map((d) => (
-              <div key={d} className={`group min-h-[112px] border-b border-r border-line p-1.5 ${d.startsWith(current) ? "" : "bg-mist/40"}`}>
+              <div key={d} className={`min-h-[112px] border-b border-r border-line p-1.5 ${d.startsWith(current) ? "" : "bg-mist/40"}`}>
                 <div className="flex items-center justify-between">
                   <span className={`num grid h-6 min-w-6 place-items-center rounded-full px-1 text-xs ${d === today ? "bg-blue font-semibold text-white" : "text-muted"}`}>{Number(d.slice(8))}</span>
                   {d >= today && (
-                    <Link href={`/social/compose?day=${d}`} aria-label={t("New post on {day}", { day: d })} className="grid h-6 w-6 place-items-center rounded text-muted opacity-0 hover:bg-mist focus:opacity-100 group-hover:opacity-100"><Plus size={14} /></Link>
+                    <Link href={`/social/compose?day=${d}`} aria-label={t("New post on {day}", { day: d })} className="grid h-8 w-8 place-items-center rounded text-muted hover:bg-mist hover:text-ink"><Plus size={14} /></Link>
                   )}
                 </div>
                 <ul className="mt-1 space-y-1">

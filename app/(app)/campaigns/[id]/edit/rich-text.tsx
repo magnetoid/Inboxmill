@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { NodeSelection } from "@tiptap/pm/state";
@@ -21,11 +21,23 @@ export const textToHtml = (text: string) =>
     .map((p) => `<p>${esc(p).replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2">$1</a>').replace(/\n/g, "<br>")}</p>`)
     .join("");
 
-/** The last click on a block: a text opens with the cursor there. */
+/** The last click on a block, `y` from the block's top: a text opens with the cursor there. */
 export const clicked = { x: 0, y: 0, at: 0 };
+/** When a block was last moved by a button or a key. In another column it is drawn anew, and must not take the focus from there. */
+export const moved = { at: 0 };
+export const justMoved = () => moved.at > clicked.at && Date.now() - moved.at < 1000;
+
+/** Whether the two rows of buttons fit beside each other above a block. All in pixels on the screen. */
+export const fitBeside = (block: number, tools: number, formatting: number) => tools + formatting + 8 <= block;
+
+/** On a narrow screen a bar lies over the bottom of the page (see canvas.tsx): the line being written stays above it. */
+const underBar = () => {
+  if (typeof window === "undefined" || window.matchMedia("(min-width: 64rem)").matches) return {};
+  return { scrollThreshold: { top: 0, right: 0, bottom: 76, left: 0 }, scrollMargin: { top: 5, right: 5, bottom: 84, left: 5 } };
+};
 
 /** Writing in place. Reports its cursor through `onActive`, so a personal field can be put there. */
-export function RichText({ html, onChange, onActive, floating = false }: { /** The buttons lie above the text, not in it. There must be room beside them. */ floating?: boolean; html: string; onChange: (html: string, words: string) => void; onActive: (insert: (tag: string) => void) => void }) {
+export function RichText({ html, onChange, onActive }: { html: string; onChange: (html: string, words: string) => void; onActive: (insert: (tag: string) => void) => void }) {
   const t = useT();
   const change = useRef(onChange);
   change.current = onChange;
@@ -33,16 +45,35 @@ export function RichText({ html, onChange, onActive, floating = false }: { /** T
     immediatelyRender: false,
     extensions: [StarterKit.configure({ heading: false, blockquote: false, code: false, codeBlock: false, horizontalRule: false, link: { openOnClick: false, protocols: ["http", "https", "mailto", "tel"] } }), FieldNode.configure({ name: (tag) => fieldName(t, tag) })],
     content: withChips(html),
-    editorProps: { attributes: { "aria-label": t("Text"), role: "textbox", "aria-multiline": "true", class: "outline-none min-h-[1.6em]" } },
+    editorProps: { attributes: { "aria-label": t("Text"), role: "textbox", "aria-multiline": "true", class: "outline-none min-h-[1.6em]" }, ...underBar() },
     onUpdate: ({ editor: e }) => change.current(withoutChips(e.getHTML()), e.getText({ blockSeparator: "\n\n" })),
     onFocus: ({ editor: e }) => onActive((tag) => e.isDestroyed || e.chain().focus().insertContent(partsOf(tag) ? { type: "field", attrs: { tag } } : { type: "text", text: tag }).run()),
   });
+  // The formatting buttons lie above the text where there is room beside the block's own buttons, and else in it. A phone has less room than the email is wide.
+  const bar = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [floating, setFloating] = useState(false);
+  useLayoutEffect(() => {
+    const own = bar.current;
+    const block = own?.closest<HTMLElement>("[data-block-id]");
+    if (!own || !block) return;
+    const measure = () => setFloating(fitBeside(block.clientWidth, block.querySelector<HTMLElement>("[data-tools]")?.offsetWidth ?? 0, own.offsetWidth));
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(block);
+    sizes.observe(own);
+    return () => sizes.disconnect();
+  }, [editor]);
   // Ready to write in at once, where the click was.
   useEffect(() => {
     if (!editor) return;
     const frame = requestAnimationFrame(() => {
-      if (editor.isDestroyed || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "")) return;
-      const at = floating && Date.now() - clicked.at < 1000 ? editor.view.posAtCoords({ left: clicked.x, top: clicked.y })?.pos : undefined;
+      if (editor.isDestroyed || justMoved() || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? "")) return;
+      const text = editor.view.dom.getBoundingClientRect().top;
+      const block = editor.view.dom.closest("[data-block-id]")?.getBoundingClientRect().top ?? text;
+      // Buttons that stand in the text have pushed it down since the click.
+      const pushed = text - (box.current?.getBoundingClientRect().top ?? text);
+      const at = Date.now() - clicked.at < 1000 ? editor.view.posAtCoords({ left: clicked.x, top: block + clicked.y + pushed })?.pos : undefined;
       editor.commands.focus(at ?? "end", { scrollIntoView: false });
     });
     return () => cancelAnimationFrame(frame);
@@ -88,8 +119,8 @@ export function RichText({ html, onChange, onActive, floating = false }: { /** T
     });
   };
   return (
-    <div>
-      <div role="toolbar" aria-label={t("Text formatting")} className={`${floating ? "absolute -top-9 left-0 z-10" : "mb-2"} inline-flex rounded-lg border border-line bg-white p-0.5 shadow-sm`}>
+    <div ref={box}>
+      <div ref={bar} role="toolbar" aria-label={t("Text formatting")} className={`email-tools ${floating ? "email-tools-above absolute -top-9 left-0 z-10" : "email-tools-within mb-2 mt-2 max-w-full flex-wrap"} inline-flex rounded-lg border border-line bg-white p-0.5 shadow-sm`}>
         {tools.map(([label, Icon, active, run]) => (
           <button key={label} type="button" aria-label={t(label)} aria-pressed={!!active} onMouseDown={(e) => e.preventDefault()} onClick={run} className={`grid h-7 w-7 place-items-center rounded-md ${active ? "bg-blue-soft text-blue" : "text-ink hover:bg-mist"}`}>
             <Icon size={14} />

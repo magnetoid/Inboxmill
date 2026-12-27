@@ -89,7 +89,7 @@ This starts the web app, the worker that does imports and sending, Postgres, and
 - Put Inboxmill behind HTTPS and set `APP_URL` to that public address. Links in your emails point there. A reverse proxy on the same server passes requests to `127.0.0.1:3000`; one that runs in Docker joins the app's network and uses `app:3000`.
 - Leave `APP_BIND` out of `.env` once the proxy works. Otherwise people can go around it to port 3000, without HTTPS.
 - Keep `APP_SECRET` safe and unchanged. It encrypts your provider keys and signs every link.
-- Back up the `postgres-data` volume, and the `media-data` volume that holds uploaded pictures and videos.
+- Make backups, and keep them on another computer. → [Back up, restore, upgrade](#back-up-restore-upgrade)
 - Add your [sending domain](docs/mail-providers.md#sending-domains) and fix what the check reports.
 
 </details>
@@ -101,7 +101,56 @@ This starts the web app, the worker that does imports and sending, Postgres, and
 
 Build the `Dockerfile`, give the app a Postgres 16 database, and set four values: `DATABASE_URL`, `APP_URL`, `APP_SECRET`, and `WORKER_IN_APP=1`, which runs the worker inside the web app's container. The app listens on port 3000. Give `/data` permanent storage, or uploaded media is lost at the next deploy.
 
+The image checks its own health at `/api/health`: 200 when the app and its database answer, 503 when they do not. If your host asks for a health check address, use that one.
+
 </details>
+
+<details>
+<summary><b>Many workspaces, and your own Postgres</b></summary>
+
+<br />
+
+Every workspace is a Postgres database with its own connections. When busy, one uses up to 14, and the main workspace up to 40; idle ones use far fewer. Compose starts Postgres with room for 300, enough for about 18 busy workspaces. With a Postgres of your own, raise `max_connections` as you add workspaces: the usual 100 is enough for about 4 busy ones.
+
+</details>
+
+## Back up, restore, upgrade
+
+Three things make a full backup: the databases, the uploaded media, and `.env`. Run these in the `Inboxmill` folder:
+
+```bash
+mkdir -p ../inboxmill-backup
+docker compose exec -T postgres pg_dumpall -U inboxmill --clean --if-exists | gzip > ../inboxmill-backup/db.sql.gz
+docker compose exec -T app tar -C /data -czf - . > ../inboxmill-backup/media.tar.gz
+cp .env ../inboxmill-backup/env
+gunzip -c ../inboxmill-backup/db.sql.gz | tail -n 5     # must say "database cluster dump complete"
+```
+
+Each workspace is a database of its own, and `pg_dumpall` takes them all; `pg_dump` takes only one. Without the `APP_SECRET` in `.env`, saved provider keys cannot be read and links in sent emails stop working. The folder holds your contacts and your secrets, so copy it somewhere safe, on another computer.
+
+**Restore.** On a new server, get the code as in [Quick start](#quick-start), but copy your saved `env` file to `.env` instead of making a new one. On a server that already runs Inboxmill, the databases in the backup replace the ones there now.
+
+```bash
+docker compose build
+docker compose stop app worker
+docker compose up -d --wait postgres
+gunzip -c ../inboxmill-backup/db.sql.gz | docker compose exec -T postgres psql -q -U inboxmill -d postgres
+docker compose run --rm -T --no-deps app tar -C /data -xzf - < ../inboxmill-backup/media.tar.gz
+docker compose up -d app
+```
+
+Two errors are normal: "current user cannot be dropped" and "role "inboxmill" already exists". Now open the app before you start the worker. It knows only what the backup knows: a campaign or flow email that went out after the backup looks unsent, and would go out again. Pause or cancel those, then start the worker with `docker compose up -d`.
+
+**Upgrade.** Make a backup first, then:
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+The app brings the databases up to date when it starts, and the worker waits for it. `docker compose ps` shows the app as healthy when it is done. There is no way back to an older version except restoring the backup.
+
+With one container instead of Compose, back up your Postgres server with `pg_dumpall`, the `/data` storage and the four values, then deploy again.
 
 ## Your first hour
 

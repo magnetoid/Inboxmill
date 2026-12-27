@@ -20,7 +20,7 @@ import { campaignWords } from "@/lib/campaigns/approval";
 import { fingerprint } from "@/lib/approvals";
 import { idArg, tool, ToolError } from "./tool";
 import { campaignOut, contactOut, filterArg, mustGetCampaign, namedFilter, withNames } from "./tools-read";
-import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+import { normalizePhone, setChannelConsent, setPhone, stoppedChannels, TEXTS_STOPPED, type TextChannel } from "@/lib/channels/consent";
 import { countLimited, sendingRules } from "@/lib/campaigns/timing";
 import { noteAgentChange } from "@/lib/flows/service";
 
@@ -139,20 +139,29 @@ async function mustGetContact(id: string) {
 
 const channelArgs = {
   phone: z.string().trim().max(40).optional().describe("With country code, for example +353861234567. An empty text removes the number."),
-  sms_consent: z.boolean().optional().describe("true only if this person agreed to get SMS on this number. false takes it back."),
-  whatsapp_consent: z.boolean().optional().describe("true only if this person agreed to get WhatsApp messages on this number. false takes it back."),
+  sms_consent: z.boolean().optional().describe("true only if this person agreed to get SMS on this number. false takes it back, and an agent cannot undo that."),
+  whatsapp_consent: z.boolean().optional().describe("true only if this person agreed to get WhatsApp messages on this number. false takes it back, and an agent cannot undo that."),
 };
 type ChannelArgs = { phone?: string; sms_consent?: boolean; whatsapp_consent?: boolean };
-/** Refuses before anything is written: a number that is not one, or consent with no number to hold it. */
-function checkChannels(a: ChannelArgs, currentPhone: string | null) {
+const tookBack = (channel: TextChannel) => `This person took their agreement to ${channel === "sms" ? "SMS" : "WhatsApp messages"} back on this number, for example by replying STOP. An agent cannot turn it on again. The person can agree again on a signup form, or the owner can tick the box on the contact's page.`;
+/** Refuses before anything is written: a number that is not one, consent with no number to hold it, or for a number that said STOP. */
+async function checkChannels(a: ChannelArgs, currentPhone: string | null) {
   if (a.phone !== undefined && a.phone !== "" && !normalizePhone(a.phone)) throw new ToolError("Give the phone number with its country code, for example +353861234567.");
   const willHavePhone = a.phone !== undefined ? a.phone !== "" : !!currentPhone;
-  if ((a.sms_consent === true || a.whatsapp_consent === true) && !willHavePhone) throw new ToolError("Consent for SMS or WhatsApp needs a phone number. Add phone as well.");
+  if (a.sms_consent !== true && a.whatsapp_consent !== true) return;
+  if (!willHavePhone) throw new ToolError("Consent for SMS or WhatsApp needs a phone number. Add phone as well.");
+  const stopped = await stoppedChannels(a.phone || currentPhone!);
+  if (a.sms_consent && stopped.includes("sms")) throw new ToolError(tookBack("sms"));
+  if (a.whatsapp_consent && stopped.includes("whatsapp")) throw new ToolError(tookBack("whatsapp"));
 }
 async function applyChannels(contactId: string, a: ChannelArgs) {
   if (a.phone !== undefined) await setPhone(contactId, a.phone);
-  if (a.sms_consent !== undefined) await setChannelConsent(contactId, "sms", a.sms_consent);
-  if (a.whatsapp_consent !== undefined) await setChannelConsent(contactId, "whatsapp", a.whatsapp_consent);
+  for (const [channel, agreed] of [["sms", a.sms_consent], ["whatsapp", a.whatsapp_consent]] as const) {
+    if (agreed === undefined) continue;
+    // keepStop: a STOP that arrived since the check above still counts.
+    const r = await setChannelConsent(contactId, channel, agreed, { keepStop: true });
+    if (!r.ok) throw new ToolError(r.error === TEXTS_STOPPED ? tookBack(channel) : r.error);
+  }
 }
 
 export const prepareTools = [
@@ -179,7 +188,7 @@ export const prepareTools = [
       const [existing] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, email));
       if (!existing && a.consent !== true) throw new ToolError("Add consent: true to confirm this person agreed to get email.");
       if (existing) await refuseIfListed(existing.id);
-      checkChannels(a, existing ? ((await mustGetContact(existing.id)) as { phone?: string | null }).phone ?? null : null);
+      await checkChannels(a, existing ? ((await mustGetContact(existing.id)) as { phone?: string | null }).phone ?? null : null);
       const r = await plain(() =>
         upsertContact({ email, firstName: a.first_name, lastName: a.last_name, tags: a.tags, fields: a.fields, source: `Agent key: ${key.name}, consent stated`, noFlows: true }),
       );
@@ -201,7 +210,7 @@ export const prepareTools = [
       await refuseIfListed(c.id);
       const fields = { ...(c.fields as Record<string, string>), ...(a.fields ?? {}) };
       if (Object.keys(fields).length > 50) throw new ToolError("A contact can have at most 50 extra fields.");
-      checkChannels(a, (c as { phone?: string | null }).phone ?? null);
+      await checkChannels(a, (c as { phone?: string | null }).phone ?? null);
       await applyChannels(c.id, a);
       await updateContactDetails(c.id, { firstName: a.first_name ?? c.firstName, lastName: a.last_name ?? c.lastName, fields });
       return contactOut(await mustGetContact(c.id));

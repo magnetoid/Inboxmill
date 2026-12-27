@@ -65,9 +65,11 @@ Each step shows how many people came, what its messages did, and for emails the 
 
 An email in a flow can carry a discount code: see [Campaigns](campaigns.md#discount-codes). The code is made in your shop when you turn the flow on.
 
-**Turn on** makes the flow live. A live flow cannot be changed: **Pause** it first. While paused, people wait where they are and go on when you turn it on again. What you should know:
+**Turn on** makes the flow live. A live flow cannot be changed: **Pause** it first. Pausing works at once, also for people who are being moved at that moment. While paused, people wait where they are and go on when you turn it on again. What you should know:
 
 - Unless you set how often a person may come in: when someone subscribes, gets a tag or stops ordering, a person goes through a flow once. With carts, browsing, dates and events, a person comes back in for each new cart, day, year or event, but is never in the same flow twice at once.
+- Someone whose **Wait for a time** ended more than 15 minutes before you turn the flow on again waits for the next such time, so nobody gets your nine o'clock email at night. The same goes for emails that were queued more than 15 minutes earlier but had not gone out when you paused. In a flow for a date, whoever should have heard this morning still hears the same day. All other waits that ended meanwhile go on at once.
+- When a step goes wrong, it is tried again after 10 minutes, 1 hour, 6 hours and a day. If it fails the fifth time too, the person leaves the flow, and their contact page says why.
 - People who were waiting in a flow before branches existed carry on from where they were.
 - Someone who unsubscribes, bounces or reports spam gets no further email from it.
 - An email step opens its full report.

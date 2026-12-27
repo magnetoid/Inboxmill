@@ -164,6 +164,21 @@ test("owner sets up, imports, sends, tracks and a reader unsubscribes", async ({
   await provider.getByText("Postmark", { exact: true }).click();
   await expect(provider.getByText(/\/api\/webhooks\/mail\/postmark\/[\w-]{32}$/)).toBeVisible();
   await provider.getByRole("button", { name: "Cancel" }).click();
+  // Saved with a server that does not answer, then a save that is refused: what was typed since is not thrown away by one Escape
+  await page.getByRole("button", { name: "Edit" }).click();
+  await provider.getByRole("spinbutton", { name: "Port" }).fill("1");
+  await provider.getByRole("button", { name: "Save" }).click();
+  await expect(provider.getByText(/Saved, but the check of these details failed/)).toBeVisible({ timeout: 30_000 });
+  await provider.getByRole("spinbutton", { name: "Port" }).fill(String(smtp.port));
+  await provider.getByLabel("From address").fill("hello@example");
+  await provider.getByRole("button", { name: "Save" }).click();
+  await expect(provider.getByRole("alert").filter({ hasText: "from address" })).toBeVisible();
+  await provider.getByLabel("From address").press("Escape");
+  await expect(page.getByText("Close without saving?")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await provider.getByLabel("From address").fill("hello@example.com");
+  await provider.getByRole("button", { name: "Save" }).click();
+  await expect(provider).toHaveCount(0);
   // A sending domain is checked as soon as it is added
   await page.getByRole("button", { name: "Add a domain" }).click();
   const addDomain = page.getByRole("dialog", { name: "Add a sending domain" });
@@ -551,6 +566,21 @@ test("the owner builds an email from a design, adds between blocks, drops in a p
   await expect.poll(kinds).toEqual(["image", "heading", "divider", "text", "image", "button"]);
   // The chosen block is gone, so the list of blocks is back
   await expect(list).toBeVisible();
+
+  // On a phone the panel comes up only when asked for, also after Undo took its block away
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sheet = page.locator("[data-edit-sheet]");
+  await blocks.nth(2).click({ position: { x: 5, y: 5 } });
+  await blocks.nth(2).getByRole("button", { name: "Copy block" }).click();
+  await page.getByRole("button", { name: "Edit this block" }).click();
+  await expect(sheet).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(sheet).toHaveCount(0);
+  await blocks.nth(2).click({ position: { x: 5, y: 5 } });
+  await expect(page.getByRole("button", { name: "Edit this block" })).toBeVisible();
+  await expect(sheet).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(kinds).toEqual(["image", "heading", "divider", "text", "image", "button"]);
 
   // The check says what is left to do
   await expect(page.getByRole("status").filter({ hasText: /^Saved$/ })).toBeVisible();

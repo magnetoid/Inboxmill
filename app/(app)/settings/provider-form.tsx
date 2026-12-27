@@ -6,6 +6,7 @@ import type { ProviderKind } from "@/lib/providers/types";
 import { useFormat, useT } from "@/components/i18n";
 import { m } from "@/lib/i18n/translate";
 import { Dialog } from "../forms/forms-client";
+import { checkHelp } from "./provider-help";
 import { saveProviderAction, sendTestEmailAction, type ProviderFormState } from "./actions";
 
 export type SavedProvider = {
@@ -55,9 +56,9 @@ function Secret({ name, label, saved }: { name: string; label: string; saved: bo
 function Message({ state }: { state: ProviderFormState }) {
   const t = useT();
   if (!state) return null;
-  if (state.warning) return <p role="alert" className="min-w-0 break-words text-[13px] text-stamp">{t("Saved, but the check of these details failed: {error}", { error: t(state.warning) })}</p>;
+  if (state.warning) return <p role="alert" className="min-w-0 break-words text-[13px] text-stamp">{t(state.warning)}</p>;
   return state.error ? (
-    <p role="alert" className="text-[13px] text-stamp">{t(state.error)}</p>
+    <p role="alert" className="min-w-0 max-w-[70ch] break-words text-[13px] text-stamp">{t(state.error)}</p>
   ) : (
     <p role="status" className="text-[13px] text-leaf">{state.ok && t(state.ok)}</p>
   );
@@ -84,11 +85,14 @@ function ProviderDialog({ saved, webhookUrl, hookUrls, onClose }: { saved: Saved
   useEffect(() => {
     if (state?.ok && !state.warning) onClose();
   }, [state, onClose]);
+  // The last save that worked, also after one that was refused: what was typed since then is not saved.
+  const [kept, setKept] = useState<ProviderFormState>(null);
+  if (state?.ok && state !== kept) setKept(state);
   const c = saved?.kind === kind ? saved.config : {};
   const hasSecret = saved?.kind === kind;
 
   return (
-    <Dialog wide label={t("Mail provider")} title={saved ? t("Edit mail provider") : t("Connect a mail provider")} onClose={onClose}>
+    <Dialog wide label={t("Mail provider")} title={saved ? t("Edit mail provider") : t("Connect a mail provider")} onClose={onClose} saved={kept}>
     <form
       // Submitted by hand, not as a form action: React would empty every field after a failed save.
       onSubmit={(e) => {
@@ -250,7 +254,7 @@ export function ProviderPanel({ saved, webhookUrl, hookUrls }: { saved: SavedPro
       )}
       {saved?.lastError && (
         <p className="mt-3 max-w-[70ch] break-words text-[13px] text-stamp">
-          {t("The last check of these details failed: {error}", { error: t(saved.lastError) })} {t("Send yourself a test email to see if sending works.")}
+          {t("The last check of these details failed.")} {checkHelp(t, saved.kind, saved.lastError)} {t("Send yourself a test email to see if sending works.")}
         </p>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-3">

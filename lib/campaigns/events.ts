@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, like, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, like, lt, or, sql } from "drizzle-orm";
 import { withIdentity } from "@/lib/site/events";
 import { db } from "@/db";
 import { getConnection, noteState } from "@/lib/connectors/store";
@@ -25,17 +25,37 @@ const AUTOMATIC_MS = 10_000;
 const isAutomatic = (send: typeof sends.$inferSelect): boolean =>
   send.sentAt ? Date.now() - send.sentAt.getTime() < AUTOMATIC_MS : ["queued", "sending", "handing"].includes(send.status);
 
+/** So many opens, and so many clicks, are kept of one email. More say nothing new, and its address could be asked for without end. */
+export const MAX_EVENTS = 50;
+
+/**
+ * Keeps an open or a click. The first of an email, and the first on each of its links, is always kept. `busy`: the caller asks for very
+ * much, so only those are. Past the limit the newest one moves to now instead (at most once a minute), so when they last read is still known.
+ */
+async function keepEvent(e: { sendId: string; campaignId: string; kind: "open" | "auto_open" | "click"; linkId?: string; meta?: Record<string, unknown> }, busy: boolean): Promise<void> {
+  const same = and(eq(events.sendId, e.sendId), eq(events.kind, e.kind), e.linkId ? eq(events.linkId, e.linkId) : undefined);
+  const [first] = await db.select({ id: events.id, at: events.createdAt }).from(events).where(same).orderBy(desc(events.createdAt)).limit(1);
+  if (first) {
+    if (busy) return;
+    if ((await db.$count(events, and(eq(events.sendId, e.sendId), eq(events.kind, e.kind)))) >= MAX_EVENTS) {
+      if (Date.now() - first.at.getTime() > 60_000) await db.update(events).set({ createdAt: new Date() }).where(eq(events.id, first.id));
+      return;
+    }
+  }
+  await db.insert(events).values(e);
+}
+
 /**
  * Records an open. The first one also stamps the send row. A load that comes too soon to be a person is
  * kept as "auto_open", which no number, filter or A/B test counts. `agent` is the program that asked for the image.
  */
-export async function recordOpen(sendId: string, agent?: string | null): Promise<boolean> {
+export async function recordOpen(sendId: string, agent?: string | null, busy = false): Promise<boolean> {
   const send = await findSend(sendId);
   if (!send) return false;
   const automatic = isAutomatic(send);
-  await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: automatic ? "auto_open" : "open", meta: agent ? { agent: agent.slice(0, 300) } : {} });
+  await keepEvent({ sendId, campaignId: send.campaignId, kind: automatic ? "auto_open" : "open", meta: agent ? { agent: agent.slice(0, 300) } : {} }, busy);
   if (automatic) return true;
-  await db.update(sends).set({ firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` }).where(eq(sends.id, sendId));
+  await db.update(sends).set({ firstOpenedAt: sql`now()` }).where(and(eq(sends.id, sendId), isNull(sends.firstOpenedAt)));
   await wake(send.contactId);
   return true;
 }
@@ -47,7 +67,7 @@ export async function pruneAutoOpens(days = 30): Promise<number> {
 }
 
 /** Records a click and returns where to send the person, or null if the link is not part of that send's campaign. */
-export async function recordClick(sendId: string, linkId: string): Promise<string | null> {
+export async function recordClick(sendId: string, linkId: string, busy = false): Promise<string | null> {
   const send = await findSend(sendId);
   if (!send || !isUuid(linkId)) return null;
   const [link] = await db.select({ url: links.url, campaign: campaigns.name }).from(links).innerJoin(campaigns, eq(campaigns.id, links.campaignId)).where(and(eq(links.id, linkId), eq(links.campaignId, send.campaignId)));
@@ -56,11 +76,11 @@ export async function recordClick(sendId: string, linkId: string): Promise<strin
   const written = link.url.replace(/&amp;/g, "&");
   if (!/^https?:\/\//i.test(written)) return null;
   const url = withUtm(written, link.campaign, await tracking());
-  await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: "click", linkId });
+  await keepEvent({ sendId, campaignId: send.campaignId, kind: "click", linkId }, busy);
   await db
     .update(sends)
     .set({ firstClickedAt: sql`coalesce(${sends.firstClickedAt}, now())`, firstOpenedAt: sql`coalesce(${sends.firstOpenedAt}, now())` })
-    .where(eq(sends.id, sendId));
+    .where(and(eq(sends.id, sendId), or(isNull(sends.firstClickedAt), isNull(sends.firstOpenedAt))));
   await wake(send.contactId);
   if (send.contactId) await wakeFlows(send.contactId, "click");
   // On the shop's own site the script can then tell who is visiting. Other sites get the link untouched.
