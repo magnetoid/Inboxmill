@@ -1,9 +1,6 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { AlertTriangle, Check, ChevronRight } from "lucide-react";
-import { count } from "drizzle-orm";
-import { db } from "@/db";
-import { contacts } from "@/db/schema";
 import { Overview, type Metric } from "@/components/overview";
 import { Period } from "@/components/period";
 import { Badge, PageHeader, type Tone } from "@/components/ui";
@@ -13,11 +10,10 @@ import { reviewCounts, suggestedReviewReplies } from "@/lib/reviews/service";
 import { suggestedReplies } from "@/lib/social/inbox";
 import { listPosts } from "@/lib/social/posts";
 import { requireUser } from "@/lib/session";
-import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
+import { listCampaignPage, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats, overviewStats } from "@/lib/campaigns/stats";
-import { audienceChange, comingUp, homeSales, homeState, sendingHealth, suggestions, topFlows } from "@/lib/home";
+import { audienceChange, comingUp, firstSteps, homeSales, homeState, sendingHealth, stoppedFlows, suggestions, topFlows } from "@/lib/home";
 import { money } from "@/lib/money";
-import { getActiveProviderRow } from "@/lib/providers";
 import { tracking } from "@/lib/tracking";
 import { NewCampaignButton } from "./campaigns/list-client";
 import { getFormat, getT } from "@/lib/i18n/server";
@@ -89,9 +85,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   const shortDay = (iso: string) => f.dateWith(`${iso}T00:00:00Z`, { day: "numeric", month: "short", timeZone: "UTC" });
   const when = (d: Date) => f.dateWith(d, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-  const [{ started, figures }, latest, requests, posts, boosts, replies, { pending: reviews }, answers] = await Promise.all([
+  const [{ started, figures }, { rows: top }, { total: approvals }, stopped, requests, posts, boosts, replies, { pending: reviews }, answers] = await Promise.all([
     homeState(),
-    listCampaigns(),
+    listCampaignPage(undefined, 1, 5),
+    listCampaignPage(["awaiting_approval"], 1, 1),
+    stoppedFlows(),
     waitingRequests(),
     listPosts({ statuses: ["awaiting_approval"] }),
     listBoosts(),
@@ -99,9 +97,9 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
     reviewCounts(),
     suggestedReviewReplies(),
   ]);
-  const approvals = latest.filter((c) => c.status === "awaiting_approval").length;
   const boostsWaiting = boosts.filter((b) => b.boost.status === "awaiting_approval").length;
   const waiting = [
+    ...stopped.map((x) => ({ n: x.emails, href: `/flows/${x.id}`, text: `${x.name}: ${t("{n, plural, one {# email paused} other {# emails paused}}", { n: x.emails })}` })),
     { n: approvals, href: "/campaigns?status=approval", text: t("{n, plural, one {1 campaign waits} other {{count} campaigns wait}} for your approval", { n: approvals, count: int(approvals) }) },
     { n: posts.length, href: "/social?status=approval", text: t("{n, plural, one {1 social post waits} other {{count} social posts wait}} for your approval", { n: posts.length, count: int(posts.length) }) },
     { n: boostsWaiting, href: "/social/boosts", text: t("{n, plural, one {1 boost waits} other {{count} boosts wait}} for your approval", { n: boostsWaiting, count: int(boostsWaiting) }) },
@@ -116,7 +114,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
     <>
       <PageHeader
         title={first ? t("Hello, {name}", { name: first }) : t("Hello")}
-        lead={started ? undefined : t("Three steps to your first campaign.")}
+        lead={started ? undefined : t("Four steps to your first campaign.")}
         actions={
           <>
             {figures && <Period days={days} ranges={RANGES} />}
@@ -148,10 +146,11 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
 
   /** What to do before there is anything to show. */
   async function Steps() {
-    const [provider, [{ n: people }]] = await Promise.all([getActiveProviderRow(), db.select({ n: count() }).from(contacts)]);
+    const ready = await firstSteps();
     const steps = [
-      { done: !!provider, title: t("Connect a mail provider"), body: t("SMTP or Amazon SES. Nothing is sent until you do."), href: "/settings", action: t("Open Settings") },
-      { done: people > 0, title: t("Import contacts"), body: t("Upload a CSV file of people who agreed to hear from you."), href: "/audience/import", action: t("Import a CSV") },
+      { done: ready.provider, title: t("Connect a mail provider"), body: t("SMTP or Amazon SES. Nothing is sent until you do."), href: "/settings", action: t("Open Settings") },
+      { done: ready.address, title: t("Add your business name and postal address"), body: t("They go under every email. Emails are not sent without them."), href: "/settings#brand", action: t("Open Brand settings") },
+      { done: ready.contacts, title: t("Import contacts"), body: t("Upload a CSV file of people who agreed to hear from you."), href: "/audience/import", action: t("Import a CSV") },
       { done: false, title: t("Send a campaign"), body: t("Write it, send yourself a test, then send it to everyone or to a saved filter."), href: "/campaigns", action: t("Go to Campaigns") },
     ];
     const next = steps.findIndex((s) => !s.done);
@@ -178,7 +177,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
   }
 
   async function Figures() {
-    const top = latest.slice(0, 5);
     const [s, o, audience, health, flows, upcoming, ideas, stats, { clickDays }] = await Promise.all([
       homeSales(days),
       overviewStats(days),
@@ -187,7 +185,7 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ d
       topFlows(days),
       comingUp(4),
       suggestions(),
-      listStats(top.map((c) => c.id)),
+      listStats(top.map((c) => c.id), { unsubscribed: false }),
       tracking(),
     ]);
     const cash = (cents: number) => money(cents, s.currency, f.locale);

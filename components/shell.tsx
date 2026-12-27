@@ -247,7 +247,7 @@ function PhoneMenu({ owner, workspaces, isActive }: { owner: OwnerInfo; workspac
   );
 }
 
-export function Shell({ children, owner, sending, shop = false, workspaces = [] }: { children: React.ReactNode; owner: OwnerInfo; sending: boolean; shop?: boolean; workspaces?: WorkspaceLink[] }) {
+export function Shell({ children, owner, sending, shop = false, workspaces = [] }: { children: React.ReactNode; owner: OwnerInfo; sending: "yes" | "check" | "no"; shop?: boolean; workspaces?: WorkspaceLink[] }) {
   const t = useT();
   const pathname = usePathname();
   const [menu, setMenu] = useState(false);
@@ -290,15 +290,15 @@ export function Shell({ children, owner, sending, shop = false, workspaces = [] 
           <span className="font-display text-lg font-semibold tracking-tight md:hidden">Inboxmill</span>
           <ContactSearch className="hidden w-full max-w-sm md:block" />
           <div className="ml-auto flex items-center gap-2">
-            {sending ? (
+            {sending === "yes" ? (
               <span className="hidden items-center gap-1.5 rounded-full bg-leaf-soft px-2.5 py-1 text-xs font-medium text-leaf lg:flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-leaf" />
                 {t("Mail provider connected")}
               </span>
             ) : (
-              <Link href="/settings" className="hidden items-center gap-1.5 rounded-full bg-wheat-soft px-2.5 py-1 text-xs font-medium text-ink hover:underline lg:flex">
+              <Link href={sending === "check" ? "/settings#mail" : "/settings"} className="hidden items-center gap-1.5 rounded-full bg-wheat-soft px-2.5 py-1 text-xs font-medium text-ink hover:underline lg:flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-wheat" />
-                {t("Connect a mail provider")}
+                {sending === "check" ? t("Check your mail provider") : t("Connect a mail provider")}
               </Link>
             )}
           </div>

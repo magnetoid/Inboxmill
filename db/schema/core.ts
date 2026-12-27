@@ -360,6 +360,11 @@ export const sends = pgTable(
     index("sends_handed_at").on(t.handedAt),
     index("sends_first_opened_at").on(t.firstOpenedAt),
     index("sends_first_clicked_at").on(t.firstClickedAt),
+    // Only the few emails on their way out: looked through every minute (recoverStuckSends).
+    index("sends_claimed").on(t.claimedAt).where(sql`${t.status} = 'sending'`),
+    index("sends_handing").on(t.handedAt).where(sql`${t.status} = 'handing'`),
+    // Emails of people deleted earlier, looked for by address when someone is deleted.
+    index("sends_no_contact").on(t.email).where(sql`${t.contactId} is null`),
   ],
 );
 

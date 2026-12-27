@@ -1,11 +1,12 @@
 "use client";
 
 import { useConfirm } from "@/components/confirm";
-import { useEffect, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Copy, Plus, Trash2, X } from "lucide-react";
+import { Copy, Plus, Trash2 } from "lucide-react";
 import { useT } from "@/components/i18n";
 import { Button } from "@/components/ui";
+import { Dialog } from "../forms/forms-client";
 import { deleteAction, duplicateAction, newCampaignAction } from "./actions";
 
 export function NewCampaignButton() {
@@ -14,12 +15,6 @@ export function NewCampaignButton() {
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const router = useRouter();
-  useEffect(() => {
-    if (!open) return;
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [open]);
 
   return (
     <>
@@ -27,12 +22,8 @@ export function NewCampaignButton() {
         <Plus size={15} /> {t("New campaign")}
       </Button>
       {open && (
-        <div className="fixed inset-0 z-20 grid place-items-center bg-ink/40 p-4" onClick={() => setOpen(false)}>
+        <Dialog label={t("New campaign")} title={t("New campaign")} onClose={() => setOpen(false)} width="max-w-md">
           <form
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("New campaign")}
-            onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
               const form = new FormData(e.currentTarget);
@@ -44,14 +35,8 @@ export function NewCampaignButton() {
                 else router.push(`/campaigns/${r.id}/edit`);
               });
             }}
-            className="w-full max-w-md space-y-4 rounded-2xl bg-surface p-6 text-left shadow-xl"
+            className="space-y-4 text-left"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-semibold">{t("New campaign")}</h2>
-              <button type="button" aria-label={t("Close")} onClick={() => setOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
-                <X size={17} />
-              </button>
-            </div>
             <label className="block">
               <span className="mb-1 block text-[13px] font-medium">{t("Name")}</span>
               <input name="name" required autoFocus placeholder={t("Winter tea letter")} className="h-9 w-full rounded-lg border border-line px-3" />
@@ -80,7 +65,7 @@ export function NewCampaignButton() {
               {pending ? t("Creating") : t("Create and edit")}
             </button>
           </form>
-        </div>
+        </Dialog>
       )}
     </>
   );

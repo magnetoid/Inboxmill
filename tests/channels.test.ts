@@ -6,7 +6,7 @@ import { contacts, flowRuns, messages } from "@/db/schema";
 import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
 import { startFakeTwilio, TWILIO_SID, TWILIO_TOKEN } from "./helpers/twilio";
-import { getContact, upsertContact } from "@/lib/contacts/service";
+import { deleteContact, getContact, upsertContact } from "@/lib/contacts/service";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
 import { getTextSettings, saveTextSettings, sendTestText, setQuietZone } from "@/lib/channels/settings";
 import { createFlow, setFlowStatus, updateFlow } from "@/lib/flows/service";
@@ -146,6 +146,19 @@ describe("text messages and consent", () => {
     const [msg] = await db.insert(messages).values({ channel: "sms", to: "+353868888888", body: "x", status: "sent", providerId: "SM123", contactId: c.id }).returning();
     await post({ MessageSid: "SM123", MessageStatus: "undelivered", ErrorCode: "30003" });
     expect((await db.select().from(messages).where(eq(messages.id, msg.id)))[0]).toMatchObject({ status: "failed", error: "Not delivered (30003)." });
+  });
+
+  it("a late 'they said STOP' report counts for the number, also when its contact was deleted meanwhile", async () => {
+    const phone = "+353868888889";
+    const gone = await withPhone("gone@example.com", phone, ["sms"]);
+    await db.insert(messages).values({ channel: "sms", to: phone, body: "x", status: "sent", providerId: "SM321", contactId: gone.id });
+    await deleteContact(gone.id);
+    const other = await withPhone("other@example.com", phone, ["sms"]);
+    const url = "http://localhost:3999/api/webhooks/twilio";
+    const params: Record<string, string> = { ErrorCode: "21610", MessageSid: "SM321", MessageStatus: "failed", To: phone };
+    const sig = createHmac("sha1", TWILIO_TOKEN).update(Object.keys(params).sort().reduce((acc, k) => acc + k + params[k], url)).digest("base64");
+    expect((await twilioHook(new Request(url, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-twilio-signature": sig }, body: new URLSearchParams(params).toString() }))).status).toBe(200);
+    expect((await getContact(other.id))!.smsConsentAt).toBeNull();
   });
 
   it("consent needs a phone number, and changing the number withdraws it", async () => {

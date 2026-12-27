@@ -1,5 +1,5 @@
 // How many people each saved filter has, written down once a day, so the owner sees whether a segment grows.
-import { and, asc, eq, gte, inArray, lt, or, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, or, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { savedFilters, segmentSizes } from "@/db/schema";
 import { countRecipients, parseFilter, type Filter } from "./filter";
@@ -24,6 +24,20 @@ export async function recordSizes(now: Date = new Date()): Promise<void> {
   await db.delete(segmentSizes).where(lt(segmentSizes.day, day(new Date(now.getTime() - KEEP_DAYS * 86_400_000))));
 }
 
+/** Since the conditions last changed: before that it was another segment. */
+const sameConditions = or(isNull(savedFilters.countedSince), gte(segmentSizes.day, sql`(${savedFilters.countedSince} at time zone 'UTC')::date`));
+
+/** The number written down last for each saved filter. It can be a day old; a filter without one is left out. */
+export async function latestSizes(): Promise<Map<string, number>> {
+  const rows = await db
+    .selectDistinctOn([segmentSizes.filterId], { id: segmentSizes.filterId, people: segmentSizes.people })
+    .from(segmentSizes)
+    .innerJoin(savedFilters, eq(savedFilters.id, segmentSizes.filterId))
+    .where(sameConditions)
+    .orderBy(segmentSizes.filterId, desc(segmentSizes.day));
+  return new Map(rows.map((r) => [r.id, r.people]));
+}
+
 export type Size = { day: string; people: number };
 /** The sizes of the last `days`, oldest first, since the conditions last changed: before that it was another segment. */
 export async function growthOf(filterIds: string[], days = 30, now: Date = new Date()): Promise<Map<string, Size[]>> {
@@ -37,7 +51,7 @@ export async function growthOf(filterIds: string[], days = 30, now: Date = new D
       and(
         inArray(segmentSizes.filterId, filterIds),
         gte(segmentSizes.day, day(new Date(now.getTime() - days * 86_400_000))),
-        or(isNull(savedFilters.countedSince), gte(segmentSizes.day, sql`(${savedFilters.countedSince} at time zone 'UTC')::date`)),
+        sameConditions,
       ),
     )
     .orderBy(asc(segmentSizes.day));

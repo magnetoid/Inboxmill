@@ -13,6 +13,16 @@ const DOMAINS: Record<Exclude<MailService, "other">, string> = {
   yahoo: "^(yahoo|ymail|rocketmail|aol)\\.",
   apple: "^(icloud|me|mac)\\.com$",
 };
+const NAMED: Record<keyof typeof DOMAINS, string> = { gmail: "gmail.com", outlook: "outlook.com", yahoo: "yahoo.com", apple: "icloud.com" };
+/**
+ * What may be kept of a deleted person's address, so that these figures stay the same: "@gmail.com" and the like for the large
+ * services, nothing for another domain, which can say who it was.
+ */
+export function serviceDomain(email: string): string {
+  const domain = email.toLowerCase().split("@")[1] ?? "";
+  const service = (Object.keys(DOMAINS) as (keyof typeof DOMAINS)[]).find((k) => new RegExp(DOMAINS[k]).test(domain));
+  return service ? `@${NAMED[service]}` : "";
+}
 /** Fewer emails than this, and one person more or less changes the share too much to warn about. */
 const ENOUGH = 100;
 /** Gmail and Yahoo ask for fewer than 1 report in 1,000 emails. */

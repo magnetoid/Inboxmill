@@ -67,7 +67,7 @@ Instead of `for_you` you can write `viewed` (what this visitor looked at lately)
 
 ## Good to know
 
-**Behind a reverse proxy.** The public endpoints limit requests per visitor address, read from the last entry of `X-Forwarded-For`. If two or more proxies sit in front of Inboxmill, set `SITE_PROXY_HOPS` to that number.
+**Behind a reverse proxy.** The public endpoints limit requests per visitor address, read from the last entry of `X-Forwarded-For`. If two or more proxies sit in front of Inboxmill, set `SITE_PROXY_HOPS` to that number. With Docker Compose, put it in `.env` and run `docker compose up -d` again.
 
 ---
 

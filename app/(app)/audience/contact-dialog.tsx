@@ -2,8 +2,9 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, X } from "lucide-react";
+import { Plus } from "lucide-react";
 import { Button } from "@/components/ui";
+import { Dialog } from "../forms/forms-client";
 import { saveContact, type ActionResult } from "./actions";
 import { useT } from "@/components/i18n";
 
@@ -25,21 +26,8 @@ export function AddContactButton() {
         <Plus size={15} /> {t("Add contact")}
       </Button>
       {open && (
-        <div className="fixed inset-0 z-20 grid place-items-center bg-ink/40 p-4" onClick={() => setOpen(false)}>
-          <form
-            action={run}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("Add contact")}
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md space-y-3 rounded-2xl bg-surface p-6 shadow-xl"
-          >
-            <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-semibold">{t("Add contact")}</h2>
-              <button type="button" aria-label={t("Close")} onClick={() => setOpen(false)} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist">
-                <X size={17} />
-              </button>
-            </div>
+        <Dialog label={t("Add contact")} title={t("Add contact")} onClose={() => setOpen(false)} width="max-w-md">
+          <form action={run} className="space-y-3 text-left">
             <label className="block">
               <span className="mb-1 block text-[13px] font-medium">{t("Email")}</span>
               <input name="email" type="email" required autoFocus className="h-9 w-full rounded-lg border border-line px-3" />
@@ -74,7 +62,7 @@ export function AddContactButton() {
               </button>
             </div>
           </form>
-        </div>
+        </Dialog>
       )}
     </>
   );

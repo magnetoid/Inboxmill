@@ -276,14 +276,16 @@ export async function deleteFlow(id: string): Promise<void> {
   if (isId(id)) await db.delete(flows).where(eq(flows.id, id));
 }
 
-export type FlowRow = Flow & { entered: number; /** Held back to compare with; not in the other numbers. */ held: number; waiting: number; done: number; left: number };
+export type FlowRow = Flow & { entered: number; /** Held back to compare with; not in the other numbers. */ held: number; waiting: number; done: number; left: number; /** Emails of a live flow that are paused: people go past them without getting them. */ stopped: number };
 export async function listFlows(): Promise<FlowRow[]> {
   const rows = (await db.select().from(flows).orderBy(flows.createdAt)).map(toFlow);
   const counts = await db.execute<{ flow_id: string; entered: number; held: number; waiting: number; done: number; left: number }>(
     sql`select flow_id, count(*) filter (where not held_out and status <> 'skipped')::int as entered, count(*) filter (where held_out)::int as held, count(*) filter (where status = 'waiting')::int as waiting, count(*) filter (where status = 'done')::int as done, count(*) filter (where status = 'left' and not held_out)::int as left from flow_runs group by flow_id`,
   );
+  const paused = await db.execute<{ flow_id: string; n: number }>(sql`select c.flow_id, count(*)::int as n from campaigns c join flows f on f.id = c.flow_id where f.status = 'live' and c.status = 'paused' group by 1`);
+  const stopped = new Map(paused.rows.map((r) => [r.flow_id, r.n]));
   const by = new Map(counts.rows.map((c) => [c.flow_id, c]));
-  return rows.map((f) => ({ ...f, held: by.get(f.id)?.held ?? 0, entered: by.get(f.id)?.entered ?? 0, waiting: by.get(f.id)?.waiting ?? 0, done: by.get(f.id)?.done ?? 0, left: by.get(f.id)?.left ?? 0 }));
+  return rows.map((f) => ({ ...f, held: by.get(f.id)?.held ?? 0, entered: by.get(f.id)?.entered ?? 0, waiting: by.get(f.id)?.waiting ?? 0, done: by.get(f.id)?.done ?? 0, left: by.get(f.id)?.left ?? 0, stopped: stopped.get(f.id) ?? 0 }));
 }
 
 export type StepStat = {
@@ -293,6 +295,8 @@ export type StepStat = {
   /** Splits and "wait until": who took which branch, or whether it happened. */
   yes: number; no: number;
   opened: number; clicked: number; orders: number; revenueCents: number;
+  /** The email is paused while its flow is live, by the owner or because the provider refused: people go past it without getting it. */
+  stopped?: { reason: string | null; /** How many it would go to when resumed. */ queued: number };
   /** A test of two ways: the counts so far and who won. */
   test?: TestState & { counts: { yes: Side; no: Side } };
 };
@@ -302,8 +306,8 @@ export async function flowStepStats(id: string): Promise<Record<string, StepStat
   if (!f) return {};
   const out: Record<string, StepStat> = {};
   const [mails, texts, passed, waiting] = await Promise.all([
-    db.execute<{ id: string; subject: string; sent: number; failed: number; opened: number; clicked: number }>(
-      sql`select c.id, c.subject, count(s.id) filter (where s.status in ('sent', 'bounced', 'complained'))::int as sent, count(s.id) filter (where s.status = 'failed')::int as failed,
+    db.execute<{ id: string; subject: string; status: string; pause_reason: string | null; queued: number; sent: number; failed: number; opened: number; clicked: number }>(
+      sql`select c.id, c.subject, c.status, c.pause_reason, count(s.id) filter (where s.status = 'queued')::int as queued, count(s.id) filter (where s.status in ('sent', 'bounced', 'complained'))::int as sent, count(s.id) filter (where s.status = 'failed')::int as failed,
             count(s.first_opened_at)::int as opened, count(s.first_clicked_at)::int as clicked
           from campaigns c left join sends s on s.campaign_id = c.id where c.flow_id = ${id} group by c.id`,
     ),
@@ -328,6 +332,7 @@ export async function flowStepStats(id: string): Promise<Record<string, StepStat
       const c = mails.rows.find((r) => r.id === s.campaignId);
       const money = earned.get(s.campaignId);
       Object.assign(st, { subject: c?.subject ?? "", sent: c?.sent ?? 0, failed: c?.failed ?? 0, opened: c?.opened ?? 0, clicked: c?.clicked ?? 0, orders: money?.orders ?? 0, revenueCents: money?.revenueCents ?? 0 });
+      if (f.status === "live" && c?.status === "paused") st.stopped = { reason: c.pause_reason, queued: c.queued };
     } else if (s.type === "sms" || s.type === "whatsapp" || s.type === "push") {
       const x = texts.rows.find((r) => r.step_id === s.id);
       Object.assign(st, { sent: x?.sent ?? 0, failed: x?.failed ?? 0 });

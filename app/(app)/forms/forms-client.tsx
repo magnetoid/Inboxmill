@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useLayoutEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Code2, Copy, Plus, X } from "lucide-react";
 import { field, primary, quiet } from "./styles";
@@ -20,25 +20,50 @@ const KIND_HELP: Record<string, string> = {
   stock: m("On your product page, shown only while the product is sold out. Pair it with a “back in stock” flow."),
 };
 
-export function Dialog({ label, title, onClose, wide, children }: { label: string; title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
+/** The title also opens the dialog it stands in. It is drawn before the fields, so an `autoFocus` field further on finds the dialog open and can take the focus. */
+function DialogTitle({ children }: { children: string }) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const focused = useRef<Element | null>(null);
+  // The browser's own modal dialog: it keeps the focus inside and gives it back. In a layout effect, because it can only give it back while it is still on the page.
+  useLayoutEffect(() => {
+    const el = title.current?.closest("dialog");
+    el?.showModal();
+    // In development React runs this twice: the field that had the focus gets it again.
+    if (focused.current instanceof HTMLElement) focused.current.focus();
+    return () => {
+      focused.current = document.activeElement;
+      el?.close();
+    };
+  }, []);
+  return <h2 ref={title} className="font-display text-xl font-semibold">{children}</h2>;
+}
+
+export function Dialog({ label, title, onClose, wide, width = wide ? "max-w-2xl" : "max-w-lg", children }: { label: string; title: string; onClose: () => void; wide?: boolean; /** For the few that are neither. */ width?: "max-w-md" | "max-w-3xl" | "max-w-2xl" | "max-w-lg"; children: React.ReactNode }) {
   const t = useT();
   return (
-    <div className="fade-in fixed inset-0 z-20 grid place-items-center overflow-y-auto bg-ink/40 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={label} onClick={(e) => e.stopPropagation()} className={`w-full ${wide ? "max-w-2xl" : "max-w-lg"} pop-in space-y-4 rounded-2xl bg-surface p-6 shadow-xl`}>
+    <dialog
+      // Written out for the email builder, which looks for it before it answers a key.
+      role="dialog"
+      aria-label={label}
+      onCancel={(e) => {
+        // Leaving the file chooser of a field in here is a "cancel" too, and not one for the dialog.
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={onClose}
+      className="fade-in h-full max-h-none w-full max-w-none place-items-center overflow-y-auto bg-transparent p-4 text-ink backdrop:bg-ink/40 open:grid"
+    >
+      <div onClick={(e) => e.stopPropagation()} className={`w-full ${width} pop-in space-y-4 rounded-2xl bg-surface p-6 shadow-xl`}>
         <div className="flex items-center justify-between">
-          <h2 className="font-display text-xl font-semibold">{title}</h2>
+          <DialogTitle>{title}</DialogTitle>
           <button type="button" aria-label={t("Close")} onClick={onClose} className="grid h-8 w-8 place-items-center rounded-lg hover:bg-mist">
             <X size={16} />
           </button>
         </div>
         {children}
       </div>
-    </div>
+    </dialog>
   );
 }
 

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { customerLocale } from "@/lib/i18n/server";
 import { db } from "@/db";
 import { contacts, messages } from "@/db/schema";
@@ -55,7 +55,7 @@ export async function deliverStep(input: { runId: string; contactId: string; ste
   const [mine] = await db.insert(messages).values({ runId: input.runId, stepId: step.id, contactId: c.id, channel: step.type, to: c.phone, body }).onConflictDoNothing().returning({ id: messages.id });
   if (!mine) return "sent"; // tried before, by this or another worker: never a second time
   const r = await sendText(creds, step.type, c.phone, body);
-  await db.update(messages).set(r.ok ? { status: "sent", providerId: r.id } : { status: "failed", error: r.error }).where(eq(messages.id, mine.id));
+  await db.update(messages).set(r.ok ? { status: "sent", providerId: r.id } : { status: "failed", error: sql`case when ${messages.contactId} is not null then ${r.error}::text end` }).where(eq(messages.id, mine.id));
   if (!r.ok && r.code === STOPPED) await withdrawByPhone(c.phone, step.type);
   return "sent";
 }

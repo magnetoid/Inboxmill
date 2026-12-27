@@ -43,6 +43,14 @@ body {
   border-radius: 4px;
 }
 
+/*
+ * iPhones zoom the page in on a field with letters under 16px, and leave it zoomed. Outside any layer, so it wins over the
+ * size a field asks for; the big sign-in code and the names of campaigns and flows keep their own.
+ */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], .text-2xl, .font-display), select, textarea { font-size: 16px; }
+}
+
 /* Dotted canvas for the flow builder */
 .canvas-dots {
   background-color: #f6f8fb;

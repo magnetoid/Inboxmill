@@ -77,6 +77,8 @@ docker compose up -d --build
 
 Open the address you set as `APP_URL` (http://localhost:3000 by default) and create the owner account.
 
+The app answers only on the computer it runs on. To open it from elsewhere without a reverse proxy, for example at `http://your-server:3000`, set `APP_BIND=0.0.0.0` in `.env` too.
+
 This starts the web app, the worker that does imports and sending, Postgres, and [Mailpit](https://mailpit.axllent.org), which catches email so you can try everything without sending real mail. In Settings, choose SMTP with server `mailpit` and port `1025`, and read the caught mail at http://localhost:8025.
 
 <details>
@@ -84,7 +86,8 @@ This starts the web app, the worker that does imports and sending, Postgres, and
 
 <br />
 
-- Put Inboxmill behind HTTPS and set `APP_URL` to that public address. Links in your emails point there.
+- Put Inboxmill behind HTTPS and set `APP_URL` to that public address. Links in your emails point there. A reverse proxy on the same server passes requests to `127.0.0.1:3000`; one that runs in Docker joins the app's network and uses `app:3000`.
+- Leave `APP_BIND` out of `.env` once the proxy works. Otherwise people can go around it to port 3000, without HTTPS.
 - Keep `APP_SECRET` safe and unchanged. It encrypts your provider keys and signs every link.
 - Back up the `postgres-data` volume, and the `media-data` volume that holds uploaded pictures and videos.
 - Add your [sending domain](docs/mail-providers.md#sending-domains) and fix what the check reports.
@@ -121,6 +124,8 @@ Do you sell online? Settings → **Shop** → **Connect a shop**. → [Shop](doc
 <summary><b>When something is not right</b></summary>
 
 <br />
+
+**The app does not open from another computer, or your proxy shows a 502 after an update.** Docker now opens port 3000 only to the server itself. A proxy on the server passes requests to `127.0.0.1:3000`. A proxy that runs in Docker must join the app's network and use `app:3000`. Without a proxy, set `APP_BIND=0.0.0.0` in `.env`. Then run `docker compose up -d` again.
 
 **No email arrives.** Check that the worker is running (`docker compose ps`): it does all the sending. Then press **Send a test email to me** in Settings; the provider's own error shows there.
 

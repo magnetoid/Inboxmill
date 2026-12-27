@@ -1,0 +1,1 @@
+CREATE INDEX "sends_no_contact" ON "sends" USING btree ("email") WHERE "sends"."contact_id" is null;

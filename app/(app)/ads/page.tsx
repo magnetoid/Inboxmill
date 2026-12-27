@@ -36,7 +36,7 @@ export default async function AdAudiences() {
   const t = await getT();
   const f = await getFormat();
   const when = (d: Date | null) => (d ? `${f.dateWith(d, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC` : t("Not yet"));
-  const [rows, filters, meta, google] = await Promise.all([listAudiences(), listSavedFilters(), adAccount("meta"), adAccount("google")]);
+  const [rows, filters, meta, google] = await Promise.all([listAudiences(), listSavedFilters({ live: true /* the dialog says how many match now */ }), adAccount("meta"), adAccount("google")]);
   const networks = [meta && { id: "meta", label: t(PLATFORMS.meta.label), account: meta.name }, google && { id: "google", label: PLATFORMS.google.label, account: google.name }].filter(Boolean) as { id: string; label: string; account: string }[];
   const changed = await Promise.all(rows.map(newerFilter));
   const offered = await Promise.all(

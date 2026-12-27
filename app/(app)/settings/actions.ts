@@ -5,9 +5,9 @@ import { z } from "zod";
 import { getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { requireUser } from "@/lib/session";
-import { getActiveProvider, saveProvider } from "@/lib/providers";
+import { checkActiveProvider, getActiveProvider, saveProvider } from "@/lib/providers";
 
-export type ProviderFormState = { ok?: string; error?: string } | null;
+export type ProviderFormState = { ok?: string; error?: string; /** Saved, but the provider did not accept the details when asked. */ warning?: string } | null;
 
 const common = {
   fromName: z.string().trim().min(1, m("Add a from name.")).max(100),
@@ -47,8 +47,9 @@ export async function saveProviderAction(_: ProviderFormState, form: FormData): 
   } catch (e) {
     return { error: e instanceof Error ? e.message : m("Could not save.") };
   }
+  const warning = await checkActiveProvider();
   revalidatePath("/settings");
-  return { ok: m("Saved.") };
+  return { ok: m("Saved."), ...(warning ? { warning } : {}) };
 }
 
 export async function sendTestEmailAction(): Promise<ProviderFormState> {
@@ -64,5 +65,8 @@ export async function sendTestEmailAction(): Promise<ProviderFormState> {
     text: body,
     headers: {},
   });
-  return r.ok ? { ok: t("Sent to {email}. Check your inbox.", { email: owner.email }) } : { error: r.error };
+  if (!r.ok) return { error: r.error };
+  // It also cleared a failed check, which the page may still show.
+  revalidatePath("/settings");
+  return { ok: t("Sent to {email}. Check your inbox.", { email: owner.email }) };
 }

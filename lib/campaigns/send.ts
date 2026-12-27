@@ -9,6 +9,8 @@ import { assignVariants, decideAt, decideIfDue, releasedSql, testing } from "./a
 import { AB_MIN_RECIPIENTS, senderMissing } from "./service";
 import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings";
 import { sendText, STOPPED } from "@/lib/channels/twilio";
+import { setStatus } from "@/lib/contacts/service";
+import { addSuppression } from "@/lib/contacts/suppression";
 import { mayGetOrderEmail, withdrawByPhone } from "@/lib/channels/consent";
 import { applyMerge, couponEnds, fillProductLink, usesProduct } from "@/lib/email/merge";
 import { feedsIn } from "@/lib/email/feed";
@@ -27,6 +29,7 @@ import { hasAddress, NO_ADDRESS } from "./preflight";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
 import { emit } from "@/lib/events/emit";
+import { isStopping } from "@/lib/stopping";
 import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, keepPosts, NO_PROVIDER, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
@@ -303,6 +306,9 @@ export async function cancelCampaign(id: string): Promise<void> {
   await dropWaiting(JOBS.sendCampaign, id).catch((e) => console.error("[send] could not remove the scheduled job", id, e));
 }
 
+/** The provider's answer often quotes the address or number, so it is not kept when the contact was deleted while it came in. */
+const ifHere = (error: string) => sql`case when ${sends.contactId} is not null then ${error}::text end`;
+
 type Claimed = { id: string; contact_id: string | null; email: string; attempts: number; variant: string | null; phone: string | null; entry_key: string };
 
 async function claimBatch(campaignId: string, most = BATCH): Promise<Claimed[]> {
@@ -375,6 +381,7 @@ async function finishOrWait(campaignId: string) {
  */
 export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => Date } = {}): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  if (isStopping()) return; // the next worker's minute round queues it again
   let c = await getCampaign(id);
   if (!c) return;
 
@@ -473,6 +480,7 @@ async function sendLoop(
   const started = Date.now();
 
   for (let batch = 0; ; batch++) {
+    if (isStopping()) return;
     if (opts.maxBatches !== undefined && batch >= opts.maxBatches) return;
     if (opts.maxMs !== undefined && Date.now() - started > opts.maxMs) return enqueueSend(id);
     const [now] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, id));
@@ -492,6 +500,7 @@ async function sendLoop(
     if (testing(c) && !c.abWinner) c = (await getCampaign(id)) ?? c;
 
     for (const [at, row] of rows.entries()) {
+      if (isStopping()) return release("queued", rows.slice(at));
       const began = Date.now();
       const mine = and(eq(sends.id, row.id), eq(sends.status, "sending"));
       // Pausing or stopping takes effect between two emails, not between two batches.
@@ -587,20 +596,26 @@ async function sendLoop(
         await db.update(sends).set({ status: "sent", sentAt: new Date(), providerMessageId: result.messageId, error: null }).where(handed);
       } else if (result.scope === "unknown") {
         // It may have gone out. Never send again without the owner asking.
-        await db.update(sends).set({ status: "unconfirmed", error: result.error }).where(handed);
+        await db.update(sends).set({ status: "unconfirmed", error: ifHere(result.error) }).where(handed);
       } else if (result.scope === "account") {
         // Not this person's fault: put them back untouched and stop until the owner has fixed the provider.
-        await db.update(sends).set({ status: "queued", error: result.error, claimedAt: null, handedAt: null }).where(handed);
+        await db.update(sends).set({ status: "queued", error: ifHere(result.error), claimedAt: null, handedAt: null }).where(handed);
         return stop(`Your mail provider refused to send: ${result.error}`, rows.slice(at + 1));
+      } else if (result.permanent && result.recipient) {
+        // The mail server says there is no such mailbox. Trying it again in every campaign harms the sending address.
+        await db.update(sends).set({ status: "bounced", sentAt: new Date(), error: ifHere(result.error) }).where(handed);
+        await addSuppression(row.email, "bounced", id);
+        // Not when they have a new address by now. The contact can also be deleted by now; the others must not wait for that.
+        if (contact.email === row.email) await setStatus(row.contact_id!, "bounced", { campaignId: id }).catch((e) => console.error("[send] could not mark the contact as bounced", row.id, e instanceof Error ? e.message : e));
       } else if (result.permanent) {
-        await db.update(sends).set({ status: "failed", error: result.error }).where(handed);
+        await db.update(sends).set({ status: "failed", error: ifHere(result.error) }).where(handed);
       } else {
         const attempts = row.attempts + 1;
-        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: result.error }).where(handed);
+        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: ifHere(result.error) }).where(handed);
         else
           await db
             .update(sends)
-            .set({ status: "queued", attempts, error: result.error, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
+            .set({ status: "queued", attempts, error: ifHere(result.error), nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
             .where(handed);
       }
       if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
@@ -675,6 +690,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
   let failuresInARow = 0;
 
   for (let batch = 0; ; batch++) {
+    if (isStopping()) return;
     if (opts.maxBatches !== undefined && batch >= opts.maxBatches) return;
     if (opts.maxMs !== undefined && Date.now() - started > opts.maxMs) return enqueueSend(id);
     const wait = quietUntil(now(), zone);
@@ -687,6 +703,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
     const back = (unsent: Claimed[]) => (unsent.length ? db.update(sends).set({ status: "queued", claimedAt: null }).where(and(inArray(sends.id, unsent.map((r) => r.id)), eq(sends.status, "sending"))) : null);
 
     for (const [at, row] of rows.entries()) {
+      if (isStopping()) return void (await back(rows.slice(at)));
       const began = Date.now();
       // Quiet hours can begin in the middle of a batch.
       const late = quietUntil(now(), zone);
@@ -733,21 +750,21 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
       else if (r.status === 429 || (r.status ?? 0) >= 500) {
         // Twilio is busy or down: try this person again later, not a failure of theirs.
         const attempts = row.attempts + 1;
-        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: r.error }).where(handed);
+        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: ifHere(r.error) }).where(handed);
         else
           await db
             .update(sends)
-            .set({ status: "queued", attempts, error: r.error, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
+            .set({ status: "queued", attempts, error: ifHere(r.error), nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
             .where(handed);
       } else if (r.error === "Could not reach Twilio.") {
         // It may have gone out. Never send again without the owner asking.
-        await db.update(sends).set({ status: "unconfirmed", error: r.error }).where(handed);
+        await db.update(sends).set({ status: "unconfirmed", error: ifHere(r.error) }).where(handed);
       } else if (/refused the Account SID/.test(r.error)) {
-        await db.update(sends).set({ status: "queued", error: r.error, claimedAt: null, handedAt: null }).where(handed);
+        await db.update(sends).set({ status: "queued", error: ifHere(r.error), claimedAt: null, handedAt: null }).where(handed);
         await back(rows.slice(at + 1));
         return pauseCampaign(id, `${r.error} Check Twilio in Settings, then resume.`);
       } else {
-        await db.update(sends).set({ status: "failed", error: r.error }).where(handed);
+        await db.update(sends).set({ status: "failed", error: ifHere(r.error) }).where(handed);
         if (r.code === STOPPED) await withdrawByPhone(person.phone, c.channel);
       }
       if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {

@@ -3,12 +3,18 @@ services:
   app:
     build: .
     restart: unless-stopped
+    # Only this computer, and a reverse proxy on it, can reach the port. APP_BIND in .env opens it wider.
     ports:
-      - "3000:3000"
+      - "${APP_BIND:-127.0.0.1}:3000:3000"
     environment: &app-env
       DATABASE_URL: postgres://inboxmill:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/inboxmill
       APP_URL: ${APP_URL:?Set APP_URL in .env}
       APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
+      # Optional. The containers see only what is named here, not all of .env.
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+      SITE_PROXY_HOPS: ${SITE_PROXY_HOPS:-}
+      WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+      SHOPIFY_API_VERSION: ${SHOPIFY_API_VERSION:-}
     volumes:
       - media-data:/data
     depends_on:

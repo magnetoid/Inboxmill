@@ -9,9 +9,13 @@ vi.mock("@/lib/session", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
-import { changeStatus, previewCount, removeContact, saveContact, saveFilter } from "@/app/(app)/audience/actions";
 import { getContact, setStatus, upsertContact } from "@/lib/contacts/service";
 import { resetDb } from "./helpers/db";
+
+// Other test files share this module cache (isolate: false) and may have loaded these with the real
+// session. Load them again, after the mocks above.
+vi.resetModules();
+const { changeStatus, previewCount, removeContact, saveContact, saveFilter } = await import("@/app/(app)/audience/actions");
 
 beforeEach(async () => {
   auth.signedIn = true;

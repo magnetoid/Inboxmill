@@ -22,7 +22,9 @@ export async function POST(req: Request): Promise<Response> {
     if (params.MessageStatus === "failed" || params.MessageStatus === "undelivered") {
       const code = /^\d{1,6}$/.test(params.ErrorCode ?? "") ? params.ErrorCode : "";
       const [m] = await db.update(messages).set({ status: "failed", error: `Not delivered${code ? ` (${code})` : ""}.` }).where(eq(messages.providerId, params.MessageSid)).returning({ to: messages.to, channel: messages.channel });
-      if (m && Number(code) === STOPPED && (m.channel === "sms" || m.channel === "whatsapp")) await withdrawByPhone(m.to, m.channel);
+      // The number is no longer in the message when its contact was deleted. Twilio's signed call has it too.
+      const to = m?.to || normalizePhone((params.To ?? "").replace(/^whatsapp:/, ""));
+      if (m && to && Number(code) === STOPPED && (m.channel === "sms" || m.channel === "whatsapp")) await withdrawByPhone(to, m.channel);
     }
     return answer(200);
   }

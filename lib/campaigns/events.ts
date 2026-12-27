@@ -1,12 +1,11 @@
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, like, lt, or, sql } from "drizzle-orm";
 import { withIdentity } from "@/lib/site/events";
 import { db } from "@/db";
 import { getConnection, noteState } from "@/lib/connectors/store";
 import { campaigns, contacts, events, links, sends } from "@/db/schema";
 import { tracking, withUtm } from "@/lib/tracking";
 import { wakeFlows } from "@/lib/flows/enter";
-import { setStatus } from "@/lib/contacts/service";
-import { addSuppression } from "@/lib/contacts/suppression";
+import { blockDeleted, hiddenAddress, hiddenPart, setStatus } from "@/lib/contacts/service";
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
@@ -41,6 +40,12 @@ export async function recordOpen(sendId: string, agent?: string | null): Promise
   return true;
 }
 
+/** Nothing reads automatic opens, so they are not kept for long. Returns how many went. */
+export async function pruneAutoOpens(days = 30): Promise<number> {
+  const r = await db.delete(events).where(and(eq(events.kind, "auto_open"), lt(events.createdAt, new Date(Date.now() - days * 86_400_000))));
+  return r.rowCount ?? 0;
+}
+
 /** Records a click and returns where to send the person, or null if the link is not part of that send's campaign. */
 export async function recordClick(sendId: string, linkId: string): Promise<string | null> {
   const send = await findSend(sendId);
@@ -67,7 +72,7 @@ export async function recordUnsubscribe(sendId: string): Promise<boolean> {
   const send = await findSend(sendId);
   if (!send) return false;
   if (send.contactId) await setStatus(send.contactId, "unsubscribed", { campaignId: send.campaignId });
-  else await addSuppression(send.email, "unsubscribed", send.campaignId);
+  else await blockDeleted(send, "unsubscribed");
   const [already] = await db.select({ id: events.id }).from(events).where(and(eq(events.sendId, sendId), eq(events.kind, "unsubscribe"))).limit(1);
   if (!already) await db.insert(events).values({ sendId, campaignId: send.campaignId, kind: "unsubscribe" });
   return true;
@@ -76,19 +81,20 @@ export async function recordUnsubscribe(sendId: string): Promise<boolean> {
 /**
  * Records a bounce or complaint reported by the provider. Only acts when the provider's message id
  * and the address match an email we sent, so a made-up notice cannot suppress anyone.
- * A temporary bounce is recorded but changes nothing.
+ * A temporary bounce is recorded but changes nothing. An email to someone deleted since is found by what is kept of their address.
  */
 export async function recordBounce(email: string, providerMessageId: string, kind: "bounce" | "complaint", opts: { permanent?: boolean; detail?: string } = {}): Promise<boolean> {
   const address = email.trim().toLowerCase();
-  const [send] = await db.select().from(sends).where(and(eq(sends.providerMessageId, providerMessageId), eq(sends.email, address)));
+  const [send] = await db.select().from(sends).where(and(eq(sends.providerMessageId, providerMessageId), or(eq(sends.email, address), and(isNull(sends.contactId), like(sends.email, `${hiddenAddress(address)}-%`)))));
   if (!send) return false;
   const permanent = kind === "complaint" || opts.permanent !== false;
-  await db.insert(events).values({ sendId: send.id, campaignId: send.campaignId, kind, meta: { permanent, ...(opts.detail ? { detail: opts.detail.slice(0, 300) } : {}) } });
+  // What the mail server said often quotes the address: not kept for someone who was deleted.
+  await db.insert(events).values({ sendId: send.id, campaignId: send.campaignId, kind, meta: { permanent, ...(opts.detail && !hiddenPart(send.email) ? { detail: opts.detail.slice(0, 300) } : {}) } });
   if (!permanent) return true;
   const status = kind === "complaint" ? "complained" : "bounced";
   await db.update(sends).set({ status }).where(eq(sends.id, send.id));
   if (send.contactId) await setStatus(send.contactId, status, { campaignId: send.campaignId });
-  else await addSuppression(address, status, send.campaignId);
+  else await blockDeleted(send, status, address);
   return true;
 }
 

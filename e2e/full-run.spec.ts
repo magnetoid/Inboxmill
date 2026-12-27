@@ -175,6 +175,15 @@ test("owner sets up, imports, sends, tracks and a reader unsubscribes", async ({
   // The business name and address that go under every email
   await page.getByRole("button", { name: "Change the brand" }).click();
   const brand = page.getByRole("dialog", { name: "Brand" });
+  // One Escape closes only the box on top, and the focus goes back to what opened it
+  const chooseLogo = brand.getByRole("button", { name: "Choose a logo" });
+  await chooseLogo.click();
+  const picker = page.getByRole("dialog", { name: "Choose a file" });
+  await expect(picker).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveCount(0);
+  await expect(brand).toBeVisible();
+  await expect(chooseLogo).toBeFocused();
   await brand.getByLabel("Business name and address").fill("Tea Shop\n1 Main Street, Dublin");
   await brand.getByRole("button", { name: "Save" }).click();
   await expect(brand).toHaveCount(0);
@@ -315,10 +324,16 @@ test("a shop visitor signs up through a popup, confirms by email, and their visi
   await page.locator("form button").last().click();
   await page.waitForURL((u) => u.pathname === "/");
 
-  // The owner makes a popup and puts it live
+  // The owner makes a popup and puts it live. A dialog takes the focus to its first field, and gives it back when it closes
   await page.goto("/forms");
-  await page.getByRole("button", { name: "New form" }).click();
+  const opener = page.getByRole("button", { name: "New form" });
+  await opener.click();
   const create = page.getByRole("dialog", { name: "New form" });
+  await expect(create.getByPlaceholder("Welcome popup")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(create).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await opener.click();
   await create.getByPlaceholder("Welcome popup").fill("Welcome popup");
   await create.getByRole("button", { name: "Create and edit" }).click();
   await page.waitForURL(/\/forms\/[0-9a-f-]{36}$/);
@@ -1930,8 +1945,15 @@ test("the owner is told what to fix before sending, chooses what counts as a sal
 
   // Without an address the review step says so, and the server refuses
   await page.goto("/campaigns");
-  await page.getByRole("button", { name: "New campaign" }).first().click();
-  await page.getByRole("dialog", { name: "New campaign" }).getByPlaceholder("Winter tea letter").fill("Letter to check");
+  const opener = page.getByRole("button", { name: "New campaign" }).first();
+  await opener.click();
+  const create = page.getByRole("dialog", { name: "New campaign" });
+  await expect(create.getByPlaceholder("Winter tea letter")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(create).toHaveCount(0);
+  await expect(opener).toBeFocused();
+  await opener.click();
+  await create.getByPlaceholder("Winter tea letter").fill("Letter to check");
   await page.getByRole("button", { name: "Create and edit" }).click();
   await page.waitForURL(/\/campaigns\/[^/]+\/edit$/);
   const edit = page.url();

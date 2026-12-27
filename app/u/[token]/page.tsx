@@ -6,6 +6,7 @@ import { verifyToken } from "@/lib/crypto";
 import { customerT } from "@/lib/i18n/server";
 import { getActiveProviderRow } from "@/lib/providers";
 import { preferencesAction, unsubscribeAction } from "./actions";
+import { hiddenPart } from "@/lib/contacts/service";
 import { preferencesOf } from "@/lib/contacts/topics";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -35,8 +36,10 @@ export default async function UnsubscribePage({ params, searchParams }: { params
 
   const [send] = /^[0-9a-f-]{36}$/i.test(tok.s) ? await db.select({ email: sends.email, contactId: sends.contactId }).from(sends).where(eq(sends.id, tok.s)) : [];
   if (!send) return <Card lang={lang}><p className="font-semibold">{t("This link is no longer valid.")}</p></Card>;
+  // Their contact was deleted since: the address is not known any more.
+  const nameless = hiddenPart(send.email) !== null;
   if (done)
-    return <Card lang={lang}><h1 className="font-display text-2xl font-semibold">{t("You are unsubscribed.")}</h1><p className="mt-2 text-muted">{t("{email} will get no more emails from this sender.", { email: send.email })}</p></Card>;
+    return <Card lang={lang}><h1 className="font-display text-2xl font-semibold">{t("You are unsubscribed.")}</h1><p className="mt-2 text-muted">{nameless ? t("You will get no more emails from this sender.") : t("{email} will get no more emails from this sender.", { email: send.email })}</p></Card>;
 
   const provider = await getActiveProviderRow();
   const sender = provider?.fromName || "";
@@ -70,7 +73,9 @@ export default async function UnsubscribePage({ params, searchParams }: { params
   return (
     <Card lang={lang}>
       <h1 className="font-display text-2xl font-semibold">
-        {sender ? t("Unsubscribe {email} from {sender}?", { email: send.email, sender }) : t("Unsubscribe {email} from this sender?", { email: send.email })}
+        {nameless
+          ? sender ? t("Unsubscribe from {sender}?", { sender }) : t("Unsubscribe from this sender?")
+          : sender ? t("Unsubscribe {email} from {sender}?", { email: send.email, sender }) : t("Unsubscribe {email} from this sender?", { email: send.email })}
       </h1>
       <form action={unsubscribeAction} className="mt-6">
         <input type="hidden" name="token" value={token} />

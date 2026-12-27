@@ -13,7 +13,7 @@ import { createFlow, updateFlow, type Flow, type StepInput } from "./service";
 import { needsShop, PLACEHOLDER, type Trigger, type WaitUnit } from "./types";
 
 type Mail = { subject: string; preview: string; heading: string; body: string; /** Goes under the text. */ show?: "order" | "ask" | { products: "cart" | "viewed" | "for_you" | "best_sellers" | "newest" | "subject"; max: number }; button?: { label: string; to: "home" | "parcel" | "account" } };
-type Part = { mail: Mail } | { wait: number; unit: WaitUnit } | { only: Filter };
+type Part = { mail: Mail } | { wait: number; unit: WaitUnit } | { /** Until this time of day. */ clock: string } | { only: Filter };
 export type ReadyFlow = {
   id: string;
   name: string;
@@ -174,6 +174,8 @@ export const READY_FLOWS: ReadyFlow[] = [
     about: m("Once a year, asks people who opened nothing for half a year if they still want your emails. Keeps your list healthy."),
     trigger: { type: "date", field: "created_at", daysBefore: 0 },
     parts: [
+      // People come in right after midnight.
+      { clock: "09:00" },
       { only: { version: 1, match: "all", conditions: [{ type: "email", op: "not_opened", days: 180 }, { type: "added", op: "before", days: 180 }] } },
       { mail: { subject: m("Shall we keep writing to you?"), preview: m("One click and we know."), heading: m("Shall we keep writing?"), body: m("Hi {name},\n\nYou have not opened our emails for a while, and we do not want to fill your inbox.\n\nIf you still want to hear from us, click below. If not, unsubscribe at the bottom of this email. Both are fine."), button: { label: m("Yes, keep writing"), to: "home" } } },
     ],
@@ -184,7 +186,11 @@ export const READY_FLOWS: ReadyFlow[] = [
     about: m("One email on the day, every year."),
     needs: m("Needs a contact field called “birthday” with a date, for example 1990-05-14."),
     trigger: { type: "date", field: "birthday", daysBefore: 0 },
-    parts: [{ mail: { subject: m("Happy birthday"), preview: m("Have a lovely day."), heading: m("Happy birthday"), body: m("Hi {name},\n\nAll of us wish you a lovely day.") } }],
+    parts: [
+      // People come in right after midnight.
+      { clock: "09:00" },
+      { mail: { subject: m("Happy birthday"), preview: m("Have a lovely day."), heading: m("Happy birthday"), body: m("Hi {name},\n\nAll of us wish you a lovely day.") } },
+    ],
   },
   {
     id: "vip",
@@ -231,7 +237,7 @@ export async function makeReadyFlow(id: string, name?: string): Promise<Flow> {
   const [t, home] = [await customerT(), await homeAddress()];
   const f = await createFlow({ name: name ?? ready.name, trigger: ready.trigger });
   try {
-    const steps: StepInput[] = ready.parts.map((p) => ("mail" in p ? { type: "email" } : "wait" in p ? { type: "wait", amount: p.wait, unit: p.unit } : { type: "check", filter: p.only }));
+    const steps: StepInput[] = ready.parts.map((p) => ("mail" in p ? { type: "email" } : "wait" in p ? { type: "wait", amount: p.wait, unit: p.unit } : "clock" in p ? { type: "clock", at: p.clock, days: [1, 2, 3, 4, 5, 6, 7] } : { type: "check", filter: p.only }));
     const made = await updateFlow(f.id, { steps });
     for (const [i, p] of ready.parts.entries()) {
       const s = made.steps[i];

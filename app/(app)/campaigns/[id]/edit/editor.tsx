@@ -983,7 +983,7 @@ function SendPanel(props: SendPanelProps) {
 function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: SendPanelProps) {
   const t = useT();
   const router = useRouter();
-  const [info, setInfo] = useState<{ recipients: number; from: string | null; text?: boolean; limited?: number; quiet?: number } | null>(null);
+  const [info, setInfo] = useState<{ recipients: number; from: string | null; address: boolean; text?: boolean; limited?: number; quiet?: number } | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");
   const [at, setAt] = useState(() => localInput(new Date(Date.now() + 3600_000)));
   const [error, setError] = useState<string | null>(null);
@@ -1008,7 +1008,8 @@ function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: Send
   const matched = info?.recipients ?? 0;
   const held = heldOf(matched, holdout);
   const n = matched - held;
-  const blocked = !info ? null : !info.from ? (info.text ? t("Connect Twilio with a sender number in Settings first.") : t("Connect a mail provider in Settings first.")) : n === 0 ? t("Nobody matches. Choose who gets this campaign.") : problem;
+  const noAddress = !!info?.from && !info.address;
+  const blocked = !info ? null : !info.from ? (info.text ? t("Connect Twilio with a sender number in Settings first.") : t("Connect a mail provider in Settings first.")) : !info.address ? t("Add your business name and postal address: campaigns are not sent without them.") : n === 0 ? t("Nobody matches. Choose who gets this campaign.") : problem;
 
   return (
     <section aria-label={t("Send")} className="space-y-4 rounded-2xl border border-line bg-surface p-5">
@@ -1048,7 +1049,12 @@ function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: Send
 
       {timing}
 
-      {(error ?? blocked) && <p role="alert" className="text-[13px] text-stamp">{t((error ?? blocked)!)}</p>}
+      {(error ?? blocked) && (
+        <p role="alert" className="text-[13px] text-stamp">
+          {t((error ?? blocked)!)}
+          {!error && noAddress && <> <Link href="/settings#brand" className="underline">{t("Open Brand settings")}</Link></>}
+        </p>
+      )}
 
       <button
         disabled={pending || !info || !!blocked}

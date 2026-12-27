@@ -1,12 +1,16 @@
 import Papa from "papaparse";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { imports } from "@/db/schema";
-import { normalizeEmail, upsertContact } from "./service";
+import { contacts, imports, messages, sends } from "@/db/schema";
+import { hiddenAddress, normalizeEmail, setStatus, upsertContact } from "./service";
+import { addSuppression, getSuppression, type SuppressionReason } from "./suppression";
 import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+import { enqueue, JOBS } from "@/lib/queue";
+import { isStopping } from "@/lib/stopping";
+import { recordSizes } from "./growth";
 import { m } from "@/lib/i18n/translate";
 
-export type Target = "email" | "firstName" | "lastName" | "tags" | "phone" | "smsConsent" | "whatsappConsent" | { field: string } | "ignore";
+export type Target = "email" | "firstName" | "lastName" | "tags" | "status" | "phone" | "smsConsent" | "whatsappConsent" | { field: string } | "ignore";
 export type Mapping = Record<string, Target>;
 
 export const MAX_BYTES = 20 * 1024 * 1024;
@@ -16,8 +20,13 @@ export const NO_EMAIL = m("Choose which column holds the email address.");
 const CHUNK = 500;
 /** What counts as "agreed" in a consent column. Anything else, also an empty cell, changes nothing. */
 const YES = /^(yes|y|true|1|x)$/i;
+/** Words in a status column, as our own export writes them, that mean this person must not be emailed. The strongest comes last. */
+const STOPPED: readonly string[] = ["unsubscribed", "bounced", "complained"] satisfies SuppressionReason[];
 /** A running import that showed life this recently is not started again. */
 const ALIVE_MS = 5 * 60_000;
+
+/** Our own export puts a ' before a cell that looks like a formula, also before a phone number (see csvCell). */
+const cellText = (v: string | undefined) => (v ?? "").trim().replace(/^'(?=[=+\-@])/, "");
 
 const stripBom = (s: string) => s.replace(/^﻿/, "");
 
@@ -43,12 +52,30 @@ export function guessMapping(columns: string[]): Mapping {
     else if (k === "firstname" || k === "givenname") m[c] = "firstName";
     else if (k === "lastname" || k === "surname" || k === "familyname") m[c] = "lastName";
     else if (k === "tags" || k === "tag") m[c] = "tags";
+    else if (k === "status") m[c] = "status";
     else if (k === "phone" || k === "phonenumber" || k === "mobile" || k === "mobilephone" || k === "cell") m[c] = "phone";
     else if (k === "smsconsent" || k === "acceptssms" || k === "smsoptin") m[c] = "smsConsent";
     else if (k === "whatsappconsent" || k === "acceptswhatsapp" || k === "whatsappoptin") m[c] = "whatsappConsent";
     else m[c] = { field: c };
   }
   return m;
+}
+
+/**
+ * Which of these numbers and addresses were here before: a number we texted, an address of a contact deleted since.
+ * No STOP is written down, so any of them may have sent one, and a file does not make them agree again.
+ */
+async function hereBefore(numbers: string[], addresses: string[]): Promise<Set<string>> {
+  if (!numbers.length || !addresses.length) return new Set();
+  const hidden = new Map(addresses.map((a) => [hiddenAddress(a), a]));
+  const name = sql<string>`left(${sends.email}, ${sql.raw(String(hiddenAddress("").length))})`;
+  const [byFlow, byCampaign, deleted] = [
+    await db.selectDistinct({ phone: messages.to }).from(messages).where(inArray(messages.to, numbers)),
+    await db.selectDistinct({ phone: sends.phone }).from(sends).where(inArray(sends.phone, numbers)),
+    // Deletions from before the address was hidden left it as it was.
+    await db.selectDistinct({ name, email: sends.email }).from(sends).where(and(isNull(sends.contactId), or(inArray(name, [...hidden.keys()]), inArray(sends.email, addresses)))),
+  ];
+  return new Set([...byFlow, ...byCampaign].map((r) => r.phone!).concat(deleted.map((r) => hidden.get(r.name) ?? r.email)));
 }
 
 /** Validates the file and mapping and stores an import, ready for runImport. */
@@ -61,13 +88,15 @@ export async function createImport(input: { fileName: string; csv: string; mappi
   return row.id;
 }
 
-/** Job body: imports every row, updating progress after each chunk. */
+/** Job body: imports every row, updating progress after each chunk. When the worker stops, the next one goes on at the row after the last. */
 export async function runImport(importId: string): Promise<void> {
   const [imp] = await db.select().from(imports).where(eq(imports.id, importId));
   if (!imp || imp.status === "done") return;
   // The queue may start a job again while a slow first run is still going. Leave a live run alone.
   if (imp.status === "running" && imp.heartbeatAt && Date.now() - imp.heartbeatAt.getTime() < ALIVE_MS) return;
-  await db.update(imports).set({ status: "running", added: 0, updated: 0, skipped: 0, skipReasons: {}, heartbeatAt: new Date() }).where(eq(imports.id, importId));
+  // Every row counts as one of the three, so together they say where a stopped run ended. After a crash that is not certain: from the top.
+  const sofar = imp.status === "queued" ? { added: imp.added, updated: imp.updated, skipped: imp.skipped, skipReasons: imp.skipReasons } : { added: 0, updated: 0, skipped: 0, skipReasons: {} };
+  await db.update(imports).set({ ...sofar, status: "running", heartbeatAt: new Date() }).where(eq(imports.id, importId));
 
   try {
     const [header = [], ...rows] = parseAll(imp.csv);
@@ -76,15 +105,31 @@ export async function runImport(importId: string): Promise<void> {
     const targetAt = cols.map((c) => mapping[c] ?? "ignore");
     await db.update(imports).set({ total: rows.length }).where(eq(imports.id, importId));
 
-    let added = 0, updated = 0, skipped = 0;
-    const reasons: Record<string, number> = {};
-    const skip = (why: string) => {
-      skipped++;
+    let { added, updated, skipped } = sofar;
+    const reasons: Record<string, number> = { ...sofar.skipReasons };
+    const asksConsent = targetAt.includes("smsConsent") || targetAt.includes("whatsappConsent");
+    /** Something the owner should know about a row, also when the row itself was imported. */
+    const note = (why: string) => {
       reasons[why] = (reasons[why] ?? 0) + 1;
     };
+    const skip = (why: string) => {
+      skipped++;
+      note(why);
+    };
 
-    for (let start = 0; start < rows.length; start += CHUNK) {
-      for (const cells of rows.slice(start, start + CHUNK)) {
+    for (let start = added + updated + skipped; start < rows.length; start += CHUNK) {
+      const chunk = rows.slice(start, start + CHUNK);
+      const all = (target: Target, read: (v: string) => string | null) => (asksConsent ? chunk.flatMap((cells) => targetAt.flatMap((t, i) => (t === target && read(cellText(cells[i]))) || [])) : []);
+      const numbers = all("phone", normalizePhone);
+      /** Numbers someone here has. Whether they agreed is looked up for each row: a STOP can arrive in the meantime. */
+      const taken = new Set(numbers.length ? (await db.select({ phone: contacts.phone }).from(contacts).where(inArray(contacts.phone, numbers))).map((c) => c.phone) : []);
+      const before = await hereBefore(numbers, all("email", normalizeEmail));
+      for (const cells of chunk) {
+        if (isStopping()) {
+          await db.update(imports).set({ status: "queued", added, updated, skipped, skipReasons: reasons, heartbeatAt: null }).where(eq(imports.id, importId));
+          await enqueue(JOBS.importContacts, { importId }, { startAfter: 30 });
+          return;
+        }
         if (cells.every((v) => !v?.trim())) {
           skip(m("Empty row"));
           continue;
@@ -94,35 +139,76 @@ export async function runImport(importId: string): Promise<void> {
         const tags: string[] = [];
         const fields: Record<string, string> = {};
         let phone = "";
+        let stopped: SuppressionReason | undefined;
+        let confirmed: boolean | undefined;
         const agreed = { sms: false, whatsapp: false };
         targetAt.forEach((t, i) => {
-          const v = (cells[i] ?? "").trim();
+          const v = cellText(cells[i]);
           if (t === "email") email = v;
           else if (t === "firstName") firstName = v || undefined;
           else if (t === "lastName") lastName = v || undefined;
-          else if (t === "phone") phone = v;
+          else if (t === "status") {
+            const s = v.toLowerCase();
+            // A file can have two such columns, when an earlier import kept one as an extra field.
+            if (STOPPED.includes(s)) {
+              if (STOPPED.indexOf(s) > STOPPED.indexOf(stopped ?? "")) stopped = s as SuppressionReason;
+            } else if (s === "subscribed" || s === "pending") confirmed ??= s === "subscribed";
+            // Another word may mean anything ("lead", "vip"): keep it as an extra field, change nothing else.
+            else if (v) fields[cols[i]] = v;
+          } else if (t === "phone") phone = v;
           else if (t === "smsConsent") agreed.sms = YES.test(v);
           else if (t === "whatsappConsent") agreed.whatsapp = YES.test(v);
           else if (t === "tags") tags.push(...v.split(/[,;]/).map((x) => x.trim()).filter(Boolean));
           else if (typeof t === "object" && v) fields[t.field] = v;
         });
-        if (!normalizeEmail(email)) {
+        const address = normalizeEmail(email);
+        if (!address) {
           skip(m("Not a valid email"));
           continue;
         }
-        const r = await upsertContact({ email, firstName, lastName, fields, tags, fromImport: true });
+        const waiting = confirmed === false && !stopped;
+        const [here] = stopped || waiting ? await db.select({ customerOnly: contacts.customerOnly }).from(contacts).where(eq(contacts.email, address)) : [];
+        // Someone already here only gets their details updated: that subscribes nobody.
+        if (waiting && (!here || here.customerOnly)) {
+          skip(m("Has not confirmed the signup yet"));
+          continue;
+        }
+        // Our export calls a buyer who never signed up "unsubscribed" too. Here we know better, and they stay a buyer.
+        const buyer = stopped === "unsubscribed" && !!here?.customerOnly;
+        // Another tool's list may mean it, though, and the file does not say which it is.
+        if (buyer) note(m("Unsubscribed in the file, but only a buyer here: not put on the do-not-email list"));
+        // Before the contact is made, so it is never subscribed. A reason already known here stays, unless the file reports spam.
+        if (stopped && !buyer && (stopped === "complained" || !(await getSuppression(email)))) await addSuppression(email, stopped);
+        const r = await upsertContact({ email, firstName, lastName, fields, tags, fromImport: true, customerOnly: buyer });
         if (r.outcome === "added") added++;
         else updated++;
-        // A number that is not a full international one is left out, and with it the consent: the file only ever adds.
-        if (phone && normalizePhone(phone) && (await setPhone(r.contact.id, phone)).ok) {
-          if (agreed.sms) await setChannelConsent(r.contact.id, "sms", true);
-          if (agreed.whatsapp) await setChannelConsent(r.contact.id, "whatsapp", true);
+        const { status } = r.contact;
+        if (stopped && (status === "subscribed" || status === "pending" || (stopped === "complained" && status !== "complained"))) await setStatus(r.contact.id, stopped, { fromImport: true });
+        if (!phone) continue;
+        // A number that is not a full international one is left out, and with it the consent. So is one that differs from
+        // the number we have, since a new number clears the consent given for the old one: the file only ever adds.
+        const full = normalizePhone(phone);
+        if (!full) note(m("Phone number left out, not a full number with country code"));
+        else if (r.contact.phone && r.contact.phone !== full) note(m("Phone number kept, the file has a different one"));
+        else {
+          const had = { sms: r.contact.smsConsentAt, whatsapp: r.contact.whatsappConsentAt };
+          const isNew = !r.contact.phone;
+          if (isNew && !(await setPhone(r.contact.id, full)).ok) continue;
+          const asked = (["sms", "whatsapp"] as const).filter((ch) => agreed[ch] && !had[ch]);
+          // Someone else with this number and without consent may have taken it back by replying STOP.
+          const others = isNew && asked.length && taken.has(full) ? await db.select({ sms: contacts.smsConsentAt, whatsapp: contacts.whatsappConsentAt }).from(contacts).where(and(eq(contacts.phone, full), ne(contacts.id, r.contact.id))) : [];
+          taken.add(full);
+          const returns = isNew && !others.length && (before.has(full) || before.has(address));
+          const may = asked.filter((ch) => isNew && !returns && others.every((o) => o[ch]));
+          for (const ch of may) await setChannelConsent(r.contact.id, ch, true);
+          if (may.length < asked.length) note(returns ? m("Agreement to texts left out, this person or number was here before") : m("Agreement to texts not changed, the number was already here"));
         }
       }
       await db.update(imports).set({ added, updated, skipped, skipReasons: reasons, heartbeatAt: new Date() }).where(eq(imports.id, importId));
     }
     // the file is no longer needed once imported
     await db.update(imports).set({ status: "done", csv: "" }).where(eq(imports.id, importId));
+    await recordSizes().catch((e) => console.error("[segments] counting sizes failed", e instanceof Error ? e.message : e));
   } catch (e) {
     await db.update(imports).set({ status: "failed", error: e instanceof Error ? e.message : String(e) }).where(eq(imports.id, importId));
     throw e;

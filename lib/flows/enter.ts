@@ -91,13 +91,21 @@ export async function wakeFlows(contactId: string, what: string, at: Date = new 
 
 /**
  * An order is paid for. Ends the flows that end with an order, and goes on with those that wait for one. Only for people who were
- * in the flow when it was placed, and never by the order that brought them in. Never throws.
+ * in the flow by then, and never by the order that brought them in. Never throws.
+ * `at`: when it was paid. For an order not heard of before that is when it was placed, so old orders copied from the shop end nothing.
+ * `placedAt`: an order from before the cart or the look that brought them in, or else from before they came in, is not the one waited for.
  */
-export async function orderEndsWaits(contactId: string, orderId: string, placedAt: Date): Promise<void> {
-  const mine = sql`r.contact_id = ${contactId}::uuid and r.status = 'waiting' and r.entered_at <= ${placedAt.toISOString()}::timestamptz and r.entry_key not like ${`order:${orderId}:%`}`;
+export async function orderEndsWaits(contactId: string, orderId: string, at: Date, placedAt: Date): Promise<void> {
+  // The same moment as visitSince() in engine.ts, for all of a person's flows in one go.
+  const latest = sql`r.entered_at - make_interval(hours => (f.trigger ->> 'hours')::int)`;
+  const since = sql`(case f.trigger ->> 'type'
+    when 'cart_abandoned' then coalesce((select e.created_at from site_events e where e.contact_id = r.contact_id and e.id::text = split_part(r.entry_key, ':', 2)), ${latest})
+    when 'browse_abandoned' then coalesce((select max(e.created_at) from site_events e where e.contact_id = r.contact_id and e.kind = 'product_view' and e.created_at <= ${latest}), ${latest})
+    else r.entered_at end)`;
+  const mine = sql`f.id = r.flow_id and ${placedAt.toISOString()}::timestamptz >= ${since} and r.contact_id = ${contactId}::uuid and r.status = 'waiting' and r.entered_at <= ${at.toISOString()}::timestamptz and r.entry_key not like ${`order:${orderId}:%`}`;
   try {
-    await db.execute(sql`update flow_runs r set status = 'left', reason = ${ORDERED}, waiting_for = null, waiting_at = null from flows f where f.id = r.flow_id and ${mine} and f.rules -> 'exit' ->> 'ordered' = 'true'`);
-    await db.execute(sql`update flow_runs r set waiting_for = ${HAPPENED}, next_at = now() where ${mine} and r.waiting_for = 'order'`);
+    await db.execute(sql`update flow_runs r set status = 'left', reason = ${ORDERED}, waiting_for = null, waiting_at = null from flows f where ${mine} and f.rules -> 'exit' ->> 'ordered' = 'true'`);
+    await db.execute(sql`update flow_runs r set waiting_for = ${HAPPENED}, next_at = now() from flows f where ${mine} and r.waiting_for = 'order'`);
   } catch (e) {
     console.error("[flows] could not tell flows about an order", e instanceof Error ? e.message : e);
   }

@@ -326,7 +326,7 @@ async function FiltersTab() {
   return (
     <Panel flush>
       <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <p className="text-[13px] text-muted">{t("Saved filters pick who gets a campaign. Counts include only subscribed contacts.")}</p>
+        <p className="text-[13px] text-muted">{t("Saved filters pick who gets a campaign. The numbers are subscribed contacts, counted on save, after an import and every night.")}</p>
         <SavedFilterEditor trigger="new" fields={fields} janus={janus.hasKey} />
       </div>
       {filters.length ? (

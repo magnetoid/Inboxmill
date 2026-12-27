@@ -1,11 +1,13 @@
-import { and, count, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, gt, gte, ilike, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { linkOrders } from "@/lib/shop/link";
 import { enterFlows } from "@/lib/flows/enter";
 import { db } from "@/db";
-import { contacts, contactTags, customEvents, reviews, tags } from "@/db/schema";
+import { contacts, contactTags, customEvents, events, messages, orders, reviews, sends, suppressions, tags } from "@/db/schema";
+import { serviceDomain } from "@/lib/campaigns/delivery";
+import { keyedHash } from "@/lib/crypto";
 import { emitContact, type EventType } from "@/lib/events/emit";
 import { filterToSql, type Filter } from "./filter";
-import { addSuppression, getSuppression, isSuppressed, removeSuppression } from "./suppression";
+import { addSuppression, getSuppression, isSuppressed, removeSuppression, type SuppressionReason } from "./suppression";
 import { m } from "@/lib/i18n/translate";
 
 export { isSuppressed };
@@ -76,6 +78,7 @@ export async function upsertContact(input: {
     [contact] = await db.update(contacts).set(patch).where(eq(contacts.id, existing.id)).returning();
     outcome = "updated";
   } else {
+    await nameBlock(email);
     const sup = await getSuppression(email);
     const values = {
       email,
@@ -125,7 +128,7 @@ export async function updateContactDetails(id: string, input: { firstName?: stri
  * Changes a contact's email status. Suppressed statuses also go on the suppression list.
  * Going back to subscribed needs the owner's say-so and is impossible after a spam complaint.
  */
-export async function setStatus(contactId: string, status: ContactStatus, opts: { campaignId?: string; byOwner?: boolean } = {}) {
+export async function setStatus(contactId: string, status: ContactStatus, opts: { campaignId?: string; byOwner?: boolean; /** From a CSV import: a list of thousands is not thousands of webhook calls. */ fromImport?: boolean } = {}) {
   const [c] = await db.select().from(contacts).where(eq(contacts.id, contactId));
   if (!c) throw new Error(m("Contact not found."));
   if (status === "subscribed") {
@@ -140,14 +143,84 @@ export async function setStatus(contactId: string, status: ContactStatus, opts: 
     await addSuppression(c.email, status, opts.campaignId);
   }
   await db.update(contacts).set({ status, statusChangedAt: new Date(), customerOnly: false }).where(eq(contacts.id, contactId));
-  if (c.status !== status) await emitContact(`contact.${status}` as EventType, contactId, status === "subscribed" ? { how: "resubscribed" } : opts.campaignId ? { campaign_id: opts.campaignId } : {});
+  if (c.status !== status && !opts.fromImport) await emitContact(`contact.${status}` as EventType, contactId, status === "subscribed" ? { how: "resubscribed" } : opts.campaignId ? { campaign_id: opts.campaignId } : {});
 }
 
-/** Deletes the contact. Its suppression entry stays, so re-adding the address keeps it unmailable. */
+/**
+ * What is kept instead of the address on emails to a deleted contact. Nobody can read it back, and only this app can make it, so
+ * someone who unsubscribes or reports spam from an old email is still the same person. Hex, because the block list is in lower case.
+ */
+export const hiddenAddress = (email: string) => `deleted-${Buffer.from(keyedHash("address", email.trim().toLowerCase()), "base64url").toString("hex")}`;
+/** That part of the address on an email, or null when it is a real address. */
+export const hiddenPart = (email: string): string | null => /^deleted-[0-9a-f]{64}(?=-)/.exec(email)?.[0] ?? null;
+
+/** Someone blocked after they were deleted is back, so their address is known again: the block goes under it. The stronger reason stays. */
+async function nameBlock(email: string) {
+  const [old] = await db.select().from(suppressions).where(eq(suppressions.email, hiddenAddress(email)));
+  if (!old) return;
+  const named = db.insert(suppressions).values({ ...old, email });
+  await (old.reason === "unsubscribed"
+    ? named.onConflictDoNothing()
+    : named.onConflictDoUpdate({ target: suppressions.email, set: { reason: old.reason, campaignId: old.campaignId }, setWhere: ne(suppressions.reason, "complained") }));
+  await db.delete(suppressions).where(eq(suppressions.email, old.email));
+}
+
+/** The contact behind a hidden address, if they were added again after `since`. Only worked out here, so it goes through everyone new. */
+async function findHidden(hidden: string, since: Date): Promise<string | null> {
+  for (let after = "00000000-0000-0000-0000-000000000000"; ; ) {
+    const rows = await db.select({ id: contacts.id, email: contacts.email }).from(contacts).where(and(gte(contacts.createdAt, since), gt(contacts.id, after))).orderBy(contacts.id).limit(5000);
+    const hit = rows.find((r) => hiddenAddress(r.email) === hidden);
+    if (hit || !rows.length) return hit?.id ?? null;
+    after = rows[rows.length - 1].id;
+  }
+}
+
+/**
+ * Blocks the person an old email went to, whose contact was deleted since: as the contact they are again by now, or else
+ * by what is known of their address, so that adding them later makes a blocked contact (see upsertContact).
+ */
+export async function blockDeleted(send: { email: string; createdAt: Date; campaignId: string }, status: SuppressionReason, address = send.email) {
+  const hidden = hiddenPart(address);
+  const again = hidden ? await findHidden(hidden, send.createdAt) : (await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.email, address)))[0]?.id;
+  if (again) return setStatus(again, status, { campaignId: send.campaignId });
+  if (!hidden) await nameBlock(address);
+  await addSuppression(hidden ?? address, status, send.campaignId);
+}
+
+/**
+ * Deletes the contact, and their address, number and messages wherever else they are kept. The rows the reports count
+ * stay without saying who. Its suppression entry stays, so re-adding the address keeps it unmailable, and so does
+ * unsubscribing or reporting spam later from an email they already have (see hiddenAddress).
+ * Someone who signs up again afterwards starts afresh: a welcome flow they had before is sent to them again.
+ */
 export async function deleteContact(contactId: string) {
-  // What they wrote about products stays, without their name.
-  await db.update(reviews).set({ author: "" }).where(eq(reviews.contactId, contactId));
-  await db.delete(contacts).where(eq(contacts.id, contactId));
+  await db.transaction(async (tx) => {
+    // Locked, so nothing new about them is written in the meantime.
+    const [c] = await tx.select({ email: contacts.email }).from(contacts).where(eq(contacts.id, contactId)).for("update");
+    if (!c) return;
+    // What they wrote about products stays, without their name.
+    await tx.update(reviews).set({ author: "" }).where(eq(reviews.contactId, contactId));
+    await tx.delete(customEvents).where(or(eq(customEvents.contactId, contactId), eq(customEvents.email, c.email)));
+    await tx.update(messages).set({ to: "", body: "", error: null }).where(eq(messages.contactId, contactId));
+    // One made-up address for all their orders: reports tell buyers apart, and who came back, by it.
+    await tx.update(orders).set({ email: `deleted-${contactId}` }).where(or(and(eq(orders.contactId, contactId), sql`${orders.email} is not null`), and(isNull(orders.contactId), eq(orders.email, c.email))));
+    // An address once per campaign, so each row gets its own. A phone of null would make a text an email in the reports.
+    // Also what an earlier deletion left behind, from when it did not clear the address.
+    const theirs = await tx
+      .update(sends)
+      .set({
+        email: sql`${`${hiddenAddress(c.email)}-`}::text || ${sends.id} || ${serviceDomain(c.email)}::text`,
+        phone: sql`case when ${sends.phone} is not null then '' end`,
+        // The mail server's answer often quotes the address. Why an email was skipped is in our own words.
+        error: sql`case when ${sends.status} = 'skipped' then ${sends.error} end`,
+        // Nobody to send it to any more: what the worker does with it too. One it has just claimed is not handed over then.
+        status: sql`case when ${sends.status} in ('queued', 'sending') then 'skipped' else ${sends.status} end`,
+      })
+      .where(or(eq(sends.contactId, contactId), and(isNull(sends.contactId), eq(sends.email, c.email))))
+      .returning({ id: sends.id });
+    if (theirs.length) await tx.update(events).set({ meta: sql`${events.meta} - 'detail'` }).where(and(sql`${events.meta} ? 'detail'`, inArray(events.sendId, theirs.map((s) => s.id))));
+    await tx.delete(contacts).where(eq(contacts.id, contactId));
+  });
 }
 
 export async function setTags(contactId: string, names: string[], opts: { noFlows?: boolean } = {}) {
@@ -181,7 +254,8 @@ export async function listContacts(opts: { search?: string; filter?: Filter | nu
   const q = opts.search?.trim();
   if (q) {
     const like = `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
-    conds.push(or(ilike(contacts.email, like), ilike(contacts.firstName, like), ilike(contacts.lastName, like))!);
+    // The two names together, as the list shows them.
+    conds.push(or(ilike(contacts.email, like), sql`concat_ws(' ', ${contacts.firstName}, ${contacts.lastName}) ilike ${like}`)!);
   }
   if (opts.filter) conds.push(await filterToSql(opts.filter));
   if (opts.where) conds.push(opts.where);

@@ -20,9 +20,18 @@ export type CampaignStats = {
 
 const zero = (): CampaignStats => ({ recipients: 0, sent: 0, delivered: 0, opened: 0, clicked: 0, bounced: 0, unsubscribed: 0, failed: 0, unconfirmed: 0, skipped: 0, queued: 0 });
 
-/** Counts for several campaigns at once. "Sent" means handed to the provider; "delivered" leaves out bounces. */
-export async function listStats(ids: string[]): Promise<Map<string, CampaignStats>> {
-  const out = new Map(ids.map((id) => [id, zero()]));
+/**
+ * Counts for several campaigns at once. "Sent" means handed to the provider; "delivered" leaves out bounces.
+ * Unsubscribes are looked up for each email: a list that does not show them asks without.
+ */
+export async function listStats(ids: string[]): Promise<Map<string, CampaignStats>>;
+export async function listStats(ids: string[], opts: { unsubscribed: false }): Promise<Map<string, Omit<CampaignStats, "unsubscribed">>>;
+export async function listStats(ids: string[], opts?: { unsubscribed: false }): Promise<Map<string, Omit<CampaignStats, "unsubscribed">>> {
+  const empty = () => {
+    const { unsubscribed, ...others } = zero();
+    return opts ? others : { ...others, unsubscribed };
+  };
+  const out = new Map(ids.map((id) => [id, empty()]));
   if (!ids.length) return out;
   const list = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `);
   const rows = await db.execute<Record<string, string>>(
@@ -33,7 +42,7 @@ export async function listStats(ids: string[]): Promise<Map<string, CampaignStat
           count(*) filter (where s.first_opened_at is not null) as opened,
           count(*) filter (where s.first_clicked_at is not null) as clicked,
           count(*) filter (where s.status = 'bounced') as bounced,
-          count(*) filter (where exists (select 1 from events e where e.send_id = s.id and e.campaign_id = s.campaign_id and e.kind = 'unsubscribe')) as unsubscribed,
+          ${opts ? sql`` : sql`count(*) filter (where exists (select 1 from events e where e.send_id = s.id and e.campaign_id = s.campaign_id and e.kind = 'unsubscribe')) as unsubscribed,`}
           count(*) filter (where s.status = 'failed') as failed,
           count(*) filter (where s.status = 'unconfirmed') as unconfirmed,
           count(*) filter (where s.status = 'skipped') as skipped,
@@ -41,8 +50,8 @@ export async function listStats(ids: string[]): Promise<Map<string, CampaignStat
         from sends s where s.campaign_id in (${list}) group by s.campaign_id`,
   );
   for (const r of rows.rows) {
-    const s = zero();
-    for (const k of Object.keys(s) as (keyof CampaignStats)[]) s[k] = Number(r[k]);
+    const s = empty();
+    for (const k of Object.keys(s) as (keyof typeof s)[]) s[k] = Number(r[k]);
     out.set(r.id, s);
   }
   return out;
@@ -66,16 +75,19 @@ export async function linkStats(id: string): Promise<{ url: string; clicks: numb
 /** Email activity (texts are not in it) for the last `days` days (UTC), today included. Days with nothing are zero. */
 export async function overviewStats(days: number): Promise<{ sent: number; delivered: number; opened: number; clicked: number; byDay: { day: string; sent: number; opened: number; clicked: number }[] }> {
   const n = Math.max(1, Math.min(366, Math.floor(days)));
+  const from = dayStart(n - 1);
   const rows = await db.execute<{ day: string; sent: string; delivered: string; opened: string; clicked: string }>(
     sql`with d as (
           select generate_series((now() at time zone 'utc')::date - ${n - 1}::int, (now() at time zone 'utc')::date, interval '1 day')::date as day
-        )
-        select to_char(d.day, 'YYYY-MM-DD') as day,
-          (select count(*) from sends s where s.phone is null and s.status in ('sent', 'bounced', 'complained') and (s.sent_at at time zone 'utc')::date = d.day) as sent,
-          (select count(*) from sends s where s.phone is null and s.status in ('sent', 'complained') and (s.sent_at at time zone 'utc')::date = d.day) as delivered,
-          (select count(*) from sends s where s.phone is null and (s.first_opened_at at time zone 'utc')::date = d.day) as opened,
-          (select count(*) from sends s where s.phone is null and (s.first_clicked_at at time zone 'utc')::date = d.day) as clicked
-        from d order by d.day`,
+        ),
+        s as (
+          select (sent_at at time zone 'utc')::date as day, count(*) as sent, count(*) filter (where status <> 'bounced') as delivered
+          from sends where phone is null and status in ('sent', 'bounced', 'complained') and sent_at >= ${from} group by 1),
+        o as (select (first_opened_at at time zone 'utc')::date as day, count(*) as opened from sends where phone is null and first_opened_at >= ${from} group by 1),
+        c as (select (first_clicked_at at time zone 'utc')::date as day, count(*) as clicked from sends where phone is null and first_clicked_at >= ${from} group by 1)
+        select to_char(d.day, 'YYYY-MM-DD') as day, coalesce(s.sent, 0) as sent, coalesce(s.delivered, 0) as delivered,
+          coalesce(o.opened, 0) as opened, coalesce(c.clicked, 0) as clicked
+        from d left join s on s.day = d.day left join o on o.day = d.day left join c on c.day = d.day order by d.day`,
   );
   const byDay = rows.rows.map((r) => ({ day: r.day, sent: Number(r.sent), opened: Number(r.opened), clicked: Number(r.clicked) }));
   const sum = (k: "sent" | "delivered" | "opened" | "clicked") => rows.rows.reduce((a, r) => a + Number(r[k]), 0);

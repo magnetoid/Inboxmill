@@ -13,7 +13,7 @@ export type OutgoingEmail = {
  */
 export type SendResult =
   | { ok: true; messageId: string }
-  | { ok: false; permanent: boolean; error: string; scope?: "account" | "unknown" };
+  | { ok: false; permanent: boolean; error: string; scope?: "account" | "unknown"; /** The server says there is no such mailbox. */ recipient?: true };
 
 export interface MailProvider {
   send(email: OutgoingEmail): Promise<SendResult>;

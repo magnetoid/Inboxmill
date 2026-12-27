@@ -3,6 +3,9 @@
 import { sunset } from "@/lib/contacts/quiet";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
+import { contacts } from "@/db/schema";
+import { hasAddress } from "@/lib/campaigns/preflight";
+import { getActiveProviderRow } from "@/lib/providers";
 import { getShop } from "@/lib/shop/connection";
 import { COUNTED } from "@/lib/shop/link";
 import { getFormat, getT } from "@/lib/i18n/server";
@@ -121,14 +124,15 @@ export async function topFlows(days: number, limit = 5): Promise<FlowSales[]> {
  */
 export async function audienceChange(days: number): Promise<{ subscribed: number; joined: number; left: number; daily: number[] }> {
   const n = clamp(days);
+  const from = dayStart(n - 1);
   const [[{ subscribed }], series] = await Promise.all([
     db.execute<{ subscribed: number }>(sql`select count(*)::int as subscribed from contacts where status = 'subscribed'`).then((r) => r.rows),
     db.execute<{ joined: number; left: number }>(sql`
-      with d as (select generate_series(${today} - ${n - 1}::int, ${today}, interval '1 day')::date as day)
-      select
-        (select count(*)::int from contacts c where c.status <> 'pending' and (c.created_at at time zone 'utc')::date = d.day) as joined,
-        (select count(*)::int from suppressions x where (x.created_at at time zone 'utc')::date = d.day) as left
-      from d order by d.day`),
+      with d as (select generate_series(${today} - ${n - 1}::int, ${today}, interval '1 day')::date as day),
+      j as (select (created_at at time zone 'utc')::date as day, count(*) as n from contacts where status <> 'pending' and created_at >= ${from} group by 1),
+      l as (select (created_at at time zone 'utc')::date as day, count(*) as n from suppressions where created_at >= ${from} group by 1)
+      select coalesce(j.n, 0)::int as joined, coalesce(l.n, 0)::int as left
+      from d left join j on j.day = d.day left join l on l.day = d.day order by d.day`),
   ]);
   const days_ = series.rows.map((r) => ({ joined: Number(r.joined), left: Number(r.left) }));
   const daily = new Array<number>(n);
@@ -189,6 +193,20 @@ export async function homeState(): Promise<{ started: boolean; figures: boolean 
       select exists (select 1 from sends where sent_at is not null) or exists (select 1 from campaigns where status in ('sending', 'paused', 'sent')) as started, exists (select 1 from orders) as shop`)
   ).rows;
   return { started: r.started, figures: r.started || r.shop };
+}
+
+/** Which of the steps before a first campaign are done. A provider that refused its details at the last check is not. */
+export async function firstSteps(): Promise<{ provider: boolean; address: boolean; contacts: boolean }> {
+  const [provider, address, people] = await Promise.all([getActiveProviderRow(), hasAddress(), db.select({ id: contacts.id }).from(contacts).limit(1)]);
+  return { provider: !!provider && !provider.lastError, address, contacts: people.length > 0 };
+}
+
+/** Live flows with a paused email: people go past it without getting it. */
+export async function stoppedFlows(): Promise<{ id: string; name: string; emails: number }[]> {
+  const r = await db.execute<{ id: string; name: string; emails: number }>(
+    sql`select f.id, f.name, count(*)::int as emails from campaigns c join flows f on f.id = c.flow_id where f.status = 'live' and c.status = 'paused' group by f.id, f.name order by f.name`,
+  );
+  return r.rows.map((x) => ({ id: x.id, name: x.name, emails: Number(x.emails) }));
 }
 
 export type Upcoming = { kind: "campaign" | "social"; id: string; name: string; at: Date; detail: string };
