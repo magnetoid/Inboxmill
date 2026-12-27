@@ -641,7 +641,7 @@ test("the owner connects a shop, sees a contact's orders and filters on them", a
     await expect(page.getByText(woo.url)).toBeVisible();
     await page.getByRole("button", { name: "Update now" }).click();
     await expect(page.getByText(/2 products, 3 orders/)).toBeVisible();
-    await docsPicture(page, "settings-shop", { ready: page.getByRole("button", { name: "Update now" }), at: page.getByRole("heading", { name: "Links and sales" }) });
+    await docsPicture(page, "settings-shop", { ready: page.getByRole("button", { name: "Update now" }), at: page.locator("#shop") });
 
     // The visitor from the popup bought something: it is on their page, and the refunded order does not count
     await page.goto("/audience?q=visitor%40example.com");
