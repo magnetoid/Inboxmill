@@ -100,8 +100,9 @@ export function WorkspacesPanel({ rows, host }: { rows: WorkspaceRowView[]; host
                 ) : (
                   <span className="block truncate text-xs text-stamp">{w.error ?? t("Not finished.")}</span>
                 )}
+                {w.status === "ready" && w.error && <span className="mt-1 block break-words text-xs text-stamp">{t("The last update of its database failed, so some screens and sends may not work. Restart Inboxmill to try again. The reason: {error}", { error: w.error })}</span>}
               </span>
-              {w.status === "ready" ? <Badge tone="leaf">{t("Ready")}</Badge> : w.status === "failed" ? <Badge tone="stamp">{t("Failed")}</Badge> : <Badge tone="wheat">{t("Being made")}</Badge>}
+              {w.status === "ready" && w.error ? <Badge tone="stamp">{t("Not up to date")}</Badge> : w.status === "ready" ? <Badge tone="leaf">{t("Ready")}</Badge> : w.status === "failed" ? <Badge tone="stamp">{t("Failed")}</Badge> : <Badge tone="wheat">{t("Being made")}</Badge>}
               {w.status === "failed" && (
                 <button type="button" disabled={pending} onClick={() => start(async () => void (await removeFailedWorkspaceAction(w.id)))} className={quiet}>
                   {t("Remove")}

@@ -80,12 +80,12 @@ export default async function Audience({ searchParams }: { searchParams: Promise
         ))}
       </div>
 
-      {tab === "contacts" ? <ContactsTab sp={sp} empty={counts.total === 0} /> : tab === "filters" ? <FiltersTab /> : <TopicsTab />}
+      {tab === "contacts" ? <ContactsTab sp={sp} all={counts.total} /> : tab === "filters" ? <FiltersTab /> : <TopicsTab />}
     </>
   );
 }
 
-async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
+async function ContactsTab({ sp, all }: { sp: Search; all: number }) {
   const t = await getT();
   const f = await getFormat();
   const fmt = (n: number) => f.number(n);
@@ -94,7 +94,7 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
   const saved = sp.filter ? await getSavedFilter(sp.filter) : null;
   const group = CUSTOMER_GROUPS.find((g) => g === sp.group) ?? null;
   const groupFilter: Filter | null = group ? { version: 1, match: "all", conditions: [{ type: "customer_group", group }] } : null;
-  const [{ rows, total }, top, groups, shop, moved, growth, words] = await Promise.all([listContacts({ search: sp.q, filter: saved?.filter ?? groupFilter, page, pageSize: PAGE_SIZE }),
+  const [{ rows, total }, top, groups, shop, moved, growth, words] = await Promise.all([listContacts({ search: sp.q, filter: saved?.filter ?? groupFilter, page, pageSize: PAGE_SIZE, total: all }),
     topPredictions(5),
     groupCounts(),
     getShop(),
@@ -106,7 +106,7 @@ async function ContactsTab({ sp, empty }: { sp: Search; empty: boolean }) {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const qs = (p: number) => `/audience?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.filter ? { filter: sp.filter } : group ? { group } : {}), page: String(p) })}`;
 
-  if (empty)
+  if (all === 0)
     return (
       <Panel>
         <div className="py-10 text-center">
@@ -326,7 +326,7 @@ async function FiltersTab() {
   return (
     <Panel flush>
       <div className="flex items-center justify-between border-b border-line px-5 py-3">
-        <p className="text-[13px] text-muted">{t("Saved filters pick who gets a campaign. Counts include only subscribed contacts.")}</p>
+        <p className="text-[13px] text-muted">{t("Saved filters pick who gets a campaign. The numbers are subscribed contacts, counted on save, after an import and every night.")}</p>
         <SavedFilterEditor trigger="new" fields={fields} janus={janus.hasKey} />
       </div>
       {filters.length ? (

@@ -80,20 +80,22 @@ export async function saveOrder(o: ShopOrder): Promise<void> {
   const refundedCents = o.refundedCents || (o.status === "refunded" ? o.totalCents : 0);
   const row = { number: o.number, email: o.email, status: o.status, totalCents: o.totalCents, currency: o.currency, placedAt: o.placedAt, items: o.items, refundedCents, ...(o.stage ? { stage: o.stage } : {}), ...(o.tracking ? { tracking: o.tracking } : {}), ...(o.country ? { country: o.country, city: o.city ?? null } : {}) };
   const [before] = await db.select({ status: orders.status, stage: orders.stage, refundedCents: orders.refundedCents }).from(orders).where(eq(orders.externalId, o.externalId));
+  // Its buyer was deleted here (see deleteContact for the made-up address): that address stays, and the order is nobody's, also when they are added again.
+  const deleted = sql<boolean>`coalesce(${orders.email} ~ '^deleted-[0-9a-f-]{36}$', false)`;
   const [saved] = await db
     .insert(orders)
     .values({ externalId: o.externalId, contactId: contact?.id ?? null, stage: "none", ...row })
     // An order already joined to a contact stays joined, whatever address a later change carries.
-    .onConflictDoUpdate({ target: orders.externalId, set: { ...row, contactId: sql`coalesce(${orders.contactId}, ${contact?.id ?? null}::uuid)` } })
-    .returning({ id: orders.id, contactId: orders.contactId });
+    .onConflictDoUpdate({ target: orders.externalId, set: { ...row, email: sql`case when ${deleted} then ${orders.email} else excluded.email end`, contactId: sql`case when ${deleted} then ${orders.contactId} else coalesce(${orders.contactId}, ${contact?.id ?? null}::uuid) end` } })
+    .returning({ id: orders.id, contactId: orders.contactId, deleted });
   await attribute([saved.id]);
   // The moment it counts as paid, not each time the shop sends it again.
   const paid = (status: string | undefined) => (COUNTED as readonly string[]).includes(status ?? "");
-  if (saved.contactId && paid(o.status) && !paid(before?.status)) await orderEndsWaits(saved.contactId, saved.id, o.placedAt);
+  if (saved.contactId && paid(o.status) && !paid(before?.status)) await orderEndsWaits(saved.contactId, saved.id, before ? new Date() : o.placedAt, o.placedAt);
   const news = newsOf(before, { ...row, stage: o.stage });
   if (!news.length) return;
   let who = saved.contactId;
-  if (!who && o.email && (await wantsBuyers(news.map((n) => n.what)))) who = (await upsertContact({ email: o.email, firstName: o.firstName, lastName: o.lastName, source: "Shop order", customerOnly: true })).contact.id;
+  if (!who && o.email && !saved.deleted && (await wantsBuyers(news.map((n) => n.what)))) who = (await upsertContact({ email: o.email, firstName: o.firstName, lastName: o.lastName, source: "Shop order", customerOnly: true })).contact.id;
   if (who) for (const n of news) await enterOrderFlows(n.what, who, `order:${saved.id}:${n.key}`);
 }
 

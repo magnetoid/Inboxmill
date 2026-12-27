@@ -4,9 +4,10 @@ import { Badge, PageHeader, Panel, td, th, type Tone } from "@/components/ui";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { requireUser } from "@/lib/session";
-import { listCampaigns, type CampaignStatus } from "@/lib/campaigns/service";
+import { listCampaignPage, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats } from "@/lib/campaigns/stats";
-import { NewCampaignButton, RowActions } from "./list-client";
+import { NewCampaign } from "@/components/new-campaign";
+import { RowActions } from "./list-client";
 import { titled } from "@/lib/page-title";
 
 const tabs = [
@@ -29,20 +30,21 @@ const statusLabel: Record<CampaignStatus, [string, Tone]> = {
 
 export const generateMetadata = titled(m("Campaigns"));
 
-export default async function Campaigns({ searchParams }: { searchParams: Promise<{ status?: string }> }) {
+export default async function Campaigns({ searchParams }: { searchParams: Promise<{ status?: string; page?: string }> }) {
   await requireUser("view");
   const t = await getT();
   const f = await getFormat();
   const when = (d: Date | null) => (d ? f.dateWith(d, { day: "numeric", month: "short" }) : null);
-  const { status } = await searchParams;
+  const { status, page: asked } = await searchParams;
   const tab = tabs.find((x) => x.key === status) ?? tabs[0];
-  const rows = await listCampaigns(tab.statuses ? [...tab.statuses] : undefined);
-  const stats = await listStats(rows.map((r) => r.id));
+  const { rows, page, pages } = await listCampaignPage(tab.statuses ? [...tab.statuses] : undefined, Number(asked));
+  const stats = await listStats(rows.map((r) => r.id), { unsubscribed: false });
+  const qs = (p: number) => `/campaigns?${new URLSearchParams({ ...(tab.key === "all" ? {} : { status: tab.key }), page: String(p) })}`;
   const pct = (part: number, whole: number) => (whole ? f.percent(part / whole) : "–");
 
   return (
     <>
-      <PageHeader title={t("Campaigns")} lead={t("One-off emails to everyone subscribed or to a saved filter.")} actions={<NewCampaignButton />} />
+      <PageHeader title={t("Campaigns")} lead={t("One-off emails to everyone subscribed or to a saved filter.")} actions={<NewCampaign />} />
 
       <div className="mb-4 flex gap-1 overflow-x-auto" role="tablist">
         {tabs.map((x) => (
@@ -63,7 +65,7 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
           <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
             <Mail className="text-blue" />
             <p className="font-semibold">{tab.key === "all" ? t("No campaigns yet. Write your first one.") : t("Nothing here yet.")}</p>
-            {tab.key === "all" && <NewCampaignButton />}
+            {tab.key === "all" && <NewCampaign />}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -104,6 +106,23 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        {pages > 1 && (
+          <div className="num flex items-center justify-between border-t border-line px-5 py-3 text-[13px]">
+            <span className="text-muted">{t("Page {page} of {pages}", { page, pages })}</span>
+            <div className="flex gap-2">
+              {page > 1 && (
+                <Link href={qs(page - 1)} className="rounded-lg border border-line px-3 py-1.5 font-medium hover:bg-mist">
+                  {t("Previous")}
+                </Link>
+              )}
+              {page < pages && (
+                <Link href={qs(page + 1)} className="rounded-lg border border-line px-3 py-1.5 font-medium hover:bg-mist">
+                  {t("Next")}
+                </Link>
+              )}
+            </div>
           </div>
         )}
       </Panel>

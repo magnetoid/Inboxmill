@@ -13,7 +13,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const workspaces = mine.map((m) => ({ name: m.workspace.name, url: m.workspace.baseUrl, current: m.workspace.baseUrl === here.baseUrl }));
   return (
     <RoleProvider role={owner.role}>
-      <Shell owner={{ name: owner.name, email: owner.email, role: owner.role }} sending={!!provider} shop={!!shop} workspaces={workspaces}>
+      <Shell owner={{ name: owner.name, email: owner.email, role: owner.role }} sending={provider ? (provider.lastError ? "check" : "yes") : "no"} shop={!!shop} workspaces={workspaces}>
         <ConfirmProvider>{children}</ConfirmProvider>
       </Shell>
     </RoleProvider>

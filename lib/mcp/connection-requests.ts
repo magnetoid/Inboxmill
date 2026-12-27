@@ -9,7 +9,7 @@ import { agentKeys, connectionRequests } from "@/db/schema";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import type { Actor } from "@/lib/audit";
 import { connect, describeValues, DIALOG_CONNECTORS, findConnector, schemaOf } from "@/lib/connectors/registry";
-import { saveProvider } from "@/lib/providers";
+import { checkActiveProvider, saveProvider } from "@/lib/providers";
 import { saveTextSettings } from "@/lib/channels/settings";
 import { connectShop, getShop } from "@/lib/shop/connection";
 import { shopConnector } from "@/lib/shop/connectors";
@@ -181,6 +181,12 @@ export async function approveRequest(id: string, actor: Actor = { kind: "user" }
   if (result.ok) await db.update(connectionRequests).set({ status: "approved", payload: "", error: null, decidedAt: new Date() }).where(eq(connectionRequests.id, id));
   else await db.update(connectionRequests).set({ status: "pending", error: result.error }).where(eq(connectionRequests.id, id));
   return result;
+}
+
+/** After a yes to a mail provider: what it said against the details, or null. Apart from the approval, which must not hang on a slow server. */
+export async function checkApproved(id: string): Promise<string | null> {
+  const [r] = await db.select({ kind: connectionRequests.kind, status: connectionRequests.status }).from(connectionRequests).where(eq(connectionRequests.id, id));
+  return r?.kind === "mail_provider" && r.status === "approved" ? checkActiveProvider() : null;
 }
 
 /** The owner says no, or the agent takes it back (`keyId` set). The stored values are dropped. */

@@ -31,7 +31,7 @@ services:
       # - .:/workspace
     depends_on:
       app:
-        condition: service_started
+        condition: service_healthy
     # Reachable only from the other Inboxmill containers. Do not publish this port.
 
 volumes:

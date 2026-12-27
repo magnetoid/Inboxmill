@@ -2,7 +2,8 @@ import { m } from "@/lib/i18n/translate";
 import { customerLocale, customerT } from "@/lib/i18n/server";
 import type { Locale } from "@/lib/i18n/locales";
 import { baseUrl } from "@/lib/workspace/context";
-import { isNull, and, desc, eq, inArray } from "drizzle-orm";
+import { isNull, and, desc, eq, getTableColumns, inArray } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { db } from "@/db";
 import { campaigns, flows, testSends, type FeedPost } from "@/db/schema";
@@ -59,7 +60,7 @@ export const NO_PROVIDER = m("Connect a mail provider in Settings first.");
 const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
 
 const starter = (): Block[] => [{ id: crypto.randomUUID().slice(0, 8), type: "text", text: "Hi {{first_name|there}},\n\nWrite your message here." }];
-const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[], styles: row.styles as ThemePatch | null });
+export const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[], styles: row.styles as ThemePatch | null });
 
 /** Said to anyone, agent or owner, who tries to change a campaign that waits for approval. */
 export const WAITING = m("This campaign waits for the owner's approval and cannot be changed. Withdraw the request first.");
@@ -163,7 +164,16 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   }
   // The status is checked again in the update itself, so an edit cannot slip in beside a send request, nor a blog that was not read beside a schedule.
   const now = set.blocks ? [c.status] : allowed;
-  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, now))).returning();
+  const row = await db.transaction(async (tx) => {
+    const [before] = await tx.select({ filter: campaigns.filter, topicId: campaigns.topicId }).from(campaigns).where(eq(campaigns.id, id)).for("update");
+    const [saved] = await tx.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, now))).returning();
+    if (saved?.status === "scheduled" && saved.recipientsFixedAt && !isDeepStrictEqual(before, { filter: saved.filter, topicId: saved.topicId })) {
+      // send.ts needs this file while it loads, so it is loaded only here.
+      const { listAgain } = await import("./send");
+      await listAgain(tx, toCampaign(saved));
+    }
+    return saved;
+  });
   if (!row) throw new Error(allowed.includes("scheduled") ? WAITING : DRAFT_ONLY);
   return toCampaign(row);
 }
@@ -250,6 +260,20 @@ export async function listCampaigns(status?: CampaignStatus | CampaignStatus[]):
     .where(and(isNull(campaigns.flowId), status ? inArray(campaigns.status, Array.isArray(status) ? status : [status]) : undefined))
     .orderBy(desc(campaigns.createdAt));
   return rows.map(toCampaign);
+}
+
+/** A campaign without the email itself, which can be long. */
+export type CampaignRow = Omit<Campaign, "html" | "blocks" | "posts" | "styles">;
+
+/** One page of the list, newest first. Asked for a page that is not there, it gives the nearest one. */
+export async function listCampaignPage(status?: CampaignStatus[], page = 1, pageSize = 50): Promise<{ rows: CampaignRow[]; total: number; page: number; pages: number }> {
+  const where = and(isNull(campaigns.flowId), status ? inArray(campaigns.status, status) : undefined);
+  const total = await db.$count(campaigns, where);
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const at = Math.min(pages, Math.max(1, Math.floor(page) || 1));
+  const { html: _html, blocks: _blocks, posts: _posts, styles: _styles, ...columns } = getTableColumns(campaigns);
+  const rows = await db.select(columns).from(campaigns).where(where).orderBy(desc(campaigns.createdAt), desc(campaigns.id)).limit(pageSize).offset((at - 1) * pageSize);
+  return { rows, total, page: at, pages };
 }
 
 const plain = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();

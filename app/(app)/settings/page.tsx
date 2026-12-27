@@ -103,7 +103,7 @@ async function Activity() {
   const rows = await activity(200);
   const [t, f] = await Promise.all([getT(), getFormat()]);
   return (
-    <Panel id="activity" title={t("Activity")} aside={<span className="text-xs text-muted">{t("Latest {n, number}", { n: rows.length })}</span>} className="mt-5" flush>
+    <Panel id="activity" title={t("Activity")} aside={<span className="text-xs text-muted">{t("Latest {n, number}", { n: rows.length })}</span>} flush>
       {rows.length === 0 ? (
         <p className="p-5 text-[13.5px] text-muted">{t("Nothing yet. Invitations, role changes, approvals and connections show here.")}</p>
       ) : (
@@ -144,6 +144,7 @@ export default async function Settings() {
         fromEmail: row.fromEmail,
         ratePerSecond: row.ratePerSecond,
         lastNotificationAt: row.lastNotificationAt?.toISOString() ?? null,
+        lastError: row.lastError,
       }
     : null;
   const keys: KeyRow[] = (await listKeys()).map((k) => ({
@@ -170,9 +171,17 @@ export default async function Settings() {
   const active = keys.filter((k) => !k.revoked).length;
   const connected = new Map((await listConnections()).map((c) => [c.connector, c]));
   const connections: ConnectionRow[] = CONNECTORS.map((c) => ({ id: c.id, label: c.label, group: c.group, detail: c.detail, panel: c.panel ?? null, fields: c.fields ?? [], connected: connected.has(c.id), config: (c.fields ? connected.get(c.id)?.config : null) ?? {}, error: connected.get(c.id)?.lastError ?? null }));
+  // The ones people look for, and only panels that every owner and admin has.
+  const parts = [["mail", t("Mail provider")], ["brand", t("Brand")], ["domains", t("Sending domains")], ["sending", t("Sending rules")], ["team", t("Team")], ["text", t("Text messages")], ["site", t("Site tracking and popups")], ["shop", t("Shop")], ["connections", t("Connections")], ["agents", t("Agent and API access")]];
   return (
     <>
       <PageHeader title={t("Settings")} lead={t("Choose who delivers your messages, manage sending domains, and connect a shop if you have one.")} />
+
+      <nav aria-label={t("Parts of this page")} className="-mt-2 mb-5 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+        {parts.map(([id, name]) => (
+          <a key={id} href={`#${id}`} className="py-1 font-medium text-muted hover:text-blue hover:underline">{name}</a>
+        ))}
+      </nav>
 
       {requests.length > 0 && (
         <Panel title={t("Waiting for your approval")} aside={<Badge tone="wheat">{t("{n, plural, one {# request} other {# requests}}", { n: requests.length })}</Badge>} className="mb-5" flush>
@@ -180,12 +189,17 @@ export default async function Settings() {
         </Panel>
       )}
 
-      <Language meId={me.id} canManage />
-      <Team meId={me.id} canManage />
-      <WorkspaceSettings />
-
-      <Panel id="mail" title={t("Mail provider")} aside={row ? <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="wheat">{t("Not connected")}</Badge>} className="mb-5" flush>
+      {/* First what a new owner needs in the first hour. "Set it up above" in Customer page and "below" in Janus count on this order. */}
+      <Panel id="mail" title={t("Mail provider")} aside={row ? row.lastError ? <Badge tone="wheat">{t("Needs a look")}</Badge> : <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="wheat">{t("Not connected")}</Badge>} className="mb-5" flush>
         <ProviderPanel saved={saved} webhookUrl={`${base}/api/webhooks/ses`} hookUrls={hookUrls} />
+      </Panel>
+
+      <Panel id="brand" title={t("Brand")} className="mb-5" flush>
+        <BrandPanel brand={await getBrand()} />
+      </Panel>
+
+      <Panel id="domains" title={t("Sending domains")} className="mb-5" flush>
+        <DomainsPanel rows={domains} fromDomain={row?.fromEmail.split("@")[1]?.toLowerCase() ?? null} />
       </Panel>
 
       <Panel id="sending" title={t("Sending rules")} className="mb-5" flush>
@@ -196,16 +210,20 @@ export default async function Settings() {
         <QuietPanel months={quietRule.months} quietNow={quietNow} />
       </Panel>
 
-      <Panel id="blog" title={t("New blog posts")} aside={postDrafts.on ? <Badge tone="leaf">{t("On")}</Badge> : undefined} className="mb-5" flush>
-        <BlogPanel view={postDrafts} templates={ownTemplates.map((x) => ({ id: x.id, name: x.name }))} />
-      </Panel>
-
       <Panel id="measuring" title={t("Links and sales")} className="mb-5" flush>
         <MeasuringPanel view={measuring} />
       </Panel>
 
-      <Panel id="shop" title={t("Shop")} aside={shop.connected ? shop.lastError ? <Badge tone="wheat">{t("Needs a look")}</Badge> : <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="grey">{t("Not connected")}</Badge>} className="mb-5" flush>
-        <ShopPanel shop={shop.connected ? { platform: shop.platform, url: shop.url!, currency: shop.currency, webhooks: shop.webhooks, lastSyncAt: shop.lastSyncAt?.toISOString() ?? null, lastError: shop.lastError, products: shop.products, orders: shop.allOrders } : null} />
+      <Panel id="blog" title={t("New blog posts")} aside={postDrafts.on ? <Badge tone="leaf">{t("On")}</Badge> : undefined} className="mb-5" flush>
+        <BlogPanel view={postDrafts} templates={ownTemplates.map((x) => ({ id: x.id, name: x.name }))} />
+      </Panel>
+
+      <Team meId={me.id} canManage />
+      <Language meId={me.id} canManage />
+      <WorkspaceSettings />
+
+      <Panel id="text" title={t("Text messages and notifications")} aside={text ? <Badge tone="leaf">{t("Twilio connected")}</Badge> : <Badge tone="grey">{t("Twilio not connected")}</Badge>} className="mb-5" flush>
+        <ChannelsPanel view={{ text, hookUrl: `${base}/api/webhooks/twilio`, push, workerLine: pushWorkerLine(base), timeZone, zones }} />
       </Panel>
 
       <Panel id="site" title={t("Site tracking and popups")} aside={seen.hosts.length ? <Badge tone="leaf">{t("Recording")}</Badge> : sites.length ? <Badge tone="wheat">{t("No activity yet")}</Badge> : <Badge tone="grey">{t("Not set up")}</Badge>} className="mb-5" flush>
@@ -219,15 +237,19 @@ export default async function Settings() {
         </div>
       </Panel>
 
+      <Panel id="shop" title={t("Shop")} aside={shop.connected ? shop.lastError ? <Badge tone="wheat">{t("Needs a look")}</Badge> : <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="grey">{t("Not connected")}</Badge>} className="mb-5" flush>
+        <ShopPanel shop={shop.connected ? { platform: shop.platform, url: shop.url!, currency: shop.currency, webhooks: shop.webhooks, lastSyncAt: shop.lastSyncAt?.toISOString() ?? null, lastError: shop.lastError, products: shop.products, orders: shop.allOrders } : null} />
+      </Panel>
+
       <Panel id="customers" title={t("Customer page")} aside={hub.on ? <Badge tone="leaf">{t("On")}</Badge> : <Badge tone="grey">{t("Off")}</Badge>} className="mb-5" flush>
         <HubPanel view={{ on: hub.on, url: `${base}/account`, mail: !!row, site: sites.length > 0, lists: lists.lists, wished: wished.map((w) => ({ name: w.name, people: w.people })) }} />
       </Panel>
 
-      <Panel id="text" title={t("Text messages and notifications")} aside={text ? <Badge tone="leaf">{t("Twilio connected")}</Badge> : <Badge tone="grey">{t("Twilio not connected")}</Badge>} className="mb-5" flush>
-        <ChannelsPanel view={{ text, hookUrl: `${base}/api/webhooks/twilio`, push, workerLine: pushWorkerLine(base), timeZone, zones }} />
+      <Panel id="connections" title={t("Connections")} className="mb-5" flush>
+        <ConnectionsPanel rows={connections} />
       </Panel>
 
-      <Panel title="Janus" aside={janus.hasKey ? <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="grey">{t("Not connected")}</Badge>} className="mb-5" flush>
+      <Panel id="janus" title="Janus" aside={janus.hasKey ? <Badge tone="leaf">{t("Connected")}</Badge> : <Badge tone="grey">{t("Not connected")}</Badge>} className="mb-5" flush>
         <JanusPanel url={janus.url} hasKey={janus.hasKey} door={`${base}/api/mcp`} />
       </Panel>
 
@@ -237,18 +259,6 @@ export default async function Settings() {
 
       <Panel id="webhooks" title={t("Webhooks")} aside={webhooks.length ? <Badge tone="leaf">{t("{n, plural, one {# address} other {# addresses}}", { n: webhooks.length })}</Badge> : <Badge tone="grey">{t("None")}</Badge>} className="mb-5" flush>
         <WebhooksPanel rows={webhooks} choices={Object.entries(EVENT_TYPES).map(([type, help]) => ({ type, help }))} />
-      </Panel>
-
-      <Panel id="brand" title={t("Brand")} className="mb-5" flush>
-        <BrandPanel brand={await getBrand()} />
-      </Panel>
-
-      <Panel id="domains" title={t("Sending domains")} className="mb-5" flush>
-        <DomainsPanel rows={domains} fromDomain={row?.fromEmail.split("@")[1]?.toLowerCase() ?? null} />
-      </Panel>
-
-      <Panel id="connections" title={t("Connections")} flush>
-        <ConnectionsPanel rows={connections} />
       </Panel>
 
       <Activity />

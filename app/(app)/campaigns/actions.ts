@@ -3,6 +3,7 @@ import { reviewCards } from "@/lib/reviews/email";
 import { listReviews } from "@/lib/reviews/service";
 import type { CouponSettings, AbTest } from "@/db/schema";
 import { countCampaignRecipients, countQuietLeftOut } from "@/lib/campaigns/audience";
+import { countRecipients } from "@/lib/contacts/filter";
 
 import { approveRequest, declineRequest } from "@/lib/campaigns/approval";
 import { revalidatePath } from "next/cache";
@@ -25,7 +26,7 @@ import { baseUrl } from "@/lib/workspace/context";
 import { productCategories, searchProducts } from "@/lib/shop/products";
 import { sampleHtml } from "@/lib/email/merge";
 import { cancelCampaign, pauseCampaign, resendUnconfirmed, resumeCampaign, startCampaign, stopCampaign } from "@/lib/campaigns/send";
-import { brokenLinks, lastTests, preflight, sentBytes, type Finding } from "@/lib/campaigns/preflight";
+import { brokenLinks, hasAddress, lastTests, preflight, sentBytes, type Finding } from "@/lib/campaigns/preflight";
 import { getActiveProviderRow } from "@/lib/providers";
 import { countLimited, sendingRules } from "@/lib/campaigns/timing";
 
@@ -215,13 +216,13 @@ export async function brokenLinksAction(id: string): Promise<string[]> {
 }
 
 /** What the send dialog shows before the owner confirms. */
-export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null; text?: boolean; /** How many the message limit leaves out right now. */ limited?: number; /** Left out because they stopped reading. */ quiet?: number }> {
+export async function sendInfoAction(id: string): Promise<{ recipients: number; from: string | null; /** The business name and address are there, or not needed (a text). */ address: boolean; text?: boolean; /** How many the message limit leaves out right now. */ limited?: number; /** Left out because they stopped reading. */ quiet?: number; /** Everyone an email may go to at all. Not said for a text: that goes to people who agreed to it. */ subscribed?: number }> {
   await requireUser("view");
   const c = await getCampaign(id);
   if (c && c.channel !== "email") {
     const t = await getTextSettings();
     const number = c.channel === "sms" ? t?.smsFrom : t?.whatsappFrom;
-    return { recipients: await countCampaignRecipients(c), from: number || null, text: true };
+    return { recipients: await countCampaignRecipients(c), from: number || null, address: true, text: true };
   }
   const p = await getActiveProviderRow();
   const { limitHours } = await sendingRules();
@@ -229,7 +230,9 @@ export async function sendInfoAction(id: string): Promise<{ recipients: number; 
     quiet: c ? await countQuietLeftOut(c) : 0,
     limited: c && limitHours ? await countLimited(c, limitHours) : 0,
     recipients: c ? await countCampaignRecipients(c) : 0,
+    subscribed: await countRecipients(null),
     from: p ? `${p.fromName} <${p.fromEmail}>` : null,
+    address: await hasAddress(),
   };
 }
 

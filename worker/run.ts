@@ -2,9 +2,10 @@ import { bossFor, JOBS, stopBoss } from "@/lib/queue";
 import { currentWorkspace, defaultWorkspace, runInWorkspace, type Workspace } from "@/lib/workspace/context";
 import { checkPendingDomains, freshWorkspace, readyWorkspaces } from "@/lib/workspace/service";
 import { recheckDue } from "@/lib/domains/service";
-import { runImport } from "@/lib/contacts/import";
+import { pruneImports, runImport } from "@/lib/contacts/import";
 import { makePostDrafts } from "@/lib/email/new-posts";
 import { recoverStuckSends, runCampaign } from "@/lib/campaigns/send";
+import { setStopping } from "@/lib/stopping";
 import { pruneActions } from "@/lib/mcp/activity";
 import { pruneSiteEvents } from "@/lib/site/events";
 import { deliverCodes, pruneCodes } from "@/lib/hub/codes";
@@ -32,6 +33,7 @@ import { countEngagement, engagementCounted } from "@/lib/contacts/engagement";
 import { recordSizes } from "@/lib/contacts/growth";
 import { deliverRound, deliveriesDue, pruneDeliveries, recoverDeliveries } from "@/lib/events/deliver";
 import { pruneCustomEvents } from "@/lib/events/custom";
+import { pruneAutoOpens } from "@/lib/campaigns/events";
 import { sweepQuiet, wakePeople } from "@/lib/contacts/quiet";
 import { queueNightlySyncs, recoverAudienceApprovals, syncAudience } from "@/lib/ads/service";
 
@@ -90,6 +92,7 @@ async function serve(ws: Workspace, pollSeconds: number): Promise<() => Promise<
  * within a minute of being made. Returns a function that stops cleanly.
  */
 export async function startWorker(opts: { pollSeconds?: number; findEverySeconds?: number } = {}) {
+  setStopping(false);
   const pollSeconds = opts.pollSeconds ?? 2;
   const served = new Map<string, () => Promise<void>>();
   const find = async () => {
@@ -107,8 +110,11 @@ export async function startWorker(opts: { pollSeconds?: number; findEverySeconds
   const timer = setInterval(() => void find().catch((e) => console.error("[worker] looking for new workspaces failed", e)), (opts.findEverySeconds ?? 60) * 1000);
   return async () => {
     clearInterval(timer);
+    // First, because the queue waits for the jobs in hand, and a campaign or an import can take minutes.
+    setStopping();
     for (const stop of served.values()) await stop();
     await stopBoss();
+    setStopping(false);
   };
 }
 
@@ -170,6 +176,8 @@ export async function minuteRound(now: Date = new Date(), deps: { advance?: () =
     await pruneWebhookEvents();
     await pruneDeliveries();
     await pruneCustomEvents();
+    await pruneImports().catch((e) => console.error("[import] deleting files of failed imports failed", e instanceof Error ? e.message : e));
+    await pruneAutoOpens().catch((e) => console.error("[events] clearing automatic opens failed", e instanceof Error ? e.message : e));
     await enterWinback();
     await computeProductPairs().catch((e) => console.error("[products] counting what is bought together failed", e instanceof Error ? e.message : e));
     await computeProductGaps().then(enterRefills).catch((e) => console.error("[products] looking for what runs out failed", e instanceof Error ? e.message : e));

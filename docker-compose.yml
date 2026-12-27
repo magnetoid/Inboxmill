@@ -3,14 +3,28 @@ services:
   app:
     build: .
     restart: unless-stopped
+    # Only this computer, and a reverse proxy on it, can reach the port. APP_BIND in .env opens it wider.
     ports:
-      - "3000:3000"
+      - "${APP_BIND:-127.0.0.1}:3000:3000"
     environment: &app-env
       DATABASE_URL: postgres://inboxmill:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/inboxmill
       APP_URL: ${APP_URL:?Set APP_URL in .env}
       APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
+      # Optional. The containers see only what is named here, not all of .env.
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+      SITE_PROXY_HOPS: ${SITE_PROXY_HOPS:-}
+      WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+      SHOPIFY_API_VERSION: ${SHOPIFY_API_VERSION:-}
     volumes:
       - media-data:/data
+    # Healthy once the database is up to date and the app answers. By number: "localhost" can mean IPv6, where nothing listens.
+    # A big update may take minutes. The first good answer ends the start period.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-Y", "off", "-T", "4", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10m
     depends_on:
       postgres:
         condition: service_healthy
@@ -24,13 +38,19 @@ services:
     environment: *app-env
     volumes:
       - media-data:/data
+    # The image's check asks the web app, which does not run here.
+    healthcheck:
+      disable: true
+    # Not before the app has brought the database up to date.
     depends_on:
       app:
-        condition: service_started
+        condition: service_healthy
 
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    # Each workspace has its own connections. Postgres's usual 100 is enough for only a few busy ones.
+    command: ["postgres", "-c", "max_connections=300"]
     environment:
       POSTGRES_USER: inboxmill
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -38,7 +58,8 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U inboxmill -d inboxmill"]
+      # Over the network: while it sets itself up the first time, Postgres answers only inside its container, then restarts.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U inboxmill -d inboxmill"]
       interval: 5s
       timeout: 5s
       retries: 10

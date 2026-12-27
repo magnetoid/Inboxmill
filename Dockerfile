@@ -24,5 +24,8 @@ RUN mkdir -p /data/media && chown -R node:node /data
 VOLUME /data
 USER node
 EXPOSE 3000
+# Asks the web app itself, by number: "localhost" can mean IPv6, where nothing listens. "-Y off": never through a proxy.
+# Bringing the database up to date may take minutes, so it is called unhealthy only after five of them.
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=30 CMD wget -q -Y off -T 4 -O /dev/null "http://127.0.0.1:${PORT:-3000}/api/health"
 # Bring the database up to date, then start the web app. The worker overrides this command.
 CMD ["sh", "scripts/start.sh"]

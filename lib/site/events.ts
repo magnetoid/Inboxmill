@@ -64,15 +64,37 @@ export async function keepZone(contactId: string, raw: unknown): Promise<void> {
   if (zone) await db.update(contacts).set({ timeZone: zone }).where(and(eq(contacts.id, contactId), sql`${contacts.timeZone} is distinct from ${zone}`));
 }
 
-/** From now on this browser is this contact. What the browser did before, while nobody knew who it was, is theirs too. */
+/**
+ * From now on this browser is this contact, by a signup in it. What the browser did before, while nobody knew who it was, is theirs too.
+ * One that a link in an email tied to this same contact stays known by the link: typing the address proves no more than the link did.
+ */
 export async function identify(visitorId: string, contactId: string): Promise<void> {
   if (!UUID.test(visitorId)) return;
   await db.transaction(async (tx) => {
-    await tx.insert(visitors).values({ id: visitorId, contactId }).onConflictDoUpdate({ target: visitors.id, set: { contactId, lastSeenAt: new Date() } });
+    await tx.insert(visitors).values({ id: visitorId, contactId, knownBy: "signup" }).onConflictDoUpdate({
+      target: visitors.id,
+      set: { contactId, lastSeenAt: new Date(), knownBy: sql`case when ${visitors.contactId} = ${contactId}::uuid and ${visitors.knownBy} = 'link' then 'link' else 'signup' end` },
+    });
     await tx.update(siteEvents).set({ contactId }).where(and(eq(siteEvents.visitorId, visitorId), isNull(siteEvents.contactId)));
     await tx.execute(sql`insert into wishlist_items (product_id, contact_id, created_at) select product_id, ${contactId}::uuid, created_at from wishlist_items where visitor_id = ${visitorId} on conflict (contact_id, product_id) do nothing`);
     await tx.execute(sql`delete from wishlist_items where visitor_id = ${visitorId}`);
   });
+}
+
+/**
+ * The person confirmed from their own inbox, by the email sent at `sentAt`. The browser whose form asked for that email is theirs, also
+ * when only a link had told us so before. The last one that asked, within the hour: anything older asked for another email.
+ * When a browser nobody knows filled in such a form in that hour, it may have been the person, and the known one somebody they forwarded
+ * an email to. Then nothing changes: such a browser only may not replace a number.
+ */
+export async function provenBySignup(contactId: string, sentAt: Date): Promise<void> {
+  const at = sql`${sentAt.toISOString()}::timestamptz`;
+  await db.execute(sql`update visitors set known_by = 'signup' where contact_id = ${contactId} and known_by = 'link' and id = (
+    select e.visitor_id from site_events e join forms f on f.id = e.form_id and f.confirm
+    where e.contact_id = ${contactId} and e.kind = 'form_submit' and e.created_at > ${at} - interval '1 hour' and e.created_at <= ${at} + interval '1 minute'
+    order by e.created_at desc limit 1)
+    and not exists (select 1 from site_events e join forms f on f.id = e.form_id and f.confirm
+    where e.contact_id is null and e.kind = 'form_submit' and e.created_at > ${at} - interval '1 hour' and e.created_at <= ${at} + interval '1 minute')`);
 }
 
 const TOKEN_DAYS = 7;
@@ -91,8 +113,8 @@ export async function identifyByToken(visitorId: string, token: unknown): Promis
   try {
     await db
       .insert(visitors)
-      .values({ id: visitorId, contactId: t.s })
-      .onConflictDoUpdate({ target: visitors.id, set: { contactId: t.s, lastSeenAt: new Date() }, setWhere: isNull(visitors.contactId) });
+      .values({ id: visitorId, contactId: t.s, knownBy: "link" })
+      .onConflictDoUpdate({ target: visitors.id, set: { contactId: t.s, knownBy: "link", lastSeenAt: new Date() }, setWhere: isNull(visitors.contactId) });
     const [v] = await db.select({ contactId: visitors.contactId }).from(visitors).where(eq(visitors.id, visitorId));
     return v?.contactId === t.s;
   } catch {

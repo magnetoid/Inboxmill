@@ -92,7 +92,7 @@ export function Chat({ ready, initial }: { ready: boolean; initial: Msg[] }) {
             <p className="rounded-lg bg-wheat-soft p-3 text-[13.5px]">
               {t.rich("Janus is not connected yet. <a>Connect it in Settings</a>. Everything else in Inboxmill works as usual.", {
                 a: (c) => (
-                  <Link href="/settings" className="font-semibold underline">
+                  <Link href="/settings#janus" className="font-semibold underline">
                     {c}
                   </Link>
                 ),

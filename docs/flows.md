@@ -15,7 +15,7 @@ To build your own: Flows → **New flow**. Give it a name and choose what starts
 - **Someone leaves items in their cart**: their last add-to-cart is that many hours old (1 to 72), and no paid order came after it. Needs the [site script](website.md) on the shop. Checked every 15 minutes.
 - **Someone looks at a product and does not buy**: their last product view is that many hours old, and they put nothing in the cart and ordered nothing since. At most once a day per person.
 - **Something waits on a wish list**, or **is almost sold out**: needs the [wish list button](customer-page.md). Checked every 15 minutes.
-- **A date comes round each year**: a date in a contact field, written `YYYY-MM-DD` or `MM-DD` (a birthday, a renewal), or the day they signed up. Can start up to 30 days before. Dates are read in UTC.
+- **A date comes round each year**: a date in a contact field, written `YYYY-MM-DD` or `MM-DD` (a birthday, a renewal), or the day they signed up. Can start up to 30 days before. The day goes by the time zone of your quiet hours, which you set in Settings. 29 February comes on 28 February in other years.
 - **A custom event happens**: an event your own app sends to the [API](api.md), such as "Started trial".
 
 Only carts and views from the last 7 days count, so turning a flow on does not write to people about old carts.
@@ -40,7 +40,7 @@ Then add steps. They run from top to bottom:
 - **Email**: written in the same editor as a campaign. It goes to each person when they reach the step.
 - **SMS**, **WhatsApp**, **Notification**: see the next section. A person who did not agree to that channel skips the step and goes on.
 - **Wait until they act**: until they order, click in an email, or your app reports an event, but at most as long as you say. Then they go on either way; put a split after it to treat the two differently.
-- **Wait for a time**: until a time of day on the days you choose, in the time zone of your quiet hours. "Weekdays at 9:00" keeps an email out of the weekend.
+- **Wait for a time**: until a time of day on the days you choose, in the time zone of your quiet hours. "Weekdays at 9:00" keeps an email out of the weekend. As the first step of a flow for a date, it lets people who come in later that day go on at once.
 - **Change the contact**: set or empty a field, put a tag on or take one off, or stop a topic. A tag put on here can start another flow, at most once a day for a person, so two flows cannot chase each other.
 - **Tell the team**: an email to one person of your team, with your words and a link to the contact. At most 50 a day from one step.
 - **Webhook**: sends the contact, and the order or event the flow is about, to one of your [webhook addresses](api.md#webhooks).
@@ -65,9 +65,11 @@ Each step shows how many people came, what its messages did, and for emails the 
 
 An email in a flow can carry a discount code: see [Campaigns](campaigns.md#discount-codes). The code is made in your shop when you turn the flow on.
 
-**Turn on** makes the flow live. A live flow cannot be changed: **Pause** it first. While paused, people wait where they are and go on when you turn it on again. What you should know:
+**Turn on** makes the flow live. A live flow cannot be changed: **Pause** it first. Pausing works at once, also for people who are being moved at that moment. While paused, people wait where they are and go on when you turn it on again. What you should know:
 
 - Unless you set how often a person may come in: when someone subscribes, gets a tag or stops ordering, a person goes through a flow once. With carts, browsing, dates and events, a person comes back in for each new cart, day, year or event, but is never in the same flow twice at once.
+- Someone whose **Wait for a time** ended more than 15 minutes before you turn the flow on again waits for the next such time, so nobody gets your nine o'clock email at night. The same goes for emails that were queued more than 15 minutes earlier but had not gone out when you paused. In a flow for a date, whoever should have heard this morning still hears the same day. All other waits that ended meanwhile go on at once.
+- When a step goes wrong, it is tried again after 10 minutes, 1 hour, 6 hours and a day. If it fails the fifth time too, the person leaves the flow, and their contact page says why.
 - People who were waiting in a flow before branches existed carry on from where they were.
 - Someone who unsubscribes, bounces or reports spam gets no further email from it.
 - An email step opens its full report.

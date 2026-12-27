@@ -19,8 +19,15 @@ export function RequestsPanel({ requests }: { requests: RequestView[] }) {
   const [open, setOpen] = useState<RequestView | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** Approved and saved, but the mail provider did not accept the details. */
+  const [warning, setWarning] = useState<string | null>(null);
   const [pending, start] = useTransition();
   const close = () => {
+    // The answer may be a warning the owner has to read. (The buttons below hold the close() from before they were pressed.)
+    if (pending) return;
+    // The page still shows the request until now, so that this dialog stays on it.
+    if (warning) router.refresh();
+    setWarning(null);
     setOpen(null);
     setReason("");
     setError(null);
@@ -43,7 +50,19 @@ export function RequestsPanel({ requests }: { requests: RequestView[] }) {
         ))}
       </ul>
       {open && (
-        <Dialog label={t("Connection request")} title={t("{kind}: change asked by {key}", { kind: t(open.kind), key: open.keyName })} onClose={close} wide>
+        // A new answer opens the dialog afresh: a second Escape closes it in the browser, whatever onClose says.
+        <Dialog key={warning ?? error ?? ""} label={t("Connection request")} title={t("{kind}: change asked by {key}", { kind: t(open.kind), key: open.keyName })} onClose={close} unsaved={!warning && !!reason.trim()} wide>
+          {warning ? (
+          <div className="space-y-3">
+            <p className="text-[13.5px]">{open.summary}</p>
+            <p role="alert" className="break-words text-[13px] text-stamp">{t("Saved, but the check of these details failed: {error}", { error: t(warning) })}</p>
+            <div className="flex justify-end">
+              <button type="button" className={primary} onClick={close}>
+                {t("Close")}
+              </button>
+            </div>
+          </div>
+          ) : (
           <div className="space-y-3">
             <p className="text-[13.5px]">{open.summary}</p>
             <p className="text-xs text-muted">{t("Asked {when}. The password or secret that came with it is stored encrypted and is not shown. Nothing has changed yet.", { when: f.dateWith(open.at, LONG) })}</p>
@@ -58,7 +77,7 @@ export function RequestsPanel({ requests }: { requests: RequestView[] }) {
               </p>
             )}
             <div className="flex flex-wrap justify-end gap-2">
-              <button type="button" className={quiet} onClick={close}>
+              <button type="button" className={quiet} disabled={pending} onClick={close}>
                 {t("Not now")}
               </button>
               <button
@@ -82,6 +101,7 @@ export function RequestsPanel({ requests }: { requests: RequestView[] }) {
                 onClick={() =>
                   start(async () => {
                     const r = await approveRequestAction(open.id);
+                    if ("ok" in r && r.warning) return setWarning(r.warning);
                     router.refresh();
                     if ("error" in r) return setError(t(r.error));
                     close();
@@ -92,6 +112,7 @@ export function RequestsPanel({ requests }: { requests: RequestView[] }) {
               </button>
             </div>
           </div>
+          )}
         </Dialog>
       )}
     </>

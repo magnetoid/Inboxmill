@@ -1,5 +1,6 @@
 // What every shop gives Inboxmill, whichever shop software it runs on.
 import type { OrderItem } from "@/db/schema";
+import { safeFetch, type SafeInit } from "@/lib/net/safe-post";
 import { m } from "@/lib/i18n/translate";
 
 export type ShopPlatform = "woocommerce" | "shopify" | "vendure" | "medusa" | "payload";
@@ -112,6 +113,7 @@ export class ShopError extends Error {
 export class CodeTaken extends ShopError {}
 
 export const TOO_SLOW = m("The shop took too long to answer. Inboxmill tries again by itself.");
+const PRIVATE_SHOP = m("The shop's address leads to a private network. If your shop runs there, set WEBHOOK_ALLOW_PRIVATE=1 for Inboxmill and restart it.");
 
 // Small readers shared by the connectors.
 export const cents = (v: unknown, minor = false): number | null => {
@@ -161,15 +163,20 @@ export function webAddress(input: string, example: string): { ok: true; url: URL
   return { ok: true, url: u };
 }
 
-/** A JSON call with the shop's own words for what went wrong. */
-export async function shopFetch(url: string | URL, init: RequestInit & { timeoutMs?: number }, words: { refused: string; notShop: string; unreachable?: string }): Promise<unknown> {
-  let res: Response;
+/** Asks the shop. Any admin of a workspace types its address, so it may not lead inside the server's own network. */
+export async function askShop(url: string | URL, init: SafeInit, unreachable: string = m("Could not reach the shop. Check the address.")): Promise<Response> {
   try {
-    res = await fetch(url, { ...init, signal: AbortSignal.timeout(init.timeoutMs ?? 45_000), cache: "no-store" });
+    return await safeFetch(url, init);
   } catch (e) {
     if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) throw new ShopError(TOO_SLOW);
-    throw new ShopError(words.unreachable ?? m("Could not reach the shop. Check the address."));
+    if ((e as { code?: unknown } | null)?.code === "EPRIVATE") throw new ShopError(PRIVATE_SHOP);
+    throw new ShopError(unreachable);
   }
+}
+
+/** A JSON call with the shop's own words for what went wrong. */
+export async function shopFetch(url: string | URL, init: Omit<SafeInit, "timeoutMs"> & { timeoutMs?: number }, words: { refused: string; notShop: string; unreachable?: string }): Promise<unknown> {
+  const res = await askShop(url, { ...init, timeoutMs: init.timeoutMs ?? 45_000 }, words.unreachable);
   if (res.status === 401 || res.status === 403) throw new ShopError(words.refused);
   if (res.status === 404) throw new ShopError(words.notShop);
   if (res.status === 429) throw new ShopError(m("The shop asked Inboxmill to slow down. It tries again by itself."));

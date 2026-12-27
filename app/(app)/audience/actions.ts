@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/session";
+import { can } from "@/lib/roles";
 import { countRecipients, parseFilter } from "@/lib/contacts/filter";
 import { readFilter } from "@/lib/contacts/filter-schema";
 import { countCampaignRecipients } from "@/lib/campaigns/audience";
@@ -11,6 +12,7 @@ import type { Filter } from "@/lib/contacts/filter-types";
 import { filterFromWords } from "@/lib/janus/filter";
 import {
   deleteContact,
+  getContact,
   normalizeEmail,
   setStatus,
   setTags,
@@ -20,7 +22,7 @@ import {
   type ContactStatus,
 } from "@/lib/contacts/service";
 
-import { normalizePhone, setChannelConsent, setPhone } from "@/lib/channels/consent";
+import { normalizePhone, setChannelConsent, setPhone, stoppedChannels, TEXTS_STOPPED } from "@/lib/channels/consent";
 import { getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 
@@ -59,7 +61,8 @@ export async function removeContact(id: string) {
 }
 
 export async function changeStatus(id: string, status: ContactStatus): Promise<ActionResult> {
-  await requireUser("edit");
+  // Putting someone back on the list decides who gets the next campaign, so it takes the same right as sending.
+  await requireUser(status === "subscribed" ? "send" : "edit");
   try {
     await setStatus(id, status, { byOwner: true });
     revalidatePath("/audience");
@@ -122,19 +125,35 @@ export async function describeToFilter(words: string): Promise<{ ok: true; filte
   return r.ok ? r : { ok: false, error: t(r.error) };
 }
 
-/** The owner states what the person agreed to. A changed number clears both first, so only what is ticked now holds. */
-export async function saveChannels(input: { id: string; phone: string; sms: boolean; whatsapp: boolean }): Promise<ActionResult> {
-  await requireUser("edit");
+const TICK_AGAIN = m("This number took its agreement to texts back. Tick the box again only if they agreed since then.");
+/**
+ * The owner states what the person agreed to. A changed number clears both first, so only what is ticked now holds.
+ * `seen` is what the boxes said when the dialog opened: one left alone changes nothing, also when a STOP came in since.
+ */
+export async function saveChannels(input: { id: string; phone: string; sms: boolean; whatsapp: boolean; seen?: { sms: boolean; whatsapp: boolean } }): Promise<ActionResult | { error: string; /** Boxes to clear, so that the next tick is a new one. */ untick: ("sms" | "whatsapp")[] }> {
+  const me = await requireUser("edit");
   const t = await getT();
   const id = String(input?.id ?? "");
   const phone = String(input?.phone ?? "").trim();
   if (phone && !normalizePhone(phone)) return { error: t("Enter the number with its country code, for example +353 86 123 4567.") };
   if (!phone && (input.sms || input.whatsapp)) return { error: t("Add a phone number first.") };
+  const before = await getContact(id);
+  const same = !!before?.phone && before.phone === normalizePhone(phone);
+  const changed = phone ? (["sms", "whatsapp"] as const).filter((ch) => !(same && input.seen && !!input.seen[ch] === !!input[ch])) : [];
+  // Undoing a STOP is like re-subscribing someone: not for editors. And nobody undoes one with a box that was ticked for the old number.
+  const editor = !can(me.role, "send");
+  const leftOver = (ch: "sms" | "whatsapp") => !same && !!input[ch] && !!input.seen?.[ch];
+  if (changed.some((ch) => input[ch] && (editor || leftOver(ch)))) {
+    const stopped = (await stoppedChannels(phone)).filter((ch) => input[ch]);
+    if (editor && stopped.length) return { error: t(TEXTS_STOPPED) };
+    const left = stopped.filter(leftOver);
+    if (left.length) return { error: t(TICK_AGAIN), untick: left };
+  }
   const r = await setPhone(id, phone);
   if (!r.ok) return { error: t(r.error) };
-  if (phone) {
-    await setChannelConsent(id, "sms", !!input.sms);
-    await setChannelConsent(id, "whatsapp", !!input.whatsapp);
+  for (const ch of changed) {
+    const set = await setChannelConsent(id, ch, !!input[ch], { keepStop: editor || leftOver(ch) });
+    if (!set.ok) return { error: t(set.error) };
   }
   revalidatePath(`/audience/${id}`);
   return { ok: true, id };

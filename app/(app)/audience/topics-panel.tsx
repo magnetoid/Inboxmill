@@ -62,7 +62,7 @@ function TopicDialog({ row, onClose }: { row: TopicRow | null; onClose: () => vo
     onClose();
   };
   return (
-    <Dialog label={row ? t("Change topic") : t("New topic")} title={row ? t("Change topic") : t("New topic")} onClose={onClose}>
+    <Dialog label={row ? t("Change topic") : t("New topic")} title={row ? t("Change topic") : t("New topic")} onClose={onClose} unsaved={name !== (row?.name ?? "") || description !== (row?.description ?? "")}>
       <label className="block">
         <span className="mb-1 block text-[13px] font-medium">{t("Name")}</span>
         <input id="topic-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("Offers")} className={field} />

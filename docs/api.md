@@ -45,6 +45,8 @@ curl -X POST https://your-address/api/v1/contacts \
 
 A new person needs `"consent": true`, which states that they agreed to get email from you. Adding an address that exists updates the name, fields and tags, and never changes whether the person is subscribed.
 
+`phone` with `"sms_consent": true` or `"whatsapp_consent": true` records that the person agreed to texts on that number. For a number whose owner took that back, for example by replying STOP, the answer is `422` and nothing is changed: only the person, on a signup form, or the owner, on the contact's page, can turn texts on again. `false` takes the agreement back, for everyone with that number.
+
 ### Recording what someone did
 
 ```bash
@@ -78,9 +80,9 @@ Settings → **Webhooks** → **Add a webhook**. Give an `https://` address on t
 | Event | When |
 |---|---|
 | `contact.subscribed` | Someone is subscribed: added with consent, confirmed a signup, or re-subscribed by you. Not sent for each row of a CSV import. |
-| `contact.unsubscribed` | Someone unsubscribed, or was unsubscribed |
-| `contact.bounced` | Email to someone bounced for good |
-| `contact.complained` | Someone reported an email as spam |
+| `contact.unsubscribed` | Someone unsubscribed, or was unsubscribed. Not sent for each row of a CSV import. |
+| `contact.bounced` | Email to someone bounced for good. Not sent for each row of a CSV import. |
+| `contact.complained` | Someone reported an email as spam. Not sent for each row of a CSV import. |
 | `form.submitted` | Someone signed up through one of your forms. `must_confirm` says whether they still have to confirm by email |
 | `campaign.sent` | A campaign finished sending, with how many went out and how many failed |
 | `review.written` | Someone wrote or changed a [review](reviews.md) of a product, with the stars, the words and whether it waits for you |
@@ -127,7 +129,7 @@ function isFromInboxmill(rawBody, header, secret) {
 
 **Pause** a webhook to hold its events while your side is down; they go out when you start it again. **Send a test** sends a `ping` event, even while it is paused.
 
-**Addresses on a private network** (this server, your local network, a cloud's metadata address) are refused, both when you save them and on every delivery. For a test on your own machine, start Inboxmill with `WEBHOOK_ALLOW_PRIVATE=1`. Never set it on a public server.
+**Private addresses** (`localhost`, your local network, a cloud's metadata address) are refused, both when you save them and on every delivery. For a test on your own machine, start Inboxmill with `WEBHOOK_ALLOW_PRIVATE=1`. It covers shops and blogs too, for every workspace. Set it on a public server only if a shop or service of yours can be reached only by a private address.
 
 ---
 

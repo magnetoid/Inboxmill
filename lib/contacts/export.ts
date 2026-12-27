@@ -22,7 +22,8 @@ const line = (cells: unknown[]) => cells.map(csvCell).join(",") + "\r\n";
 /** Every contact the filter keeps (any status), header first. */
 export async function* exportContacts(filter: Filter | null, opts: { batch?: number } = {}): AsyncGenerator<string> {
   const batch = opts.batch ?? 1000;
-  const fields = (await listFieldNames()).slice().sort();
+  // Read now: a column that was added a moment ago must not be missing.
+  const fields = (await listFieldNames({ fresh: true })).sort();
   yield line([...FIXED, ...fields]);
   let after: string | null = null;
   for (;;) {

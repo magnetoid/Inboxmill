@@ -87,7 +87,7 @@ function MemberDialog({ m, onClose }: { m: MemberRow; onClose: () => void }) {
       else onClose();
     });
   return (
-    <Dialog label={t("Change {name}", { name: m.name })} title={m.name} onClose={onClose}>
+    <Dialog label={t("Change {name}", { name: m.name })} title={m.name} onClose={onClose} unsaved={role !== m.role}>
       <p className="text-[13px] text-muted">{m.email}</p>
       {confirmRemove ? (
         <>

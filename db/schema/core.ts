@@ -70,41 +70,46 @@ export const agentActions = pgTable(
   (t) => [index("agent_actions_created").on(t.createdAt)],
 );
 
-export const contacts = pgTable("contacts", {
-  id: id(),
-  email: text("email").notNull().unique(),
-  firstName: text("first_name"),
-  lastName: text("last_name"),
-  fields: jsonb("fields").$type<Record<string, string>>().notNull().default({}),
-  status: contactStatus("status").notNull().default("subscribed"),
-  statusChangedAt: ts("status_changed_at"),
-  /** Where the contact came from when it was not added by the owner, for example an agent key. */
-  source: text("source"),
-  /** When the last "confirm your subscription" email went out, so the same address is not mailed again and again. */
-  /** Full international number, for SMS and WhatsApp. */
-  phone: text("phone"),
-  /** Where the person's browser says they are, for example Europe/Dublin. From the site script and signup forms. */
-  timeZone: text("time_zone"),
-  /** When the person agreed to SMS. Empty means they did not, or took it back. */
-  smsConsentAt: ts("sms_consent_at"),
-  whatsappConsentAt: ts("whatsapp_consent_at"),
-  /** Set when the person stopped reading (the owner's rule, lib/contacts/quiet.ts): campaigns leave them out, flows do not. Any sign of life clears it. */
-  quietAt: ts("quiet_at"),
-  /** Known only from an order in the shop: they never signed up and never said no. Their status is "unsubscribed" and they are not on the suppression list. */
-  customerOnly: boolean("customer_only").notNull().default(false),
-  /** The last visit to the owner's site among the activity already cleaned up (lib/site/events.ts). Newer visits are in site_events. */
-  lastVisitAt: ts("last_visit_at"),
-  confirmSentAt: ts("confirm_sent_at"),
-  /** Set by a website signup that needs a confirmation email; the worker sends it and clears this. */
-  confirmWantedAt: ts("confirm_wanted_at"),
-  /** Part of the newest confirmation link. An older link no longer matches. */
-  confirmNonce: text("confirm_nonce"),
-  /** How many confirmation emails went out since the person last confirmed. */
-  confirmSends: integer("confirm_sends").notNull().default(0),
-  /** 0 to 100: how much the person read, visited and ordered lately (lib/contacts/engagement.ts). Counted each night; empty until then. */
-  engagement: integer("engagement"),
-  createdAt: createdAt(),
-});
+export const contacts = pgTable(
+  "contacts",
+  {
+    id: id(),
+    email: text("email").notNull().unique(),
+    firstName: text("first_name"),
+    lastName: text("last_name"),
+    fields: jsonb("fields").$type<Record<string, string>>().notNull().default({}),
+    status: contactStatus("status").notNull().default("subscribed"),
+    statusChangedAt: ts("status_changed_at"),
+    /** Where the contact came from when it was not added by the owner, for example an agent key. */
+    source: text("source"),
+    /** When the last "confirm your subscription" email went out, so the same address is not mailed again and again. */
+    /** Full international number, for SMS and WhatsApp. */
+    phone: text("phone"),
+    /** Where the person's browser says they are, for example Europe/Dublin. From the site script and signup forms. */
+    timeZone: text("time_zone"),
+    /** When the person agreed to SMS. Empty means they did not, or took it back. */
+    smsConsentAt: ts("sms_consent_at"),
+    whatsappConsentAt: ts("whatsapp_consent_at"),
+    /** Set when the person stopped reading (the owner's rule, lib/contacts/quiet.ts): campaigns leave them out, flows do not. Any sign of life clears it. */
+    quietAt: ts("quiet_at"),
+    /** Known only from an order in the shop: they never signed up and never said no. Their status is "unsubscribed" and they are not on the suppression list. */
+    customerOnly: boolean("customer_only").notNull().default(false),
+    /** The last visit to the owner's site among the activity already cleaned up (lib/site/events.ts). Newer visits are in site_events. */
+    lastVisitAt: ts("last_visit_at"),
+    confirmSentAt: ts("confirm_sent_at"),
+    /** Set by a website signup that needs a confirmation email; the worker sends it and clears this. */
+    confirmWantedAt: ts("confirm_wanted_at"),
+    /** Part of the newest confirmation link. An older link no longer matches. */
+    confirmNonce: text("confirm_nonce"),
+    /** How many confirmation emails went out since the person last confirmed. */
+    confirmSends: integer("confirm_sends").notNull().default(0),
+    /** 0 to 100: how much the person read, visited and ordered lately (lib/contacts/engagement.ts). Counted each night; empty until then. */
+    engagement: integer("engagement"),
+    createdAt: createdAt(),
+  },
+  // Newest first, as the Audience list shows them. Nulls first is what "desc" alone means to Postgres: any other index is not used for it.
+  (t) => [index("contacts_created").on(t.createdAt.desc().nullsFirst(), t.email)],
+);
 
 export const tags = pgTable("tags", { id: id(), name: text("name").notNull().unique(), createdAt: createdAt() });
 
@@ -261,11 +266,13 @@ export const flowRuns = pgTable(
     /** Held back to compare with (flows.holdout_percent). */
     heldOut: boolean("held_out").notNull().default(false),
     enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
+    /** How many times in a row moving this run went wrong. Back to 0 once it moves; after a few the person leaves the flow. */
+    tries: integer("tries").notNull().default(0),
   },
   (t) => [uniqueIndex("flow_runs_entry").on(t.flowId, t.contactId, t.entryKey),
     // Nobody is in the same flow twice at the same time, even when two events arrive at once.
     // Two orders are two occasions: their messages must not wait for each other.
-    uniqueIndex("flow_runs_one_waiting").on(t.flowId, t.contactId).where(sql`status = 'waiting' and entry_key not like 'order:%'`), index("flow_runs_due").on(t.status, t.nextAt), index("flow_runs_contact").on(t.contactId)],
+    uniqueIndex("flow_runs_one_waiting").on(t.flowId, t.contactId).where(sql`status = 'waiting' and entry_key not like 'order:%'`), index("flow_runs_due").on(t.status, t.nextAt), index("flow_runs_contact").on(t.contactId), index("flow_runs_flow_status").on(t.flowId, t.status)],
 );
 
 /** Each step a person passed, once. Keeps a step from happening twice, and is what the numbers on the canvas count. */
@@ -360,6 +367,11 @@ export const sends = pgTable(
     index("sends_handed_at").on(t.handedAt),
     index("sends_first_opened_at").on(t.firstOpenedAt),
     index("sends_first_clicked_at").on(t.firstClickedAt),
+    // Only the few emails on their way out: looked through every minute (recoverStuckSends).
+    index("sends_claimed").on(t.claimedAt).where(sql`${t.status} = 'sending'`),
+    index("sends_handing").on(t.handedAt).where(sql`${t.status} = 'handing'`),
+    // Emails of people deleted earlier, looked for by address when someone is deleted.
+    index("sends_no_contact").on(t.email).where(sql`${t.contactId} is null`),
   ],
 );
 
@@ -490,6 +502,8 @@ export const visitors = pgTable("visitors", {
   contactId: uuid("contact_id").references(() => contacts.id, { onDelete: "set null" }),
   firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  /** How we know whose browser this is: "link" for a link in an email, which may have been forwarded, or "signup". Null for browsers from before this was kept. */
+  knownBy: text("known_by"),
 });
 
 export type SiteProduct = { id?: string; name?: string; price?: number; url?: string; image?: string };
@@ -687,6 +701,12 @@ export const messages = pgTable(
   (t) => [uniqueIndex("messages_run_step").on(t.runId, t.stepId), index("messages_provider").on(t.providerId), index("messages_contact").on(t.contactId), index("messages_created").on(t.createdAt)],
 );
 
+/**
+ * Numbers whose owner took their agreement to texts back, for example by replying STOP. Kept apart from the contact, so it still holds
+ * after the contact is deleted or the number comes back under another address. Only a keyed hash of the number, which nobody can read back.
+ */
+export const textStops = pgTable("text_stops", { phoneHash: text("phone_hash").notNull(), channel: text("channel").notNull(), createdAt: createdAt() }, (t) => [primaryKey({ columns: [t.phoneHash, t.channel] })]);
+
 /** A browser that agreed to notifications. Whose browser it is comes from the visitor. */
 export const pushSubscriptions = pgTable(
   "push_subscriptions",
@@ -713,6 +733,9 @@ export const imports = pgTable("imports", {
   skipped: integer("skipped").notNull().default(0),
   skipReasons: jsonb("skip_reasons").$type<Record<string, number>>().notNull().default({}),
   error: text("error"),
+  /** Who started the import (their email), and when they confirmed that these people agreed to get email. */
+  startedBy: text("started_by"),
+  consentAt: ts("consent_at"),
   /** Last sign of life from the job working on this import. */
   heartbeatAt: ts("heartbeat_at"),
   createdAt: createdAt(),

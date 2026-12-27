@@ -4,12 +4,15 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { m } from "@/lib/i18n/translate";
 import { requireUser } from "@/lib/session";
-import { approveRequest, declineRequest } from "@/lib/mcp/connection-requests";
+import { approveRequest, checkApproved, declineRequest } from "@/lib/mcp/connection-requests";
 
-export async function approveRequestAction(id: string): Promise<{ ok: true } | { error: string }> {
+export async function approveRequestAction(id: string): Promise<{ ok: true; /** Approved, but the mail provider did not accept the details when asked. */ warning?: string } | { error: string }> {
   const owner = await requireUser("manage");
   if (!z.uuid().safeParse(id).success) return { error: m("This request is no longer waiting.") };
   const r = await approveRequest(id, { kind: "user", id: owner.id });
+  const warning = r.ok ? await checkApproved(id) : null;
+  // The request leaves the page with the next refresh, and the dialog with it: the owner reads the warning first.
+  if (warning) return { ok: true, warning };
   revalidatePath("/settings");
   revalidatePath("/");
   return r.ok ? { ok: true } : { error: r.error };

@@ -32,6 +32,7 @@ import { campaignHoldout } from "@/lib/campaigns/holdout";
 import { heldOf } from "@/lib/campaigns/holdout-types";
 import { clickMap } from "@/lib/campaigns/click-map";
 import { showMessage } from "@/lib/campaigns/messages";
+import { hiddenPart } from "@/lib/contacts/service";
 import { getFormat, getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { AutoRefresh, ResendUnconfirmed, StatusControls } from "./report-controls";
@@ -338,7 +339,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
 
       {c.status === "scheduled" ? (
         <Panel>
-          <p className="text-muted">{t("Nothing has been sent yet. Recipients are chosen when the campaign goes out, so anyone who subscribes before then is included.")}</p>
+          <p className="text-muted">{c.recipientsFixedAt ? t("Nothing has been sent yet. The recipients were fixed when the campaign was approved, so nobody who subscribes after that is included.") : t("Nothing has been sent yet. Recipients are chosen when the campaign goes out, so anyone who subscribes before then is included.")}</p>
         </Panel>
       ) : (
         <>
@@ -462,6 +463,8 @@ export default async function CampaignReport({ params, searchParams }: { params:
                               <Link href={`/audience/${r.contactId}`} className="font-medium hover:text-blue">
                                 {r.email}
                               </Link>
+                            ) : hiddenPart(r.email) ? (
+                              <span className="text-muted">{t("Deleted contact")}</span>
                             ) : (
                               r.email
                             )}

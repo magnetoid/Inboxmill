@@ -2,13 +2,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { and, count, eq, gt, isNull, sql } from "drizzle-orm";
 import { controlDb } from "@/db/control";
 import { workspaces } from "@/db/schema/workspaces";
 import * as schema from "@/db/schema";
 import { getEnv } from "./env";
-import { allowIp, callerIp } from "./site/limit";
+import { allowIp, allowTotal, callerIp } from "./site/limit";
 import { recordAudit } from "./audit";
 import { getActiveProvider } from "./providers";
 import { isLocale } from "./i18n/locales";
@@ -16,6 +16,10 @@ import { m, makeT } from "./i18n/translate";
 
 export const SETUP_DONE = m("Inboxmill is already set up. Sign in instead.");
 const SIGN_INS_PER_MINUTE = 10;
+const RESETS_PER_MINUTE = 5;
+/** Better Auth's name for a cookie that says who has signed in with this browser before. */
+const KNOWN_BROWSER = "known_browser";
+export const TOO_MANY_TRIES = m("Too many tries. Wait a minute and try again.");
 export const PASSWORD_TOO_SHORT = m("Use a password of at least 10 characters.");
 export const INVITE_ONLY = m("Accounts are made by invitation. Ask the owner of this Inboxmill to invite you.");
 export const INVITATION_GONE = m("This invitation is no longer valid. Ask for a new one.");
@@ -161,6 +165,8 @@ function makeAuth() {
       resetPasswordTokenExpiresIn: 60 * 60,
       // Not awaited: waiting for the mail provider only for real accounts would tell, by timing, which addresses have one.
       sendResetPassword: async ({ user, url }) => {
+        // Said only in the log: an answer that differs would tell which addresses have an account.
+        if (!allowIp("password-reset-to", user.id, RESETS_PER_MINUTE) || !allowTotal("password-reset")) return console.error("[auth] too many reset emails this minute, one was not sent");
         void sendResetEmail(user.id, user.email, url).catch((e) => console.error("[auth] reset email failed", e));
       },
       onPasswordReset: async ({ user }) => {
@@ -168,6 +174,31 @@ function makeAuth() {
       },
     },
     telemetry: { enabled: false },
+    // Here and not in signIn(), because anyone can also post to /api/auth without the form.
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        const signingIn = ctx.path === "/sign-in/email";
+        if (!signingIn && ctx.path !== "/request-password-reset") return;
+        const refused = () => new APIError("TOO_MANY_REQUESTS", { message: TOO_MANY_TRIES });
+        // Someone with many addresses can use up the total, and visitors behind one proxy can share an address. A browser that signed in
+        // before has its own few tries, so its person still gets in.
+        if (signingIn) {
+          const known = await ctx.getSignedCookie(ctx.context.createAuthCookie(KNOWN_BROWSER).name, ctx.context.secret);
+          if (known && allowIp("sign-in-known", known, SIGN_INS_PER_MINUTE)) return;
+        }
+        // No headers: Inboxmill's own code asks, not a visitor.
+        const ip = ctx.headers && callerIp({ headers: ctx.headers });
+        if (ip && !allowIp(signingIn ? "sign-in" : "password-reset", ip, signingIn ? SIGN_INS_PER_MINUTE : RESETS_PER_MINUTE)) throw refused();
+        // The total for reset emails is counted where one is sent.
+        if (signingIn && !allowTotal("sign-in")) throw refused();
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        const id = ctx.context.newSession?.user.id;
+        if (!id) return;
+        const cookie = ctx.context.createAuthCookie(KNOWN_BROWSER, { maxAge: 365 * 24 * 60 * 60 });
+        await ctx.setSignedCookie(cookie.name, id, ctx.context.secret, cookie.attributes);
+      }),
+    },
     user: { additionalFields: { role: { type: "string", required: false, defaultValue: "viewer", input: false } } },
     databaseHooks: {
       user: {
@@ -230,12 +261,15 @@ export function isApiError(e: unknown): e is Error & { status: unknown } {
   return e instanceof Error && (e.name === "APIError" || "statusCode" in e || "status" in e);
 }
 
+/** Refused by the limits in makeAuth, not for what was typed. */
+export const isTooMany = (e: unknown) => isApiError(e) && e.status === "TOO_MANY_REQUESTS";
+
 export async function signIn(email: string, password: string, headers: Headers): Promise<{ ok: true } | { error: string }> {
-  if (!allowIp("sign-in", callerIp({ headers }), SIGN_INS_PER_MINUTE)) return { error: m("Too many tries. Wait a minute and try again.") };
   try {
     await getAuth().api.signInEmail({ body: { email, password }, headers });
     return { ok: true };
   } catch (e) {
+    if (isTooMany(e)) return { error: TOO_MANY_TRIES };
     if (isApiError(e)) return { error: m("Email or password is wrong.") };
     throw e;
   }

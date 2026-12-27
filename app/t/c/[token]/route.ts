@@ -2,6 +2,7 @@ import { verifyToken } from "@/lib/crypto";
 import { recordClick } from "@/lib/campaigns/events";
 import { escapeHtml } from "@/lib/email/merge";
 import { customerT } from "@/lib/i18n/server";
+import { trackingBusy } from "@/lib/site/limit";
 
 const gone = async () => {
   const t = await customerT();
@@ -12,10 +13,10 @@ const gone = async () => {
 };
 
 /** Tracked link. Only ever redirects to an address stored for that campaign. */
-export async function GET(_req: Request, { params }: { params: Promise<{ token: string }> }) {
+export async function GET(req: Request, { params }: { params: Promise<{ token: string }> }) {
   const t = verifyToken((await params).token);
   if (t?.k !== "c" || !t.l) return gone();
-  const url = await recordClick(t.s, t.l).catch(() => null);
+  const url = await recordClick(t.s, t.l, trackingBusy(req)).catch(() => null);
   if (!url) return gone();
   return new Response(null, { status: 302, headers: { location: url, "cache-control": "no-store" } });
 }

@@ -34,7 +34,7 @@ export function BrandPanel({ brand }: { brand: Brand }) {
         {t("Change the brand")}
       </button>
       {open && (
-        <Dialog label={t("Brand")} title={t("Brand")} onClose={() => setOpen(false)}>
+        <Dialog label={t("Brand")} title={t("Brand")} onClose={() => setOpen(false)} unsaved={JSON.stringify(v) !== JSON.stringify(brand)}>
           <ThemeFields value={v.theme} base={resolveTheme()} onChange={(theme) => setV({ ...v, theme })} />
           <div className="flex items-center gap-3">
             {v.logo && <img src={v.logo} alt="" className="h-10 max-w-40 object-contain" />}

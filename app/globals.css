@@ -43,6 +43,14 @@ body {
   border-radius: 4px;
 }
 
+/*
+ * iPhones zoom the page in on a field with letters under 16px, and leave it zoomed. Outside any layer, so it wins over the
+ * size a field asks for; the big sign-in code and the names of campaigns and flows keep their own.
+ */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], .text-2xl, .font-display), select, textarea { font-size: 16px; }
+}
+
 /* Dotted canvas for the flow builder */
 .canvas-dots {
   background-color: #f6f8fb;
@@ -100,6 +108,28 @@ details[open] > summary + * { animation: drop-in 140ms var(--ease) backwards; }
 .add-here[data-always] > button, .add-here[data-open] > button, .add-here > button:is(:hover, :focus-visible),
 [data-block]:is(:hover, [data-chosen]) + .add-here > button, .add-here:has(+ [data-block]:is(:hover, [data-chosen])) > button { opacity: 1; pointer-events: auto; }
 [data-dragging] .add-here > button { opacity: 0 !important; pointer-events: none !important; }
+/* In a first column narrower than the block's buttons, they stick out to the right and not off the screen. */
+[data-place$=":0"] > [data-block] > [data-tools] { right: min(0px, calc(100% - var(--tools-width, 118px))); }
+
+/*
+ * Fingers need bigger buttons than a mouse. The rows over a chosen block then stand above the "+" on its edge, and the email
+ * starts lower, so that they do not lie over the buttons above it.
+ */
+@media (pointer: coarse) {
+  .add-here > button { width: 32px; height: 32px; }
+  .email-tools > button { width: 36px; height: 36px; }
+  .email-tools-above { top: -58px; }
+  .email-tools-within { margin-top: 14px; }
+  .email-canvas { padding-top: 34px; --tools-width: 150px; }
+  .drag-handle { width: 24px; height: 36px; }
+}
+
+/* On a narrow screen the settings of a chosen block come from the bottom. The page gets that much longer, so its end is not hidden. */
+@media (width < 64rem) {
+  .email-canvas { position: relative; z-index: 1; }
+  main:has([data-edit-bar]) { padding-bottom: 72px; scroll-padding: 64px 0 80px; }
+  main:has([data-edit-sheet]) { padding-bottom: 55dvh; scroll-padding: 64px 0 calc(55dvh + 12px); }
+}
 
 /* Text written in the visual email editor. */
 .rich p { margin: 0 0 16px; min-height: 1em; }

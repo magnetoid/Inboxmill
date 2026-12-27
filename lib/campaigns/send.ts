@@ -1,7 +1,7 @@
 import { m } from "@/lib/i18n/translate";
 import { customerLocale, customerT } from "@/lib/i18n/server";
 import { baseUrl } from "@/lib/workspace/context";
-import { and, eq, inArray, isNull, sql, lte } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, lte } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { campaigns, contacts, flows, links, sends, suppressions, topicOptouts } from "@/db/schema";
 import { campaignRecipientsWhere, countCampaignRecipients } from "./audience";
@@ -9,6 +9,8 @@ import { assignVariants, decideAt, decideIfDue, releasedSql, testing } from "./a
 import { AB_MIN_RECIPIENTS, senderMissing } from "./service";
 import { textCredentials, quietUntil, quietZone } from "@/lib/channels/settings";
 import { sendText, STOPPED } from "@/lib/channels/twilio";
+import { setStatus } from "@/lib/contacts/service";
+import { addSuppression } from "@/lib/contacts/suppression";
 import { mayGetOrderEmail, withdrawByPhone } from "@/lib/channels/consent";
 import { applyMerge, couponEnds, fillProductLink, usesProduct } from "@/lib/email/merge";
 import { feedsIn } from "@/lib/email/feed";
@@ -27,7 +29,8 @@ import { hasAddress, NO_ADDRESS } from "./preflight";
 import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
 import { emit } from "@/lib/events/emit";
-import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, keepPosts, NO_PROVIDER, WAITING, type Campaign } from "./service";
+import { isStopping } from "@/lib/stopping";
+import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, keepPosts, NO_PROVIDER, toCampaign, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 5;
@@ -100,7 +103,7 @@ async function saidNo(c: Pick<Campaign, "topicId">, contactId: string | null): P
 const isText = (c: Pick<Campaign, "channel">): c is Campaign & { channel: "sms" | "whatsapp" } => c.channel === "sms" || c.channel === "whatsapp";
 
 /** Moves the campaign to "sending" and fixes who gets it, unless that was already fixed at approval. */
-async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen, byOwner = false): Promise<number | null> {
+async function freeze(tx: Tx, c: Campaign, from: From, seen?: Seen, byOwner = false): Promise<number | null> {
   const [claimed] = await tx
     .update(campaigns)
     .set({ status: "sending", startedAt: new Date() })
@@ -110,6 +113,8 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
   // On schedule, people's own times count from the scheduled moment, so a worker that is late does not move anyone to the next day.
   const start = byOwner ? new Date() : (c.scheduledAt ?? new Date());
   if (c.recipientsFixedAt) {
+    // The owner may have put links in since.
+    await recordLinks(tx, c);
     // The owner may have changed the share held back or the A/B test since. Nothing has gone out yet, so the test group is drawn
     // again from whoever is on the list now.
     await tx.update(sends).set({ variant: null }).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`));
@@ -137,16 +142,30 @@ async function retime(tx: Tx, c: Campaign, start: Date): Promise<void> {
   );
 }
 
+/** The links of the email as it is now, for click tracking. */
+async function recordLinks(tx: Tx, c: Campaign): Promise<void> {
+  if (isText(c)) return;
+  const other = blocksOfB(c);
+  const urls = [...new Set([...extractLinks(await campaignHtml(c, { blocks: "shared" })), ...(other ? extractLinks(await campaignHtml({ ...c, blocks: other }, { blocks: "shared" })) : [])])];
+  if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
+}
+
+/**
+ * The owner chose other people for a schedule whose list was fixed at approval. The list is made again now, not left for the moment
+ * of sending: it stays the exact people the owner meant, and nobody added afterwards, by an agent perhaps, is included.
+ */
+export async function listAgain(tx: Tx, c: Campaign): Promise<void> {
+  await tx.delete(sends).where(eq(sends.campaignId, c.id));
+  await dropHoldouts(tx, c.id);
+  await fixRecipients(tx, c, c.scheduledAt ?? new Date());
+}
+
 /**
  * Writes the recipient list and the tracked links. After this, nobody new joins the campaign. `start` is when sending begins.
  * `held` of those who matched get nothing, to compare with.
  */
 async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<{ matched: number; held: number }> {
-  if (!isText(c)) {
-    const other = blocksOfB(c);
-    const urls = [...new Set([...extractLinks(await campaignHtml(c, { blocks: "shared" })), ...(other ? extractLinks(await campaignHtml({ ...c, blocks: other }, { blocks: "shared" })) : [])])];
-    if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
-  }
+  await recordLinks(tx, c);
   const { joins, moment } = await momentFor(timed(c), start);
   const who = await campaignRecipientsWhere(c);
   // A text goes once to each number: the contact added first stands for everyone who shares it.
@@ -303,6 +322,9 @@ export async function cancelCampaign(id: string): Promise<void> {
   await dropWaiting(JOBS.sendCampaign, id).catch((e) => console.error("[send] could not remove the scheduled job", id, e));
 }
 
+/** The provider's answer often quotes the address or number, so it is not kept when the contact was deleted while it came in. */
+const ifHere = (error: string) => sql`case when ${sends.contactId} is not null then ${error}::text end`;
+
 type Claimed = { id: string; contact_id: string | null; email: string; attempts: number; variant: string | null; phone: string | null; entry_key: string };
 
 async function claimBatch(campaignId: string, most = BATCH): Promise<Claimed[]> {
@@ -375,16 +397,23 @@ async function finishOrWait(campaignId: string) {
  */
 export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs?: number; sleep?: (ms: number) => Promise<void>; now?: () => Date } = {}): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  if (isStopping()) return; // the next worker's minute round queues it again
   let c = await getCampaign(id);
   if (!c) return;
 
   if (c.status === "scheduled") {
-    if (c.scheduledAt && c.scheduledAt.getTime() > Date.now()) return enqueueSend(id, c.scheduledAt);
-    const scheduled = c;
-    if ((await db.transaction((tx) => freeze(tx, scheduled))) === null) return;
-    c = (await getCampaign(id))!;
+    // The owner may cancel, move or change it at this very moment. What counts is the campaign as it is once nobody else can touch it.
+    const later = await db.transaction(async (tx) => {
+      const [row] = await tx.select().from(campaigns).where(eq(campaigns.id, id)).for("update");
+      if (row?.status !== "scheduled") return null;
+      if (row.scheduledAt && row.scheduledAt.getTime() > Date.now()) return row.scheduledAt;
+      await freeze(tx, toCampaign(row), ["scheduled"]);
+      return null;
+    });
+    if (later) return enqueueSend(id, later);
+    c = await getCampaign(id);
   }
-  if (c.status !== "sending") return;
+  if (c?.status !== "sending") return;
   if (testing(c) && !c.abWinner && (await decideIfDue(c))) c = (await getCampaign(id))!;
   if (isText(c)) return textLoop(c, opts, sleep);
 
@@ -473,6 +502,7 @@ async function sendLoop(
   const started = Date.now();
 
   for (let batch = 0; ; batch++) {
+    if (isStopping()) return;
     if (opts.maxBatches !== undefined && batch >= opts.maxBatches) return;
     if (opts.maxMs !== undefined && Date.now() - started > opts.maxMs) return enqueueSend(id);
     const [now] = await db.select({ status: campaigns.status }).from(campaigns).where(eq(campaigns.id, id));
@@ -482,8 +512,11 @@ async function sendLoop(
     if (warmup?.left === 0) {
       if (!(await anyReady(id))) return finishOrWait(id);
       if (timed(c).sendTime === "once") return enqueueSend(id, warmup.nextDay);
-      // Their hour comes round again tomorrow.
-      await db.update(sends).set({ nextAttemptAt: sql`${sends.nextAttemptAt} + interval '1 day'` }).where(and(eq(sends.campaignId, id), eq(sends.status, "queued"), lte(sends.nextAttemptAt, clock())));
+      // Their hour comes round again tomorrow. Someone sent to again has no hour: they go when the day begins.
+      await db
+        .update(sends)
+        .set({ nextAttemptAt: sql`coalesce(${sends.nextAttemptAt} + interval '1 day', ${warmup.nextDay.toISOString()}::timestamptz)` })
+        .where(and(eq(sends.campaignId, id), eq(sends.status, "queued"), or(isNull(sends.nextAttemptAt), lte(sends.nextAttemptAt, clock()))));
       return finishOrWait(id);
     }
     const rows = await claimBatch(id, warmup?.left);
@@ -492,6 +525,7 @@ async function sendLoop(
     if (testing(c) && !c.abWinner) c = (await getCampaign(id)) ?? c;
 
     for (const [at, row] of rows.entries()) {
+      if (isStopping()) return release("queued", rows.slice(at));
       const began = Date.now();
       const mine = and(eq(sends.id, row.id), eq(sends.status, "sending"));
       // Pausing or stopping takes effect between two emails, not between two batches.
@@ -587,20 +621,26 @@ async function sendLoop(
         await db.update(sends).set({ status: "sent", sentAt: new Date(), providerMessageId: result.messageId, error: null }).where(handed);
       } else if (result.scope === "unknown") {
         // It may have gone out. Never send again without the owner asking.
-        await db.update(sends).set({ status: "unconfirmed", error: result.error }).where(handed);
+        await db.update(sends).set({ status: "unconfirmed", error: ifHere(result.error) }).where(handed);
       } else if (result.scope === "account") {
         // Not this person's fault: put them back untouched and stop until the owner has fixed the provider.
-        await db.update(sends).set({ status: "queued", error: result.error, claimedAt: null, handedAt: null }).where(handed);
+        await db.update(sends).set({ status: "queued", error: ifHere(result.error), claimedAt: null, handedAt: null }).where(handed);
         return stop(`Your mail provider refused to send: ${result.error}`, rows.slice(at + 1));
+      } else if (result.permanent && result.recipient) {
+        // The mail server says there is no such mailbox. Trying it again in every campaign harms the sending address.
+        await db.update(sends).set({ status: "bounced", sentAt: new Date(), error: ifHere(result.error) }).where(handed);
+        await addSuppression(row.email, "bounced", id);
+        // Not when they have a new address by now. The contact can also be deleted by now; the others must not wait for that.
+        if (contact.email === row.email) await setStatus(row.contact_id!, "bounced", { campaignId: id }).catch((e) => console.error("[send] could not mark the contact as bounced", row.id, e instanceof Error ? e.message : e));
       } else if (result.permanent) {
-        await db.update(sends).set({ status: "failed", error: result.error }).where(handed);
+        await db.update(sends).set({ status: "failed", error: ifHere(result.error) }).where(handed);
       } else {
         const attempts = row.attempts + 1;
-        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: result.error }).where(handed);
+        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: ifHere(result.error) }).where(handed);
         else
           await db
             .update(sends)
-            .set({ status: "queued", attempts, error: result.error, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
+            .set({ status: "queued", attempts, error: ifHere(result.error), nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
             .where(handed);
       }
       if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {
@@ -675,6 +715,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
   let failuresInARow = 0;
 
   for (let batch = 0; ; batch++) {
+    if (isStopping()) return;
     if (opts.maxBatches !== undefined && batch >= opts.maxBatches) return;
     if (opts.maxMs !== undefined && Date.now() - started > opts.maxMs) return enqueueSend(id);
     const wait = quietUntil(now(), zone);
@@ -687,6 +728,7 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
     const back = (unsent: Claimed[]) => (unsent.length ? db.update(sends).set({ status: "queued", claimedAt: null }).where(and(inArray(sends.id, unsent.map((r) => r.id)), eq(sends.status, "sending"))) : null);
 
     for (const [at, row] of rows.entries()) {
+      if (isStopping()) return void (await back(rows.slice(at)));
       const began = Date.now();
       // Quiet hours can begin in the middle of a batch.
       const late = quietUntil(now(), zone);
@@ -733,21 +775,21 @@ async function textLoop(c: Campaign & { channel: "sms" | "whatsapp" }, opts: { m
       else if (r.status === 429 || (r.status ?? 0) >= 500) {
         // Twilio is busy or down: try this person again later, not a failure of theirs.
         const attempts = row.attempts + 1;
-        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: r.error }).where(handed);
+        if (attempts >= MAX_ATTEMPTS) await db.update(sends).set({ status: "failed", attempts, error: ifHere(r.error) }).where(handed);
         else
           await db
             .update(sends)
-            .set({ status: "queued", attempts, error: r.error, nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
+            .set({ status: "queued", attempts, error: ifHere(r.error), nextAttemptAt: new Date(Date.now() + RETRY_MINUTES[attempts - 1] * 60_000), claimedAt: null, handedAt: null })
             .where(handed);
       } else if (r.error === "Could not reach Twilio.") {
         // It may have gone out. Never send again without the owner asking.
-        await db.update(sends).set({ status: "unconfirmed", error: r.error }).where(handed);
+        await db.update(sends).set({ status: "unconfirmed", error: ifHere(r.error) }).where(handed);
       } else if (/refused the Account SID/.test(r.error)) {
-        await db.update(sends).set({ status: "queued", error: r.error, claimedAt: null, handedAt: null }).where(handed);
+        await db.update(sends).set({ status: "queued", error: ifHere(r.error), claimedAt: null, handedAt: null }).where(handed);
         await back(rows.slice(at + 1));
         return pauseCampaign(id, `${r.error} Check Twilio in Settings, then resume.`);
       } else {
-        await db.update(sends).set({ status: "failed", error: r.error }).where(handed);
+        await db.update(sends).set({ status: "failed", error: ifHere(r.error) }).where(handed);
         if (r.code === STOPPED) await withdrawByPhone(person.phone, c.channel);
       }
       if (failuresInARow >= MAX_FAILURES_IN_A_ROW) {

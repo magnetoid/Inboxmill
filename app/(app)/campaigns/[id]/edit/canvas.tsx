@@ -2,16 +2,22 @@
 
 import { useEffect, useRef } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { Block } from "@/lib/email/blocks";
 import { columnWidth, INSIDE, shares } from "@/lib/email/sizes";
 import { FONTS } from "@/lib/email/theme";
 import { useT } from "@/components/i18n";
+import { m } from "@/lib/i18n/translate";
 import { blockMeta, missing } from "./blank";
 import { useBuilder } from "./builder";
 import { Choices } from "./choices";
 import { frameOf, Look, tracks } from "./look";
 import { clicked } from "./rich-text";
+import type { Way } from "./step";
+
+/** What the two arrows of a block do from where it stands. */
+const UP: Record<Way, string> = { past: m("Move up"), in: m("Move into the columns above"), over: m("Move to the previous column"), out: m("Move out, above the columns") };
+const DOWN: Record<Way, string> = { past: m("Move down"), in: m("Move into the columns below"), over: m("Move to the next column"), out: m("Move out, below the columns") };
 
 /** The email itself: written, dragged and added to in place. */
 export function Canvas() {
@@ -22,7 +28,7 @@ export function Canvas() {
       {busy && <p role="status" className="mb-2 text-[13px] text-muted">{t("Adding the picture")}</p>}
       {error && <p role="alert" className="mb-2 text-[13px] text-stamp">{error}</p>}
       {/* A layer of its own, so nothing in the email lies over a dialog. */}
-      <div data-dragging={dragging || undefined} className="isolate rounded-xl border border-line p-4" style={{ background: theme.background, fontFamily: FONTS[theme.font] }} onClick={() => select(null)} onDragOver={files.over} onDragLeave={files.leave} onDrop={files.drop}>
+      <div data-dragging={dragging || undefined} className="email-canvas isolate rounded-xl border border-line p-4" style={{ background: theme.background, fontFamily: FONTS[theme.font] }} onClick={() => select(null)} onDragOver={files.over} onDragLeave={files.leave} onDrop={files.drop}>
         <div className="mx-auto max-w-[600px]" style={{ background: theme.surface, borderRadius: theme.corners === "square" ? 0 : 12, padding: 24 }}>
           {brand.logo && <img src={brand.logo} alt="" className="mx-auto mb-6 h-12 max-w-full" />}
           <Place id="root" list={blocks} width={INSIDE} className="min-h-24" empty={<p className="pt-6 text-center font-sans text-[13px] text-muted">{t("Drag a block here to start.")}</p>} />
@@ -79,15 +85,17 @@ function AddHere({ place, index, always = false }: { place: string; index: numbe
 
 function CanvasBlock({ b, width }: { b: Block; width: number }) {
   const t = useT();
-  const { theme, selected: chosen, select, drop, change, remove, copy, step, choosePicture, track, trackBlock } = useBuilder();
+  const { theme, selected: chosen, select, drop, change, remove, copy, step, sheet, openSheet, choosePicture, track, trackBlock } = useBuilder();
   const selected = chosen === b.id;
   const label = t(blockMeta[b.type][0]);
   const lower = t.locale === "de" ? label : label.toLowerCase();
   const drag = useDraggable({ id: b.id });
   const target = useDroppable({ id: `at:${b.id}`, disabled: drag.isDragging });
   const line = drop?.line?.id === b.id ? (drop.line.after ? "after" : "before") : null;
-  const up = step(b.id, -1);
-  const down = step(b.id, 1);
+  const up = selected ? step(b.id, -1) : null;
+  const down = selected ? step(b.id, 1) : null;
+  const upLabel = t(UP[up?.way ?? "past"]);
+  const downLabel = t(DOWN[down?.way ?? "past"]);
   const tool = "grid h-7 w-7 place-items-center rounded-md text-ink hover:bg-mist disabled:opacity-30";
   const wrong = b.type === "columns" ? null : missing(b);
   return (
@@ -98,7 +106,7 @@ function CanvasBlock({ b, width }: { b: Block; width: number }) {
       data-chosen={selected || undefined}
       onClick={(e) => {
         e.stopPropagation();
-        Object.assign(clicked, { x: e.clientX, y: e.clientY, at: Date.now() });
+        Object.assign(clicked, { x: e.clientX, y: e.clientY - e.currentTarget.getBoundingClientRect().top, at: Date.now() });
         select(b.id);
       }}
       className={`relative rounded-md py-1 ${drag.isDragging ? "opacity-40" : ""} ${selected || drop?.fill === b.id ? "outline outline-2 outline-blue" : "hover:outline hover:outline-1 hover:outline-blue/50"}`}
@@ -106,15 +114,23 @@ function CanvasBlock({ b, width }: { b: Block; width: number }) {
       {line && <span className={`absolute inset-x-0 z-10 h-1 rounded-full bg-blue ${line === "before" ? "-top-0.5" : "-bottom-0.5"}`} />}
       {!selected && <button type="button" aria-label={t("Edit {block} block", { block: lower })} onFocus={() => select(b.id)} className="sr-only" />}
       {/* Reached only by the drag handle when not selected, so nothing covers the content. */}
-      <button type="button" ref={drag.setNodeRef} {...drag.listeners} aria-label={t("Drag {block} block", { block: lower })} tabIndex={-1} className={`absolute -left-6 top-1 grid h-6 w-5 cursor-grab touch-none place-items-center rounded text-muted hover:bg-mist ${selected ? "" : "opacity-40"}`}>
+      <button type="button" ref={drag.setNodeRef} {...drag.listeners} aria-label={t("Drag {block} block", { block: lower })} tabIndex={-1} className={`drag-handle absolute -left-6 top-1 grid h-6 w-5 cursor-grab touch-none place-items-center rounded text-muted hover:bg-mist ${selected ? "" : "opacity-40"}`}>
         <GripVertical size={14} />
       </button>
       {selected && (
-        <div className="absolute -top-9 right-0 z-10 flex rounded-lg border border-line bg-white p-0.5 font-sans shadow-sm" onClick={(e) => e.stopPropagation()}>
-          <button type="button" aria-label={t("Move up")} title={t("Move up")} aria-keyshortcuts="Alt+ArrowUp" disabled={!up} onClick={up ?? undefined} className={tool}><ArrowUp size={14} /></button>
-          <button type="button" aria-label={t("Move down")} title={t("Move down")} aria-keyshortcuts="Alt+ArrowDown" disabled={!down} onClick={down ?? undefined} className={tool}><ArrowDown size={14} /></button>
+        <div data-tools className="email-tools email-tools-above absolute -top-9 right-0 z-10 flex rounded-lg border border-line bg-white p-0.5 font-sans shadow-sm" onClick={(e) => e.stopPropagation()}>
+          <button type="button" data-step="up" aria-label={upLabel} title={upLabel} aria-keyshortcuts="Alt+ArrowUp" disabled={!up} onClick={up?.go} className={tool}><ArrowUp size={14} /></button>
+          <button type="button" data-step="down" aria-label={downLabel} title={downLabel} aria-keyshortcuts="Alt+ArrowDown" disabled={!down} onClick={down?.go} className={tool}><ArrowDown size={14} /></button>
           <button type="button" aria-label={t("Copy block")} title={t("Copy block")} aria-keyshortcuts="Control+D Meta+D" onClick={() => copy(b.id)} className={tool}><Copy size={14} /></button>
           <button type="button" aria-label={t("Delete block")} title={t("Delete block")} aria-keyshortcuts="Delete" onClick={() => remove(b.id)} className={tool}><Trash2 size={14} /></button>
+        </div>
+      )}
+      {/* On a narrow screen the settings stand below the whole email. In here, so that the Tab key comes to it straight from the block. */}
+      {selected && !sheet && (
+        <div data-edit-bar className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-white px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 font-sans text-ink shadow-[0_-4px_16px_rgba(20,33,61,0.08)] md:left-[232px] lg:hidden" onClick={(e) => e.stopPropagation()}>
+          <button type="button" onClick={openSheet} className="mx-auto flex h-11 w-full max-w-sm items-center justify-center gap-2 rounded-lg bg-blue text-sm font-semibold text-white hover:bg-[#1b39c4]">
+            <SlidersHorizontal size={16} /> {t("Edit this block")}
+          </button>
         </div>
       )}
       {b.type === "columns" ? (

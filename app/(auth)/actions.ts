@@ -2,11 +2,10 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { createOwner, getAuth, isApiError, joinWithInvitation, ownerExists, signIn, signUpInvited } from "@/lib/auth";
+import { createOwner, getAuth, isApiError, isTooMany, joinWithInvitation, ownerExists, signIn, signUpInvited, TOO_MANY_TRIES } from "@/lib/auth";
 import { getT } from "@/lib/i18n/server";
 import { signedIn } from "@/lib/session";
 import { getActiveProvider } from "@/lib/providers";
-import { allowIp, callerIp } from "@/lib/site/limit";
 import { findInvitation, recordJoined } from "@/lib/team";
 
 export type FormState = { error?: string; ok?: string } | undefined;
@@ -49,19 +48,16 @@ export async function needsSetup() {
   return !(await ownerExists());
 }
 
-const RESETS_PER_MINUTE = 5;
-
 export async function forgotAction(_: FormState, form: FormData): Promise<FormState> {
   const email = String(form.get("email") ?? "").trim().toLowerCase();
   const t = await getT();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: t("Enter a valid email address.") };
-  const h = await headers();
-  if (!allowIp("password-reset", callerIp({ headers: h }), RESETS_PER_MINUTE)) return { error: t("Too many tries. Wait a minute and try again.") };
   if (!(await getActiveProvider()))
     return { error: t("No mail provider is connected, so Inboxmill cannot email a reset link. Ask the owner to set a new password for you, or run \"pnpm reset-password\" on the server.") };
   try {
-    await getAuth().api.requestPasswordReset({ body: { email, redirectTo: "/reset-password" }, headers: h });
+    await getAuth().api.requestPasswordReset({ body: { email, redirectTo: "/reset-password" }, headers: await headers() });
   } catch (e) {
+    if (isTooMany(e)) return { error: t(TOO_MANY_TRIES) };
     // The same answer whether or not the address has an account, and whether or not the email went out.
     if (!isApiError(e)) console.error("[auth] reset email failed", e);
   }

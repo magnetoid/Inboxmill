@@ -36,7 +36,7 @@ export default async function AdAudiences() {
   const t = await getT();
   const f = await getFormat();
   const when = (d: Date | null) => (d ? `${f.dateWith(d, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })} UTC` : t("Not yet"));
-  const [rows, filters, meta, google] = await Promise.all([listAudiences(), listSavedFilters(), adAccount("meta"), adAccount("google")]);
+  const [rows, filters, meta, google] = await Promise.all([listAudiences(), listSavedFilters({ live: true /* the dialog says how many match now */ }), adAccount("meta"), adAccount("google")]);
   const networks = [meta && { id: "meta", label: t(PLATFORMS.meta.label), account: meta.name }, google && { id: "google", label: PLATFORMS.google.label, account: google.name }].filter(Boolean) as { id: string; label: string; account: string }[];
   const changed = await Promise.all(rows.map(newerFilter));
   const offered = await Promise.all(
@@ -58,7 +58,7 @@ export default async function AdAudiences() {
           <p className="text-[13.5px]">
             {t.rich("Connect Meta ads or Google Ads in <a>Settings</a> first. You use your own ad account; Inboxmill sends only hashed emails.", {
               a: (c) => (
-                <Link href="/settings" className="underline">
+                <Link href="/settings#connections" className="underline">
                   {c}
                 </Link>
               ),

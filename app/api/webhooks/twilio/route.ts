@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
-import { messages } from "@/db/schema";
+import { campaigns, messages, sends } from "@/db/schema";
 import { normalizePhone, withdrawByPhone } from "@/lib/channels/consent";
 import { textCredentials } from "@/lib/channels/settings";
 import { STOPPED, verifyTwilio } from "@/lib/channels/twilio";
@@ -21,8 +21,21 @@ export async function POST(req: Request): Promise<Response> {
   if (params.MessageSid && params.MessageStatus) {
     if (params.MessageStatus === "failed" || params.MessageStatus === "undelivered") {
       const code = /^\d{1,6}$/.test(params.ErrorCode ?? "") ? params.ErrorCode : "";
-      const [m] = await db.update(messages).set({ status: "failed", error: `Not delivered${code ? ` (${code})` : ""}.` }).where(eq(messages.providerId, params.MessageSid)).returning({ to: messages.to, channel: messages.channel });
-      if (m && Number(code) === STOPPED && (m.channel === "sms" || m.channel === "whatsapp")) await withdrawByPhone(m.to, m.channel);
+      const failed = { status: "failed" as const, error: `Not delivered${code ? ` (${code})` : ""}.` };
+      const [flow] = await db.update(messages).set(failed).where(eq(messages.providerId, params.MessageSid)).returning({ to: messages.to, channel: messages.channel });
+      // Or a campaign's. Only its line in the report changes: the campaign itself has ended, or goes on, as before.
+      const [text] = flow
+        ? []
+        : await db
+            .update(sends)
+            .set(failed)
+            .from(campaigns)
+            .where(and(eq(sends.providerMessageId, params.MessageSid), eq(sends.campaignId, campaigns.id), isNotNull(sends.phone), eq(sends.status, "sent")))
+            .returning({ to: sends.phone, channel: campaigns.channel });
+      const m = flow ?? text;
+      // The number is no longer in the message when its contact was deleted. Twilio's signed call has it too.
+      const to = m?.to || normalizePhone((params.To ?? "").replace(/^whatsapp:/, ""));
+      if (m && to && Number(code) === STOPPED && (m.channel === "sms" || m.channel === "whatsapp")) await withdrawByPhone(to, m.channel);
     }
     return answer(200);
   }

@@ -93,7 +93,7 @@ function TestDialog({ view, onClose }: { view: ChannelsView; onClose: () => void
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
   return (
-    <Dialog label={t("Send a test message")} title={t("Send a test message")} onClose={onClose}>
+    <Dialog label={t("Send a test message")} title={t("Send a test message")} onClose={onClose} unsaved={false}>
       <form
         className="space-y-3"
         onSubmit={(e) => {
