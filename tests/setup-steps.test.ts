@@ -7,10 +7,6 @@ vi.mock("@/lib/session", () => ({ requireUser: async () => ({ id: "u1", email: "
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), usePathname: () => "/", useRouter: () => ({}) }));
 
-import { sendInfoAction } from "@/app/(app)/campaigns/actions";
-import { saveProviderAction, sendTestEmailAction } from "@/app/(app)/settings/actions";
-import { approveRequestAction } from "@/app/(app)/settings/request-actions";
-import { Shell } from "@/components/shell";
 import { db } from "@/db";
 import { campaigns, flows } from "@/db/schema";
 import { createCampaign, sendTest } from "@/lib/campaigns/service";
@@ -24,6 +20,14 @@ import { checkActiveProvider, getActiveProvider, getActiveProviderRow, saveProvi
 import { resetDb } from "./helpers/db";
 import { makeContact } from "./helpers/factory";
 import { startFakeSmtp } from "./helpers/smtp";
+
+// Other test files share this module cache (isolate: false) and may have loaded these with the real
+// session. Load them again, after the mocks above.
+vi.resetModules();
+const { sendInfoAction } = await import("@/app/(app)/campaigns/actions");
+const { saveProviderAction, sendTestEmailAction } = await import("@/app/(app)/settings/actions");
+const { approveRequestAction } = await import("@/app/(app)/settings/request-actions");
+const { Shell } = await import("@/components/shell");
 
 // The tests' database starts with a business address; a new install has none.
 beforeEach(async () => {
