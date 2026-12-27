@@ -131,7 +131,7 @@ async function createAndSend(page: Page, name: string, expectPeople: string) {
   await page.waitForTimeout(150);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(async () => (await top(button)) > (await top(heading))).toBe(true);
-  await docsPicture(page, "email-editor");
+  await docsPicture(page, "email-editor", { ready: page.getByText("Saved", { exact: true }) });
 
   // Step 3: check, then send
   await page.getByRole("button", { name: "Next: review and send" }).click();
@@ -530,7 +530,8 @@ test("the owner builds an email from a design, adds between blocks, drops in a p
   await page.getByRole("button", { name: "Templates" }).click();
   const designs = page.getByRole("dialog", { name: "Templates" });
   await expect(designs.getByRole("button", { name: "Use Monthly news" })).toBeVisible();
-  await docsPicture(page, "email-designs", { only: designs });
+  // The dialog covers the screen; the box you see is inside it.
+  await docsPicture(page, "email-designs", { only: designs.locator("> div") });
   await designs.getByRole("button", { name: "Use Announcement" }).click();
   await page.getByRole("button", { name: "Use", exact: true }).click();
   const blocks = page.locator("[data-place=root] > [data-block]");
@@ -641,7 +642,7 @@ test("the owner connects a shop, sees a contact's orders and filters on them", a
     await expect(page.getByText(woo.url)).toBeVisible();
     await page.getByRole("button", { name: "Update now" }).click();
     await expect(page.getByText(/2 products, 3 orders/)).toBeVisible();
-    await docsPicture(page, "settings-shop", { ready: page.getByRole("button", { name: "Update now" }), at: page.locator("#shop") });
+    await docsPicture(page, "settings-shop", { ready: page.getByRole("button", { name: "Update now" }), at: page.locator("#shop"), height: 760 });
 
     // The visitor from the popup bought something: it is on their page, and the refunded order does not count
     await page.goto("/audience?q=visitor%40example.com");
@@ -2487,9 +2488,13 @@ test("a customer keeps a wish list in the shop and opens their own page with a l
     await expect(setup).toHaveCount(0);
     await expect(page.locator("#customers").getByText(/^Customers see their orders/)).toBeVisible();
 
+    // The signup popup of an earlier test is still live and opens after a second, over the button. Close it, as a person would.
+    const closesPopup = (p: Page) => p.addLocatorHandler(p.getByRole("dialog", { name: "Tea news, twice a month" }), (popup) => popup.getByRole("button", { name: "Close" }).click());
+
     // A visitor who did not agree to cookies: the list stays in their browser
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const visitor = await ctx.newPage();
+    await closesPopup(visitor);
     const errors: string[] = [];
     visitor.on("pageerror", (e) => errors.push(e.message));
     const add = visitor.locator("#main").getByRole("button", { name: "Add to wish list" });
@@ -2521,6 +2526,7 @@ test("a customer keeps a wish list in the shop and opens their own page with a l
     // A known customer, from a link in an email
     const known = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const customer = await known.newPage();
+    await closesPopup(customer);
     await customer.goto(`http://${host}/?_im=${signed("v")}`);
     await customer.evaluate(() => (window as unknown as { inboxmill: { push(c: unknown[]): void } }).inboxmill.push(["consent", true]));
     await expect.poll(async () => (await sql.query("select 1 from visitors v join site_events e on e.visitor_id = v.id where v.contact_id = $1 and e.url like $2", [person.id, `http://${host}%`])).rows.length).toBeGreaterThan(0);
