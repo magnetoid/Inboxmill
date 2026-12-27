@@ -59,6 +59,26 @@ test.beforeEach(async ({ page }) => {
   await page.route(/\/sign-in(\?|$)/, (route) => (route.request().method() === "POST" ? route.continue({ headers: { ...route.request().headers(), "x-forwarded-for": address } }) : route.fallback()));
 });
 
+/**
+ * A picture for the README and the guides, once the page is at rest. With E2E_SHOTS set they land in its docs/ folder,
+ * ready to copy: cp "$E2E_SHOTS"/docs/*.png docs/screenshots/
+ */
+async function docsPicture(page: Page, name: string, { ready, at, only, height = 720 }: { ready?: Locator; at?: Locator; only?: Locator; height?: number } = {}) {
+  if (!process.env.E2E_SHOTS) return;
+  if (ready) await expect(ready).toBeEnabled();
+  await expect(page.locator(".animate-pulse")).toHaveCount(0);
+  const before = page.viewportSize()!;
+  await page.setViewportSize({ width: before.width, height });
+  await page.mouse.move(before.width - 2, height - 2);
+  if (at) await at.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  else await page.evaluate(() => document.querySelectorAll("main, main *").forEach((el) => void (el.scrollTop = 0)));
+  // Dialogs, popups and new pages fade in.
+  await page.waitForTimeout(800);
+  const path = `${process.env.E2E_SHOTS}/docs/${name}.png`;
+  await (only ? only.screenshot({ path }) : page.screenshot({ path }));
+  await page.setViewportSize(before);
+}
+
 async function createAndSend(page: Page, name: string, expectPeople: string) {
   await page.goto("/campaigns");
   await page.getByRole("button", { name: "New campaign" }).first().click();
@@ -111,7 +131,7 @@ async function createAndSend(page: Page, name: string, expectPeople: string) {
   await page.waitForTimeout(150);
   await page.getByRole("button", { name: "Undo" }).click();
   await expect.poll(async () => (await top(button)) > (await top(heading))).toBe(true);
-  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/email-editor.png`, fullPage: true });
+  await docsPicture(page, "email-editor", { ready: page.getByText("Saved", { exact: true }) });
 
   // Step 3: check, then send
   await page.getByRole("button", { name: "Next: review and send" }).click();
@@ -294,7 +314,7 @@ test("an agent prepares a campaign and the owner approves the send", async ({ pa
   await expect(page.getByText("Twilio not connected")).toBeVisible();
   await page.getByRole("listitem").filter({ hasText: "SMTP server" }).getByRole("button", { name: "Review" }).click();
   await expect(review).toContainText("up to 150 emails a second");
-  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/settings-request-review.png` });
+  await docsPicture(page, "settings-request-review", { ready: review.getByRole("button", { name: "Approve and save" }) });
   await review.getByRole("button", { name: "Approve and save" }).click();
   await expect(page.getByText("Waiting for your approval")).toHaveCount(0);
   const asks = (await call("list_connection_requests", {})).requests as { kind: string; status: string; reason?: string }[];
@@ -356,7 +376,7 @@ test("a shop visitor signs up through a popup, confirms by email, and their visi
   await page.getByLabel("Seconds", { exact: true }).fill("1");
   await page.getByLabel("Tags to add").fill("popup");
   await expect(page.frameLocator('iframe[title="Form preview"]').getByRole("heading", { name: "Tea news, twice a month" })).toBeVisible();
-  if (shots) await page.screenshot({ path: `${shots}/form-editor.png`, fullPage: true });
+  await docsPicture(page, "form-editor");
   await page.getByRole("button", { name: "Go live" }).click();
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
 
@@ -412,7 +432,7 @@ test("a shop visitor signs up through a popup, confirms by email, and their visi
     await visitor.goto(shopUrl);
     const popup = visitor.getByRole("dialog", { name: "Tea news, twice a month" });
     await expect(popup).toBeVisible();
-    if (shots) await visitor.screenshot({ path: `${shots}/shop-popup.png` });
+    await docsPicture(visitor, "shop-popup");
     await popup.getByRole("button", { name: "Subscribe" }).click();
     await expect(popup.getByRole("alert")).toHaveText("Enter a valid email address.");
     await popup.getByLabel("Email address").fill("visitor@example.com");
@@ -510,7 +530,8 @@ test("the owner builds an email from a design, adds between blocks, drops in a p
   await page.getByRole("button", { name: "Templates" }).click();
   const designs = page.getByRole("dialog", { name: "Templates" });
   await expect(designs.getByRole("button", { name: "Use Monthly news" })).toBeVisible();
-  if (shots) await page.screenshot({ path: `${shots}/vb-designs.png` });
+  // The dialog covers the screen; the box you see is inside it.
+  await docsPicture(page, "email-designs", { only: designs.locator("> div") });
   await designs.getByRole("button", { name: "Use Announcement" }).click();
   await page.getByRole("button", { name: "Use", exact: true }).click();
   const blocks = page.locator("[data-place=root] > [data-block]");
@@ -621,7 +642,7 @@ test("the owner connects a shop, sees a contact's orders and filters on them", a
     await expect(page.getByText(woo.url)).toBeVisible();
     await page.getByRole("button", { name: "Update now" }).click();
     await expect(page.getByText(/2 products, 3 orders/)).toBeVisible();
-    if (shots) await page.screenshot({ path: `${shots}/settings-shop.png`, fullPage: true });
+    await docsPicture(page, "settings-shop", { ready: page.getByRole("button", { name: "Update now" }), at: page.locator("#shop"), height: 760 });
 
     // The visitor from the popup bought something: it is on their page, and the refunded order does not count
     await page.goto("/audience?q=visitor%40example.com");
@@ -722,7 +743,7 @@ test("the owner builds a flow, a tagged person gets its email, and phone consent
   await expect(step.getByText(/No SMS sender is set up/)).toBeVisible();
   await step.getByRole("button", { name: "Add step" }).click();
   await expect(step).toHaveCount(0);
-  if (shots) await page.screenshot({ path: `${shots}/flow-editor.png`, fullPage: true });
+  await docsPicture(page, "flow-editor", { ready: page.getByRole("button", { name: "Turn on" }), height: 900 });
 
   await page.getByRole("button", { name: "Turn on" }).click();
   await expect(page.getByText("Live", { exact: true })).toBeVisible();
@@ -764,11 +785,11 @@ test("the owner builds a flow, a tagged person gets its email, and phone consent
   await page.goto("/settings");
   await page.getByRole("button", { name: "Connect Twilio" }).click();
   const tw = page.getByRole("dialog", { name: "Text messages" });
+  await docsPicture(page, "settings-twilio", { ready: tw.getByRole("button", { name: "Save" }) });
   await tw.getByLabel("Account SID").fill("nope");
   await tw.getByLabel("Auth token").fill("x");
   await tw.getByRole("button", { name: "Save" }).click();
   await expect(tw.getByRole("alert")).toContainText("starts with AC");
-  if (shots) await page.screenshot({ path: `${shots}/settings-twilio.png` });
   await tw.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Change time zone" }).click();
   const quiet = page.getByRole("dialog", { name: "Quiet hours" });
@@ -796,7 +817,7 @@ test("the owner reads the report and talks to Janus inside the app", async ({ pa
     await expect(page.getByRole("table").getByRole("link").first()).toBeVisible();
     await page.getByRole("link", { name: "90 days" }).click();
     await expect(page.getByText(/last 90 days/)).toBeVisible();
-    if (shots) await page.screenshot({ path: `${shots}/reports.png`, fullPage: true });
+    await docsPicture(page, "reports", { at: page.getByRole("heading", { name: "Reports" }), height: 900 });
 
     // Before Janus is connected the chat says so and takes no message
     await page.goto("/janus");
@@ -824,7 +845,7 @@ test("the owner reads the report and talks to Janus inside the app", async ({ pa
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.getByRole("log")).toContainText("Your last campaign reached 3 people.");
     expect(janus.requests[0].headers.authorization).toBe("Bearer e2e-janus-key");
-    if (shots) await page.screenshot({ path: `${shots}/janus-chat.png`, fullPage: true });
+    await docsPicture(page, "janus-chat");
 
     // The conversation is still there after a reload, and a refusal reads as a plain sentence
     await page.reload();
@@ -959,7 +980,7 @@ test("the owner connects Zernio, posts to a channel, and approves an agent's pos
     await page.getByRole("button", { name: "Schedule" }).click();
     await page.waitForURL(/\/social\/[0-9a-f-]{36}$/);
     await page.goto("/social/calendar");
-    await shot("social-calendar");
+    await docsPicture(page, "social-calendar");
     await page.getByRole("link", { name: /See you soon/ }).click();
     await page.getByRole("button", { name: "Take back to change it" }).click();
     await page.waitForURL(/\/social\/compose\?id=/);
@@ -1024,7 +1045,7 @@ test("the owner connects Zernio, posts to a channel, and approves an agent's pos
     await boost.getByLabel(/^Business that pays/).fill("Tea Shop Ltd");
     await boost.getByRole("button", { name: "Check with Meta" }).click();
     await expect(page.getByRole("button", { name: /Start and spend up to/ })).toBeVisible();
-    await shot("social-boost");
+    await docsPicture(page, "social-boost");
     expect(spends()).toHaveLength(0);
     await page.getByRole("button", { name: /Start and spend up to/ }).click();
     await expect(page.getByText("Starting", { exact: true })).toBeVisible();
@@ -1039,7 +1060,7 @@ test("the owner connects Zernio, posts to a channel, and approves an agent's pos
     }).toPass({ timeout: 60_000 });
     await page.getByRole("link", { name: /Bo Reader/ }).click();
     await page.getByLabel("Your answer").fill("Yes, we do.");
-    await shot("social-inbox");
+    await docsPicture(page, "social-inbox", { ready: page.getByRole("button", { name: "Send answer" }) });
     await page.getByRole("button", { name: "Send answer" }).click();
     await expect(page.getByText("Sent", { exact: true })).toBeVisible();
     expect(z.requests.filter((r) => r.method === "POST" && r.path === "/messages").map((r) => r.body)).toEqual([{ conversationId: "conv1", message: "Yes, we do." }]);
@@ -2467,9 +2488,13 @@ test("a customer keeps a wish list in the shop and opens their own page with a l
     await expect(setup).toHaveCount(0);
     await expect(page.locator("#customers").getByText(/^Customers see their orders/)).toBeVisible();
 
+    // The signup popup of an earlier test is still live and opens after a second, over the button. Close it, as a person would.
+    const closesPopup = (p: Page) => p.addLocatorHandler(p.getByRole("dialog", { name: "Tea news, twice a month" }), (popup) => popup.getByRole("button", { name: "Close" }).click());
+
     // A visitor who did not agree to cookies: the list stays in their browser
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const visitor = await ctx.newPage();
+    await closesPopup(visitor);
     const errors: string[] = [];
     visitor.on("pageerror", (e) => errors.push(e.message));
     const add = visitor.locator("#main").getByRole("button", { name: "Add to wish list" });
@@ -2501,6 +2526,7 @@ test("a customer keeps a wish list in the shop and opens their own page with a l
     // A known customer, from a link in an email
     const known = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const customer = await known.newPage();
+    await closesPopup(customer);
     await customer.goto(`http://${host}/?_im=${signed("v")}`);
     await customer.evaluate(() => (window as unknown as { inboxmill: { push(c: unknown[]): void } }).inboxmill.push(["consent", true]));
     await expect.poll(async () => (await sql.query("select 1 from visitors v join site_events e on e.visitor_id = v.id where v.contact_id = $1 and e.url like $2", [person.id, `http://${host}%`])).rows.length).toBeGreaterThan(0);

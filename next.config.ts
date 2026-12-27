@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // The browser tests take the pictures for the docs, and Next's badge covers part of the page. Errors still show.
+  ...(process.env.E2E ? { devIndicators: false as const } : {}),
   poweredByHeader: false,
   // Next keeps a header set here over the one a route sets itself. So what other sites load (the script, its API, landing
   // pages, media) and what has its own rules (/p, /m, /a) gets only the first. HTTPS-only is in proxy.ts.
