@@ -15,7 +15,7 @@ import { removeSuppression } from "@/lib/contacts/suppression";
 import { getActiveProvider } from "@/lib/providers";
 import { emitContact } from "@/lib/events/emit";
 import { enqueue, JOBS } from "@/lib/queue";
-import { cleanProduct, identify, recordEvent, keepZone } from "./events";
+import { cleanProduct, identify, provenBySignup, recordEvent, keepZone } from "./events";
 import { countSignup } from "@/lib/pages/service";
 import { enterFlows } from "@/lib/flows/enter";
 import { getForm } from "./forms";
@@ -115,7 +115,10 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   const [known] = await db.select().from(contacts).where(eq(contacts.email, email));
   // A buyer who only got messages about their order signs up like anyone new.
   const before = known?.customerOnly ? undefined : known;
-  const firstName = input.firstName?.trim().slice(0, 200) || undefined;
+  const browser = known ? await browserOf(input.visitorId, known.id) : null;
+  // Known only by a link in an email, and emails get forwarded: it may add a phone number where there is none and agree to texts for the one that is there, but change no number and no name.
+  const byLink = browser === "link";
+  const firstName = (!byLink && input.firstName?.trim().slice(0, 200)) || undefined;
   let contact = known;
   if (!before || !contact) {
     contact = (await upsertContact({ email, firstName, tags: form.tags, source: `Form: ${form.name}`, pending: form.confirm })).contact;
@@ -132,9 +135,9 @@ export async function subscribe(input: { formId: string; email: string; firstNam
 
   // A number is taken only from someone new, or from a browser that is already known to be this person:
   // whoever merely types an address must not be able to send its texts elsewhere. The answer says nothing of this.
-  const theirs = !before || (await isTheirs(input.visitorId, contact.id));
+  const theirs = !before || !!browser;
   if (theirs) await keepZone(contact.id, input.timeZone);
-  if (phone && theirs) await keepPhone(contact.id, phone, content);
+  if (phone && theirs && !(byLink && known?.phone && known.phone !== phone)) await keepPhone(contact.id, phone, content, byLink);
   if (form.kind === "stock") {
     const productId = await matchProduct(cleanProduct(input.product));
     if (productId) {
@@ -155,20 +158,24 @@ export async function subscribe(input: { formId: string; email: string; firstNam
   const prize = content.wheel ? await drawPrize(form.id, contact.id, content.wheel.prizes, theirs) : undefined;
   const picks = content.quiz ? await quizResult(contact.id, content.quiz, input.answers, theirs) : undefined;
   // The ticket for the second step works only for whoever may change this contact. Others get one that looks the same and does nothing.
-  const ticket = content.steps ? signToken({ k: "f", s: theirs ? contact.id : randomUUID(), l: `${form.id}.${Date.now().toString(36)}.${side}` }) : undefined;
+  // A capital letter for the version of the form says that the browser is known only by a link.
+  const ticket = content.steps ? signToken({ k: "f", s: theirs ? contact.id : randomUUID(), l: `${form.id}.${Date.now().toString(36)}.${byLink ? side.toUpperCase() : side}` }) : undefined;
   return { ok: true, ...(prize ? { prize } : {}), ...(picks ? { picks } : {}), ...(ticket ? { ticket } : {}) };
 }
 
-async function keepPhone(contactId: string, phone: string, content: FormContent): Promise<void> {
+/** A browser known only by a link cannot end an earlier STOP from that number: we do not know that it is the person themselves. */
+async function keepPhone(contactId: string, phone: string, content: FormContent, byLink: boolean): Promise<void> {
   const saved = await setPhone(contactId, phone);
-  if (saved.ok) for (const channel of content.phoneChannels ?? []) await setChannelConsent(contactId, channel, true);
+  if (saved.ok) for (const channel of content.phoneChannels ?? []) await setChannelConsent(contactId, channel, true, { keepStop: byLink });
 }
 
 const TICKET_MS = 3_600_000;
 /** The second step of a form: the name and phone of the person who just signed up. Says nothing about whether the ticket was a real one. */
 export async function completeSignup(input: { ticket: string; firstName?: string; phone?: string }): Promise<{ ok: true } | { ok: false; error: string }> {
   const t = verifyToken(input.ticket);
-  const [formId, at, side] = (t?.k === "f" ? (t.l ?? "") : "").split(".");
+  const [formId, at, version = ""] = (t?.k === "f" ? (t.l ?? "") : "").split(".");
+  const side = version.toLowerCase();
+  const byLink = version !== side;
   if (!t || !UUID.test(formId ?? "") || !(Date.now() - parseInt(at, 36) < TICKET_MS)) return failure(TOO_LATE);
   const form = await getForm(formId);
   if (!form || form.status !== "live") return failure(NOT_AVAILABLE);
@@ -177,9 +184,9 @@ export async function completeSignup(input: { ticket: string; firstName?: string
   if (content.askPhone && input.phone?.trim() && !phone) return failure(INVALID_PHONE);
   const [contact] = await db.select().from(contacts).where(eq(contacts.id, t.s));
   if (!contact) return { ok: true };
-  const firstName = content.askFirstName ? input.firstName?.trim().slice(0, 200) : undefined;
+  const firstName = content.askFirstName && !byLink ? input.firstName?.trim().slice(0, 200) : undefined;
   if (firstName) await upsertContact({ email: contact.email, firstName });
-  if (phone) await keepPhone(contact.id, phone, content);
+  if (phone && !(byLink && contact.phone && contact.phone !== phone)) await keepPhone(contact.id, phone, content, byLink);
   return { ok: true };
 }
 
@@ -225,10 +232,11 @@ async function quizResult(contactId: string, quiz: FormQuiz, given: unknown, the
 const MAX_ALERTS = 50;
 const MAX_STRANGER_ALERTS = 5;
 
-async function isTheirs(visitorId: string | undefined, contactId: string): Promise<boolean> {
-  if (!visitorId || !UUID.test(visitorId)) return false;
-  const [v] = await db.select({ contactId: visitors.contactId }).from(visitors).where(eq(visitors.id, visitorId));
-  return v?.contactId === contactId;
+/** How we know that this browser is this contact's: only by a link in an email, or for sure. Null when it is not, as far as we know. */
+async function browserOf(visitorId: string | undefined, contactId: string): Promise<"link" | "own" | null> {
+  if (!visitorId || !UUID.test(visitorId)) return null;
+  const [v] = await db.select({ contactId: visitors.contactId, knownBy: visitors.knownBy }).from(visitors).where(eq(visitors.id, visitorId));
+  return v?.contactId !== contactId ? null : v.knownBy === "link" ? "link" : "own";
 }
 
 /** The link in the confirmation email. Subscribes someone who is waiting, or brings back someone who unsubscribed. */
@@ -250,6 +258,7 @@ export async function confirmSignup(token: string): Promise<{ ok: boolean }> {
     .where(and(eq(contacts.id, c.id), inArray(contacts.status, ["pending", "unsubscribed"])))
     .returning({ id: contacts.id });
   if (changed.length) {
+    await provenBySignup(c.id, c.confirmSentAt);
     await emitContact("contact.subscribed", c.id, { how: "confirmed" });
     await enterFlows({ type: "subscribed" }, c.id);
     // Tags the signup form gave them start their flows now that the person is real.

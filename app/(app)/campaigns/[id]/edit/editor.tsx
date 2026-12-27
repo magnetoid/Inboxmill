@@ -28,6 +28,7 @@ import { SidePanel } from "./side-panel";
 import { Inspector, ThemeFields } from "./inspector";
 import { Preview } from "./preview";
 import { SavedBlocksDialog, SavedPart, type SavedBlockView } from "./saved-blocks";
+import { SendNotice, whyNot, type SendInfo } from "./send-notice";
 import { SubjectIdeas } from "./subject-ideas";
 import { fieldOptions, firstName } from "./fields";
 import { TemplatesDialog } from "./templates-dialog";
@@ -574,7 +575,7 @@ export function Editor({ campaign, savedFilters, fields, brand, flow = null, ini
                 </Link>
               </section>
             ) : (
-              <SendPanel id={d.id} save={save} holdout={d.holdoutPercent} timing={<>{!isText && <TimingFields d={d} limitHours={limitHours} onChange={(p) => setD((x) => ({ ...x, ...p }))} />}<HoldoutField value={d.holdoutPercent} onChange={(holdoutPercent) => setD((x) => ({ ...x, holdoutPercent }))} /></>} limitHours={isText || d.ignoreLimit ? null : limitHours} problem={isText ? contentProblem : !d.subject.trim() ? t("Add a subject first.") : d.abTest && !d.abTest.subjectB.trim() ? t("Write the second subject line for the A/B test.") : contentProblem} />
+              <SendPanel id={d.id} save={save} onAudience={d.resendOf ? null : () => go(1)} holdout={d.holdoutPercent} timing={<>{!isText && <TimingFields d={d} limitHours={limitHours} onChange={(p) => setD((x) => ({ ...x, ...p }))} />}<HoldoutField value={d.holdoutPercent} onChange={(holdoutPercent) => setD((x) => ({ ...x, holdoutPercent }))} /></>} limitHours={isText || d.ignoreLimit ? null : limitHours} problem={isText ? contentProblem : !d.subject.trim() ? t("Add a subject first.") : d.abTest && !d.abTest.subjectB.trim() ? t("Write the second subject line for the A/B test.") : contentProblem} />
             )}
             <button type="button" onClick={() => go(2)} className={quietButton}>
               <ArrowLeft size={15} /> {t("Back: design")}
@@ -974,16 +975,16 @@ function HoldoutField({ value, onChange }: { value: number; onChange: (n: number
   );
 }
 
-type SendPanelProps = { id: string; save: () => Promise<string | null>; problem: string | null; timing: React.ReactNode; limitHours: number | null; /** Percent of people who get nothing. */ holdout: number };
+type SendPanelProps = { id: string; save: () => Promise<string | null>; problem: string | null; timing: React.ReactNode; limitHours: number | null; /** Percent of people who get nothing. */ holdout: number; /** To the step where the owner chooses who gets it, or null when that is given. */ onAudience: (() => void) | null };
 function SendPanel(props: SendPanelProps) {
   const t = useT();
   return useCan("send") ? <SendPanelInner {...props} /> : <p className="text-[13px] text-muted">{t(SEND_ONLY)} {t("Your draft is saved; they can send it from here.")}</p>;
 }
 
-function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: SendPanelProps) {
+function SendPanelInner({ id, save, problem, timing, limitHours, holdout, onAudience }: SendPanelProps) {
   const t = useT();
   const router = useRouter();
-  const [info, setInfo] = useState<{ recipients: number; from: string | null; address: boolean; text?: boolean; limited?: number; quiet?: number } | null>(null);
+  const [info, setInfo] = useState<SendInfo | null>(null);
   const [when, setWhen] = useState<"now" | "later">("now");
   const [at, setAt] = useState(() => localInput(new Date(Date.now() + 3600_000)));
   const [error, setError] = useState<string | null>(null);
@@ -1008,8 +1009,7 @@ function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: Send
   const matched = info?.recipients ?? 0;
   const held = heldOf(matched, holdout);
   const n = matched - held;
-  const noAddress = !!info?.from && !info.address;
-  const blocked = !info ? null : !info.from ? (info.text ? t("Connect Twilio with a sender number in Settings first.") : t("Connect a mail provider in Settings first.")) : !info.address ? t("Add your business name and postal address: campaigns are not sent without them.") : n === 0 ? t("Nobody matches. Choose who gets this campaign.") : problem;
+  const why = info && whyNot(info, n, problem);
 
   return (
     <section aria-label={t("Send")} className="space-y-4 rounded-2xl border border-line bg-surface p-5">
@@ -1049,15 +1049,10 @@ function SendPanelInner({ id, save, problem, timing, limitHours, holdout }: Send
 
       {timing}
 
-      {(error ?? blocked) && (
-        <p role="alert" className="text-[13px] text-stamp">
-          {t((error ?? blocked)!)}
-          {!error && noAddress && <> <Link href="/settings#brand" className="underline">{t("Open Brand settings")}</Link></>}
-        </p>
-      )}
+      <SendNotice why={why} problem={problem} error={error} onAudience={onAudience} />
 
       <button
-        disabled={pending || !info || !!blocked}
+        disabled={pending || !info || !!why}
         onClick={() =>
           start(async () => {
             setError(null);

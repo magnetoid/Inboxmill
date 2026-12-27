@@ -6,6 +6,7 @@ import { getT } from "@/lib/i18n/server";
 import { m } from "@/lib/i18n/translate";
 import { requireUser } from "@/lib/session";
 import { checkActiveProvider, getActiveProvider, saveProvider } from "@/lib/providers";
+import { checkHelp, testHelp } from "./provider-help";
 
 export type ProviderFormState = { ok?: string; error?: string; /** Saved, but the provider did not accept the details when asked. */ warning?: string } | null;
 
@@ -45,11 +46,16 @@ export async function saveProviderAction(_: ProviderFormState, form: FormData): 
   try {
     await saveProvider(parsed.data);
   } catch (e) {
-    return { error: e instanceof Error ? e.message : m("Could not save.") };
+    // A missing password or key is said in plain words ("Enter the …"). Anything else is ours, and may quote the database.
+    if (e instanceof Error && /^Enter the /.test(e.message)) return { error: e.message };
+    console.error("[mail provider] could not save:", e instanceof Error ? ((e.cause as Error | undefined)?.message ?? e.name) : "error");
+    return { error: m("Could not save. Nothing was changed. Try again, and if it keeps failing, the reason is in the server's log.") };
   }
   const warning = await checkActiveProvider();
   revalidatePath("/settings");
-  return { ok: m("Saved."), ...(warning ? { warning } : {}) };
+  if (!warning) return { ok: m("Saved.") };
+  const t = await getT();
+  return { ok: m("Saved."), warning: `${t("Saved, but the check of these details failed.")} ${checkHelp(t, parsed.data.kind, warning)}` };
 }
 
 export async function sendTestEmailAction(): Promise<ProviderFormState> {
@@ -65,7 +71,7 @@ export async function sendTestEmailAction(): Promise<ProviderFormState> {
     text: body,
     headers: {},
   });
-  if (!r.ok) return { error: r.error };
+  if (!r.ok) return { error: testHelp(t, active.kind, r) };
   // It also cleared a failed check, which the page may still show.
   revalidatePath("/settings");
   return { ok: t("Sent to {email}. Check your inbox.", { email: owner.email }) };

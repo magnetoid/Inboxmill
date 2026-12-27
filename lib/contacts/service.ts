@@ -6,6 +6,7 @@ import { contacts, contactTags, customEvents, events, messages, orders, reviews,
 import { serviceDomain } from "@/lib/campaigns/delivery";
 import { keyedHash } from "@/lib/crypto";
 import { emitContact, type EventType } from "@/lib/events/emit";
+import { currentWorkspace } from "@/lib/workspace/context";
 import { filterToSql, type Filter } from "./filter";
 import { addSuppression, getSuppression, isSuppressed, removeSuppression, type SuppressionReason } from "./suppression";
 import { m } from "@/lib/i18n/translate";
@@ -99,6 +100,7 @@ export async function upsertContact(input: {
     await linkOrders(email);
     await db.update(customEvents).set({ contactId: contact.id }).where(and(eq(customEvents.email, email), sql`${customEvents.contactId} is null`));
   }
+  if (input.fields) await noteFieldNames(input.fields);
   if (input.tags?.length) {
     const added = await addTags(contact.id, input.tags);
     // Someone who still has to confirm starts tag flows when they confirm (see confirmSignup), not before.
@@ -122,6 +124,7 @@ export async function updateContactDetails(id: string, input: { firstName?: stri
     .update(contacts)
     .set({ firstName: input.firstName?.trim() || null, lastName: input.lastName?.trim() || null, ...(input.fields ? { fields: input.fields } : {}) })
     .where(eq(contacts.id, id));
+  if (input.fields) await noteFieldNames(input.fields);
 }
 
 /**
@@ -249,7 +252,7 @@ export async function listTagNames(): Promise<string[]> {
   return (await db.select({ name: tags.name }).from(tags).orderBy(tags.name)).map((r) => r.name);
 }
 
-export async function listContacts(opts: { search?: string; filter?: Filter | null; where?: SQL; page: number; pageSize: number }) {
+export async function listContacts(opts: { search?: string; filter?: Filter | null; where?: SQL; page: number; pageSize: number; /** How many contacts there are in all, when the caller has counted them already. */ total?: number }) {
   const conds: SQL[] = [];
   const q = opts.search?.trim();
   if (q) {
@@ -261,7 +264,7 @@ export async function listContacts(opts: { search?: string; filter?: Filter | nu
   if (opts.where) conds.push(opts.where);
   const where = conds.length ? and(...conds) : undefined;
 
-  const [{ n }] = await db.select({ n: count() }).from(contacts).where(where);
+  const n = !where && opts.total !== undefined ? opts.total : (await db.select({ n: count() }).from(contacts).where(where))[0].n;
   const rows = await db
     .select()
     .from(contacts)
@@ -280,10 +283,35 @@ export async function listContacts(opts: { search?: string; filter?: Filter | nu
   };
 }
 
-/** Names of extra fields used by any contact, for pickers. */
-export async function listFieldNames(): Promise<string[]> {
-  const r = await db.execute<{ k: string }>(sql`select distinct jsonb_object_keys(fields) as k from contacts order by 1 limit 200`);
-  return r.rows.map((x) => x.k);
+/** Per workspace database, and one for the whole process: Next loads this file apart for pages and for endpoints. */
+const g = globalThis as unknown as { __inboxmillFieldNames?: Map<string, { at: number; names: string[] }> };
+const fieldNames = (g.__inboxmillFieldNames ??= new Map());
+const FIELD_NAMES_MS = 60_000;
+const MAX_FIELD_NAMES = 200;
+const workspaceKey = async () => (await currentWorkspace()).database ?? "";
+
+/** The next picker reads the names of extra fields again. Other processes do so within a minute. */
+export async function forgetFieldNames(): Promise<void> {
+  fieldNames.delete(await workspaceKey());
+}
+/** Fields were saved: only a name that was not there before changes the list. */
+async function noteFieldNames(fields: Record<string, string>): Promise<void> {
+  const known = fieldNames.get(await workspaceKey())?.names;
+  if (known && known.length < MAX_FIELD_NAMES && Object.keys(fields).some((k) => !known.includes(k))) await forgetFieldNames();
+}
+
+/**
+ * Names of extra fields used by any contact, for pickers. Kept for a minute, because it takes reading every contact; `fresh` reads
+ * them now. Tests share a process and a database, so nothing is kept there.
+ */
+export async function listFieldNames(opts: { fresh?: boolean } = {}): Promise<string[]> {
+  const key = await workspaceKey();
+  const hit = fieldNames.get(key);
+  if (!opts.fresh && hit && Date.now() - hit.at < FIELD_NAMES_MS) return [...hit.names];
+  const r = await db.execute<{ k: string }>(sql`select distinct jsonb_object_keys(fields) as k from contacts order by 1 limit ${MAX_FIELD_NAMES}`);
+  const names = r.rows.map((x) => x.k);
+  if (process.env.NODE_ENV !== "test") fieldNames.set(key, { at: Date.now(), names });
+  return [...names];
 }
 
 export async function audienceCounts() {

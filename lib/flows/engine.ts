@@ -22,6 +22,12 @@ type Due = { id: string; flow_id: string; contact_id: string; step: number; step
 type FlowNow = { steps: Step[]; trigger: Trigger; rules: Rules; tests: Record<string, TestState>; holdoutPercent: number; holdoutSince: Date | null; transactional: boolean };
 export const HELD_BACK = m("Held back, to measure what this flow adds.");
 const HOLD_MINUTES = 10;
+/**
+ * How long a run rests after each time it went wrong. After one more time the person leaves the flow. More than a day in all, so a
+ * trouble that hits everybody, such as an update that breaks something overnight, throws nobody out.
+ */
+const REST_MINUTES = [10, 60, 6 * 60, 24 * 60];
+const WENT_WRONG = m("Something went wrong five times in a row.");
 const REMOVED = m("The step they were waiting at was removed.");
 
 /**
@@ -44,7 +50,8 @@ function visitSince(run: Due, trigger: Extract<Trigger, { type: "cart_abandoned"
 async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
   const ordered = (since: SQL, about = sql`true`) => sql`select 1 from orders o where o.contact_id = ${run.contact_id} and o.status in (${counted}) and o.placed_at >= ${since} and ${about} limit 1`;
   const entered = sql`(select entered_at from flow_runs where id = ${run.id})`;
-  const [, id] = run.entry_key.split(":");
+  // The owner may have changed what starts the flow since this person came in: a key of another kind names nothing to look up here.
+  const [kind, id] = run.entry_key.split(":");
   if (trigger.type === "cart_abandoned" || trigger.type === "browse_abandoned") {
     if ((await db.execute(ordered(visitSince(run, trigger)))).rows.length) return m("Ordered.");
     if (trigger.type === "browse_abandoned") return null;
@@ -52,17 +59,17 @@ async function overtaken(run: Due, trigger: Trigger): Promise<string | null> {
     return (await db.execute<{ gone: boolean }>(sql`select ${cartEmptied(sql`${run.contact_id}::uuid`, since)} as gone`)).rows[0]?.gone ? m("Took everything out of the cart.") : null;
   }
   // "How do you like it?" about something that never came, or went back.
-  if (["order_placed", "order_shipped", "order_delivered"].includes(trigger.type) && id)
+  if (["order_placed", "order_shipped", "order_delivered"].includes(trigger.type) && kind === "order" && id)
     return (await db.execute(sql`select 1 from orders o where o.id = ${id}::uuid and o.status in (${counted})`)).rows.length ? null : m("The order was cancelled.");
-  if ((trigger.type === "price_drop" || trigger.type === "replenish") && id)
+  if ((trigger.type === "price_drop" || trigger.type === "replenish") && (kind === "price" || kind === "refill") && id)
     return (await db.execute(ordered(entered, sql`exists (select 1 from jsonb_array_elements(o.items) i join products p on p.external_id = i ->> 'productId' where p.id = ${id})`))).rows.length ? m("Ordered.") : null;
-  if ((trigger.type === "wishlist" || trigger.type === "wishlist_low") && id) {
+  if ((trigger.type === "wishlist" || trigger.type === "wishlist_low") && (kind === "wish" || kind === "wishlow") && id) {
     const [w] = (await db.execute<{ bought: boolean; gone: boolean }>(sql`
       select ${boughtSince(sql`w.contact_id`, sql`p.external_id`, sql`w.created_at`)} as bought, (p.in_stock is false or p.status <> 'publish') as gone
       from wishlist_items w join products p on p.id = w.product_id where w.id = ${id} and w.contact_id = ${run.contact_id}`)).rows;
     return !w ? m("Took it off the wish list.") : w.bought ? m("Ordered.") : w.gone ? m("The product can no longer be bought.") : null;
   }
-  if (trigger.type === "back_in_stock" && id)
+  if (trigger.type === "back_in_stock" && kind === "stock" && id)
     return (await db.execute(sql`select 1 from stock_alerts a join products p on p.id = a.product_id where a.id = ${id} and p.in_stock is distinct from false and p.status = 'publish'`)).rows.length ? null : m("The product sold out again.");
   return null;
 }
@@ -74,29 +81,41 @@ async function orderedSince(run: Due, trigger: Trigger): Promise<boolean> {
   return (await db.execute(sql`select 1 from orders o where o.contact_id = ${run.contact_id} and o.status in (${counted}) and o.placed_at >= ${since} ${own} limit 1`)).rows.length > 0;
 }
 
+/** The flow as it is now, or null when it is not live: paused, or gone. */
+async function liveFlow(id: string): Promise<FlowNow | null> {
+  const [f] = await db.select().from(flows).where(and(eq(flows.id, id), eq(flows.status, "live")));
+  return f ? { steps: (f.steps ?? []) as Step[], trigger: f.trigger as Trigger, rules: (f.rules ?? {}) as Rules, tests: f.tests ?? {}, holdoutPercent: f.holdoutPercent, holdoutSince: f.holdoutSince, transactional: f.transactional } : null;
+}
+
 /** Moves one person as far as they can go right now: up to the next wait, or to the end. */
-async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
-  const { steps, trigger, rules } = flow;
+async function advanceRun(run: Due, now: Date): Promise<void> {
+  let flow = await liveFlow(run.flow_id);
+  // Paused since this round began: the person stays exactly where they are, for when it is turned on again.
+  const giveBack = () => db.update(flowRuns).set({ heldUntil: null }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting")));
+  if (!flow) return void (await giveBack());
   let passed = run.step;
   // A run from before branches knows its place only as a number: the step at that place in the top list.
-  let id: string = run.step_id ?? steps[run.step]?.id ?? "";
+  let id: string = run.step_id ?? flow.steps[run.step]?.id ?? "";
   /** Where they stood waiting until now, and whether what they waited for came. */
   let back = run.waiting_at ? { at: run.waiting_at, came: run.waiting_for === HAPPENED } : null;
   // Nothing is written over someone who left meanwhile, because they ordered or the owner took them out.
   const save = async (set: Partial<typeof flowRuns.$inferInsert>) =>
-    (await db.update(flowRuns).set({ heldUntil: null, waitingAt: null, waitingFor: null, waitingSince: null, ...set }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"))).returning({ id: flowRuns.id })).length > 0;
+    (await db.update(flowRuns).set({ heldUntil: null, waitingAt: null, waitingFor: null, waitingSince: null, tries: 0, ...set }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"))).returning({ id: flowRuns.id })).length > 0;
   const pass = (stepId: string, outcome: string | null = null) => db.insert(flowPasses).values({ runId: run.id, stepId, outcome, at: now }).onConflictDoNothing();
   const matches = (filter: Filter) => contactMatches(run.contact_id, filter);
   let start: Start | null = null;
   const about = async (a: About) => aboutMatches(a, (start ??= await startedBy({ contactId: run.contact_id, entryKey: run.entry_key }, now)));
   if (run.step === 0 && run.step_id === null) {
-    if (!(await letIn({ id: run.id, contactId: run.contact_id, entryKey: run.entry_key }, rules, now))) return;
+    if (!(await letIn({ id: run.id, contactId: run.contact_id, entryKey: run.entry_key }, flow.rules, now))) return;
     // Someone who just came in may belong to the share that gets nothing. It is the same people each time, or a second cart would mix the groups.
     if (flow.holdoutPercent && flow.holdoutSince && new Date(run.entered_at) >= flow.holdoutSince && byChance(run.contact_id, `holdout:${run.flow_id}`, flow.holdoutPercent))
       return void (await save({ status: "left", reason: HELD_BACK, heldOut: true }));
   }
   const doing = { runId: run.id, flowId: run.flow_id, contactId: run.contact_id, entryKey: run.entry_key, now };
-  for (;;) {
+  // Read again before every step: pausing also stops who is under way, and a step changed meanwhile is not done the old way.
+  for (; ; flow = await liveFlow(run.flow_id)) {
+    if (!flow) return void (await giveBack());
+    const { steps, trigger, rules } = flow;
     if (id === "") return void (await save({ step: passed, stepId: "", status: "done" }));
     const step = findStep(steps, id);
     if (!step) return void (await save({ status: "left", reason: REMOVED }));
@@ -137,15 +156,24 @@ async function advanceRun(run: Due, flow: FlowNow, now: Date): Promise<void> {
     else if (step.type === "change") await changeContact(doing, step);
     else if (step.type !== "until" && step.type !== "clock") {
       const r = await deliverStep({ runId: run.id, contactId: run.contact_id, step, now, entryKey: run.entry_key, transactional: flow.transactional });
-      if (typeof r === "object") return void (await save({ step: passed, stepId: id, nextAt: r.waitUntil, waitingAt: id })); // quiet hours: the same step again later
+      if (typeof r === "object") return void (await save({ step: passed, stepId: id, nextAt: r.waitUntil, waitingAt: id, tries: undefined })); // quiet hours: the same step again later, so it has not worked yet
     }
     await pass(id, outcome);
     passed++;
     id = next;
     // Saved after every step, so a crash repeats at most the step it was in, and every step is safe to repeat.
-    const still = await db.update(flowRuns).set({ step: passed, stepId: id, waitingAt: null, waitingFor: null, waitingSince: null }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"))).returning({ id: flowRuns.id });
+    const still = await db.update(flowRuns).set({ step: passed, stepId: id, waitingAt: null, waitingFor: null, waitingSince: null, tries: 0 }).where(and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"))).returning({ id: flowRuns.id });
     if (!still.length) return;
   }
+}
+
+/** Moving this run went wrong: it rests for a while, longer each time, and in the end the person leaves the flow. */
+async function wentWrong(run: Due, now: Date): Promise<void> {
+  const mine = and(eq(flowRuns.id, run.id), eq(flowRuns.status, "waiting"));
+  const [r] = await db.update(flowRuns).set({ tries: sql`${flowRuns.tries} + 1` }).where(mine).returning({ tries: flowRuns.tries });
+  if (!r) return;
+  const rest = REST_MINUTES[r.tries - 1];
+  await db.update(flowRuns).set(rest ? { heldUntil: new Date(now.getTime() + rest * 60_000) } : { status: "left", reason: WENT_WRONG, heldUntil: null, waitingAt: null, waitingFor: null, waitingSince: null }).where(mine);
 }
 
 /**
@@ -160,17 +188,13 @@ export async function advanceFlows(now: Date = new Date(Date.now() + 1), limit =
       where f.status = 'live' and r.status = 'waiting' and r.next_at <= ${now.toISOString()}::timestamptz and (r.held_until is null or r.held_until <= ${now.toISOString()}::timestamptz)
       order by r.next_at for update of r skip locked limit ${limit})
     returning id, flow_id, contact_id, step, step_id, entry_key, entered_at, waiting_at, waiting_for`);
-  const flowOf = new Map<string, FlowNow>();
   for (const run of due.rows) {
-    if (!flowOf.has(run.flow_id)) {
-      const [f] = await db.select().from(flows).where(eq(flows.id, run.flow_id));
-      flowOf.set(run.flow_id, { steps: (f?.steps ?? []) as Step[], trigger: (f?.trigger ?? { type: "subscribed" }) as Trigger, rules: (f?.rules ?? {}) as Rules, tests: f?.tests ?? {}, holdoutPercent: f?.holdoutPercent ?? 0, holdoutSince: f?.holdoutSince ?? null, transactional: f?.transactional ?? false });
-    }
     try {
-      await advanceRun(run, flowOf.get(run.flow_id)!, now);
+      await advanceRun(run, now);
     } catch (e) {
-      // The hold runs out by itself and the run is tried again.
       console.error("[flows] a run failed", run.id, e instanceof Error ? e.message : e);
+      // With the database gone this fails too and ends the round: nothing is counted against anyone, and the holds run out by themselves.
+      await wentWrong(run, now);
     }
   }
   return due.rows.length;

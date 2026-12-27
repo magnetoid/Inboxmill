@@ -339,7 +339,7 @@ export default async function CampaignReport({ params, searchParams }: { params:
 
       {c.status === "scheduled" ? (
         <Panel>
-          <p className="text-muted">{t("Nothing has been sent yet. Recipients are chosen when the campaign goes out, so anyone who subscribes before then is included.")}</p>
+          <p className="text-muted">{c.recipientsFixedAt ? t("Nothing has been sent yet. The recipients were fixed when the campaign was approved, so nobody who subscribes after that is included.") : t("Nothing has been sent yet. Recipients are chosen when the campaign goes out, so anyone who subscribes before then is included.")}</p>
         </Panel>
       ) : (
         <>

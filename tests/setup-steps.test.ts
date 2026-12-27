@@ -8,8 +8,9 @@ vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), usePathname: () => "/", useRouter: () => ({}) }));
 
 import { db } from "@/db";
-import { campaigns, flows } from "@/db/schema";
-import { createCampaign, sendTest } from "@/lib/campaigns/service";
+import { eq } from "drizzle-orm";
+import { campaigns, contacts, flows } from "@/db/schema";
+import { createCampaign, sendTest, updateCampaign } from "@/lib/campaigns/service";
 import { noteError } from "@/lib/connectors/store";
 import { saveBrand } from "@/lib/email/brand";
 import { NO_BRAND } from "@/lib/email/theme";
@@ -59,6 +60,18 @@ test("the send panel learns whether the address is there", async () => {
   expect((await sendInfoAction(c.id)).address).toBe(false);
   await address();
   expect((await sendInfoAction(c.id)).address).toBe(true);
+});
+
+test("the send panel learns whether there is anyone to send to at all", async () => {
+  const c = await createCampaign("News");
+  const waiting = await makeContact({ email: "waiting@example.com" });
+  await db.update(contacts).set({ status: "pending" }).where(eq(contacts.id, waiting.id));
+  expect(await sendInfoAction(c.id)).toMatchObject({ recipients: 0, subscribed: 0 });
+  await makeContact({ email: "reader@example.com" });
+  await updateCampaign(c.id, { filter: { version: 1, match: "all", conditions: [{ type: "tag", op: "has", tag: "nobody-has-this" }] } });
+  expect(await sendInfoAction(c.id)).toMatchObject({ recipients: 0, subscribed: 1 });
+  // A text goes to people who agreed to texts: the count of subscribers says nothing there.
+  expect((await sendInfoAction((await createCampaign("Sale", "sms")).id)).subscribed).toBeUndefined();
 });
 
 test("a text campaign is not held back by the address", async () => {

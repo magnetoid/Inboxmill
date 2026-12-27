@@ -13,6 +13,8 @@ import { copyBlock, findBlock, insertBlocks, moveBlock, removeBlock, replaceBloc
 import { blank, blockMeta, localBlocks, newId } from "./blank";
 import type { Track, TrackBlock } from "./look";
 import { fitsHere, usePageForms } from "./page-context";
+import { moved } from "./rich-text";
+import { stepOf, type Way } from "./step";
 
 /** What can be put in: a kind of block, or a ready section as "section:<id>". */
 export type Kind = Block["type"] | `section:${string}`;
@@ -37,8 +39,13 @@ type Builder = Omit<Given, "onSelect" | "onChange"> & {
   add: (kind: Kind, at?: Spot) => void;
   remove: (id: string) => void;
   copy: (id: string) => void;
-  /** One place up or down, or null when it is there already. */
-  step: (id: string, by: -1 | 1) => (() => void) | null;
+  /** One place up or down, also into and out of columns, or null when there is no further to go. */
+  step: (id: string, by: -1 | 1) => { way: Way; go: () => void } | null;
+  /** On a narrow screen the side panel stands below the whole email. This brings it to the bottom of the screen, and back. */
+  sheet: boolean;
+  openSheet: () => void;
+  /** `gone`: the panel is no longer on screen, so there is nowhere to go back to. */
+  closeSheet: (gone?: boolean) => void;
   choosePicture: (id: string) => void;
   files: { over: (e: React.DragEvent) => void; leave: (e: React.DragEvent) => void; drop: (e: React.DragEvent) => void };
   busy: boolean;
@@ -49,6 +56,7 @@ export const useBuilder = () => useContext(Context)!;
 
 const NAME = Object.fromEntries(SECTIONS.map((s) => [`section:${s.id}`, s.name]));
 const hasFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes("Files");
+const blockEl = (id: string) => document.querySelector<HTMLElement>(`[data-block-id="${id}"]`);
 const isPicture = (f: File) => /^image\/(jpeg|png|gif|webp)$/.test(f.type);
 
 export function BuilderProvider({ children, onSelect, onChange, ...given }: Given & { children: React.ReactNode }) {
@@ -67,9 +75,57 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
   const [uploads, setUploads] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
+  const [sheet, setSheet] = useState(false);
+  /** Where the page stood when the sheet came up, and where it was moved to so the block shows above it. */
+  const before = useRef<{ id: string; from: number; to: number } | null>(null);
+
+  // Its block went away by Undo: the next one chosen starts with the bar again.
+  useEffect(() => {
+    if (selected) return;
+    setSheet(false);
+    before.current = null;
+  }, [selected]);
+
   const select = (id: string | null) => {
     onSelect(id);
-    if (id) setTab("block");
+    if (!id) return setSheet(false);
+    setTab("block");
+    if (id !== selected) uncover(id);
+  };
+  /** The bar and the sheet at the bottom of a narrow screen may lie over all of a block just chosen. Any other time the page stays where it is. */
+  const uncover = (id: string) =>
+    requestAnimationFrame(() => {
+      const over = [...document.querySelectorAll("[data-edit-bar], [data-edit-sheet]")].find((x) => x.getClientRects().length && getComputedStyle(x).position === "fixed");
+      const el = blockEl(id);
+      if (over && el && el.getBoundingClientRect().top > over.getBoundingClientRect().top - 24) el.scrollIntoView({ block: "nearest" });
+    });
+  const openSheet = () => {
+    if (!selected) return;
+    setTab("block");
+    setSheet(true);
+    requestAnimationFrame(() => {
+      const el = blockEl(selected);
+      const page = el?.closest("main");
+      if (el && page) {
+        const from = page.scrollTop;
+        el.scrollIntoView({ block: "nearest" });
+        before.current = { id: selected, from, to: page.scrollTop };
+      }
+      document.querySelector<HTMLElement>("[data-edit-sheet]")?.focus({ preventScroll: true });
+    });
+  };
+  const closeSheet = (gone = false) => {
+    const was = before.current;
+    before.current = null;
+    setSheet(false);
+    if (gone || !selected) return;
+    const page = blockEl(selected)?.closest("main");
+    // Whoever scrolled on, or chose another block, stays where they are now.
+    const back = was && page && was.id === selected && Math.abs(page.scrollTop - was.to) < 2;
+    requestAnimationFrame(() => {
+      if (back) page.scrollTop = was.from;
+      document.querySelector<HTMLElement>("[data-edit-bar] button")?.focus({ preventScroll: true });
+    });
   };
   const make = (kind: Kind): Block[] => (kind.startsWith("section:") ? localBlocks(t, SECTIONS.find((s) => `section:${s.id}` === kind)?.blocks ?? []).map((b) => copyBlock(b, newId)) : [blank[kind as Block["type"]](t)]);
   /** It holds columns, so it cannot stand inside one. */
@@ -77,7 +133,7 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
     if (id.startsWith("new:section:")) return !!SECTIONS.find((s) => `new:section:${s.id}` === id)?.blocks.some((b) => b.type === "columns");
     return id === "new:columns" || findBlock(blocks, id)?.block.type === "columns";
   };
-  const show = (id: string) => requestAnimationFrame(() => document.querySelector(`[data-block-id="${id}"]`)?.scrollIntoView({ block: "nearest" }));
+  const show = (id: string) => requestAnimationFrame(() => blockEl(id)?.scrollIntoView({ block: "nearest" }));
   const add = (kind: Kind, at?: Spot) => {
     const list = make(kind);
     const wide = whole(`new:${kind}`);
@@ -91,7 +147,7 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
   };
   const remove = (id: string) => {
     onChange(removeBlock(blocks, id));
-    onSelect(null);
+    select(null);
   };
   const copy = (id: string) => {
     const at = findBlock(blocks, id);
@@ -101,9 +157,20 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
     select(c.id);
   };
   const step = (id: string, by: -1 | 1) => {
-    const at = findBlock(blocks, id);
-    if (!at || (by < 0 ? at.index === 0 : at.index === at.count - 1)) return null;
-    return () => onChange(moveBlock(blocks, id, at.place, at.index + (by < 0 ? -1 : 2)));
+    const next = stepOf(blocks, id, by);
+    if (!next) return null;
+    const go = () => {
+      const pressed = document.activeElement?.closest<HTMLElement>("[data-step]")?.dataset.step;
+      moved.at = Date.now();
+      onChange(next.blocks);
+      requestAnimationFrame(() => {
+        const el = blockEl(id);
+        if (next.way !== "past") el?.scrollIntoView({ block: "nearest" });
+        // In another column the block is drawn anew. The focus stays with the button that was pressed, so it can be pressed again.
+        if (pressed) (el?.querySelector<HTMLElement>(`[data-step="${pressed}"]:not(:disabled)`) ?? el?.querySelector<HTMLElement>("[data-step]:not(:disabled)"))?.focus({ preventScroll: true });
+      });
+    };
+    return { way: next.way, go };
   };
 
   /** Something that cannot stand in a column lands after the columns, and the line says so. */
@@ -237,16 +304,17 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
     if (!here || e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
     if (e.key === "Escape") {
       if (adding) return setAdding(null);
+      if (sheet && el.closest("[data-edit-sheet]")) return closeSheet();
       if (el.isContentEditable || /^(INPUT|TEXTAREA)$/.test(el.tagName)) return el.blur();
-      return onSelect(null);
+      return sheet ? closeSheet() : select(null);
     }
     if (!selected || adding || el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
     const command = e.metaKey || e.ctrlKey;
     const act =
       (e.key === "Delete" || e.key === "Backspace") && !command && !e.altKey ? () => remove(selected)
       : e.key.toLowerCase() === "d" && command && !e.shiftKey && !e.altKey ? () => copy(selected)
-      : e.altKey && e.key === "ArrowUp" ? (step(selected, -1) ?? (() => {}))
-      : e.altKey && e.key === "ArrowDown" ? (step(selected, 1) ?? (() => {}))
+      : e.altKey && e.key === "ArrowUp" ? (step(selected, -1)?.go ?? (() => {}))
+      : e.altKey && e.key === "ArrowDown" ? (step(selected, 1)?.go ?? (() => {}))
       : null;
     if (!act) return;
     e.preventDefault();
@@ -263,7 +331,7 @@ export function BuilderProvider({ children, onSelect, onChange, ...given }: Give
   return (
     <Context.Provider
       value={{
-        ...given, selected, page, drop, dragging: !!dragging, tab: tab === "block" && !selected ? "blocks" : tab, setTab, adding, setAdding, select, kinds, add, remove, copy, step, files, error, busy: uploads > 0,
+        ...given, selected, page, drop, dragging: !!dragging, tab: tab === "block" && !selected ? "blocks" : tab, setTab, adding, setAdding, select, kinds, add, remove, copy, step, sheet: sheet && !!selected, openSheet, closeSheet, files, error, busy: uploads > 0,
         change: (b) => onChange(replaceBlock(blocks, b)),
         choosePicture: setPicking,
       }}

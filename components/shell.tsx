@@ -296,7 +296,7 @@ export function Shell({ children, owner, sending, shop = false, workspaces = [] 
                 {t("Mail provider connected")}
               </span>
             ) : (
-              <Link href={sending === "check" ? "/settings#mail" : "/settings"} className="hidden items-center gap-1.5 rounded-full bg-wheat-soft px-2.5 py-1 text-xs font-medium text-ink hover:underline lg:flex">
+              <Link href="/settings#mail" className="hidden items-center gap-1.5 rounded-full bg-wheat-soft px-2.5 py-1 text-xs font-medium text-ink hover:underline lg:flex">
                 <span className="h-1.5 w-1.5 rounded-full bg-wheat" />
                 {sending === "check" ? t("Check your mail provider") : t("Connect a mail provider")}
               </Link>

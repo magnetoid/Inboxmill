@@ -1,6 +1,6 @@
 # Campaigns
 
-Campaigns → **New campaign**. Give it a name and choose **Email**, **SMS** or **WhatsApp**. Then go through three steps. The buttons at the top move between them in any order, and everything saves as you type.
+Campaigns → **New campaign**. Give it a name and choose **Email**, or **SMS** or **WhatsApp** once [text messages are connected](channels.md) with a sender number for that channel. Then go through three steps. The buttons at the top move between them in any order, and everything saves as you type.
 
 1. **Setup:** who gets it. For an email, also the subject and preview text, and an optional A/B test.
 2. **Design** (email) or **Message** (SMS and WhatsApp): the email in the block editor or your own HTML, or the text of the message.
@@ -16,7 +16,7 @@ The panel beside the email has the settings of the block you chose, the list of 
 - **Ready sections,** such as a picture beside text or event details, put in several blocks at once. After that they are blocks like any other.
 - **Pictures:** drop one from your computer on the email, where you want it or on an empty picture. Click an empty picture to choose from your library. A picture left empty is not sent, and **Review and send** tells you about it.
 - **Sizes:** headings and buttons come in three, a button can fill the width, and one of two columns can be wider.
-- **Keys,** with a block chosen: **Delete** removes it, **Cmd** or **Ctrl** with **D** copies it, **Alt** with the up or down arrow moves it. While you write in a block, press **Escape** first.
+- **Keys,** with a block chosen: **Delete** removes it, **Cmd** or **Ctrl** with **D** copies it, **Alt** with the up or down arrow moves it, also into and out of columns. While you write in a block, press **Escape** first.
 
 Some blocks do more than show words:
 

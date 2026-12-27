@@ -3,6 +3,7 @@ import { customerLocale, customerT } from "@/lib/i18n/server";
 import type { Locale } from "@/lib/i18n/locales";
 import { baseUrl } from "@/lib/workspace/context";
 import { isNull, and, desc, eq, getTableColumns, inArray } from "drizzle-orm";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { db } from "@/db";
 import { campaigns, flows, testSends, type FeedPost } from "@/db/schema";
@@ -59,7 +60,7 @@ export const NO_PROVIDER = m("Connect a mail provider in Settings first.");
 const EDITABLE: CampaignStatus[] = ["draft", "scheduled"];
 
 const starter = (): Block[] => [{ id: crypto.randomUUID().slice(0, 8), type: "text", text: "Hi {{first_name|there}},\n\nWrite your message here." }];
-const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[], styles: row.styles as ThemePatch | null });
+export const toCampaign = (row: typeof campaigns.$inferSelect): Campaign => ({ ...row, blocks: row.blocks as Block[], styles: row.styles as ThemePatch | null });
 
 /** Said to anyone, agent or owner, who tries to change a campaign that waits for approval. */
 export const WAITING = m("This campaign waits for the owner's approval and cannot be changed. Withdraw the request first.");
@@ -163,7 +164,16 @@ export async function updateCampaign(id: string, patch: Patch, opts: { allowed?:
   }
   // The status is checked again in the update itself, so an edit cannot slip in beside a send request, nor a blog that was not read beside a schedule.
   const now = set.blocks ? [c.status] : allowed;
-  const [row] = await db.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, now))).returning();
+  const row = await db.transaction(async (tx) => {
+    const [before] = await tx.select({ filter: campaigns.filter, topicId: campaigns.topicId }).from(campaigns).where(eq(campaigns.id, id)).for("update");
+    const [saved] = await tx.update(campaigns).set(set).where(and(eq(campaigns.id, id), inArray(campaigns.status, now))).returning();
+    if (saved?.status === "scheduled" && saved.recipientsFixedAt && !isDeepStrictEqual(before, { filter: saved.filter, topicId: saved.topicId })) {
+      // send.ts needs this file while it loads, so it is loaded only here.
+      const { listAgain } = await import("./send");
+      await listAgain(tx, toCampaign(saved));
+    }
+    return saved;
+  });
   if (!row) throw new Error(allowed.includes("scheduled") ? WAITING : DRAFT_ONLY);
   return toCampaign(row);
 }

@@ -24,6 +24,13 @@ export const allowTotal = (kind: keyof typeof TOTAL_PER_MINUTE) => allowIp(`${ki
 /** Per-address check first, then the total. A caller refused for their own address does not use up the total. */
 export const allowCaller = (kind: keyof typeof TOTAL_PER_MINUTE, req: { headers: Headers }, max: number) => allowIp(kind, callerIp(req), max) && allowTotal(kind);
 
+/**
+ * Opens and clicks one address may cause in a minute before only the first of each email counts. Mail services load the pictures of very
+ * many people from few addresses, so nothing is refused: see keepEvent in lib/campaigns/events.ts.
+ */
+export const TRACK_PER_MINUTE = 600;
+export const trackingBusy = (req: { headers: Headers }) => !allowIp("track", callerIp(req), TRACK_PER_MINUTE);
+
 /** True if this address may make another request of this kind now: at most `max` in any minute. In memory, per process. */
 export function allowIp(kind: string, ip: string, max: number, now = Date.now()): boolean {
   if (hits.size > 50_000) {

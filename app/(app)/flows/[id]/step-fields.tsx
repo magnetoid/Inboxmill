@@ -91,7 +91,7 @@ export function StepFields({ draft, onChange, fields, tags, ready, options, can 
   const f = useFormat();
   const label = "block text-[13px] font-medium";
   const toSettings = (c: React.ReactNode) => (
-    <Link href="/settings" className="font-semibold text-blue hover:underline">
+    <Link href="/settings#webhooks" className="font-semibold text-blue hover:underline">
       {c}
     </Link>
   );

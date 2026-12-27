@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus, RefreshCw, Trash2 } from "lucide-react";
+import { useConfirm } from "@/components/confirm";
 import { Badge, type Tone } from "@/components/ui";
 import type { DomainReport, Status } from "@/lib/domains/check";
 import { useFormat, useT } from "@/components/i18n";
@@ -92,6 +93,7 @@ function Line({ name, domain, check }: { name: string; domain: string; check: { 
 export function DomainsPanel({ rows, fromDomain }: { rows: DomainRow[]; fromDomain: string | null }) {
   const t = useT();
   const f = useFormat();
+  const ask = useConfirm();
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
@@ -118,7 +120,9 @@ export function DomainsPanel({ rows, fromDomain }: { rows: DomainRow[]; fromDoma
                   <button type="button" disabled={busy} aria-label={t("Check {domain} again", { domain: d.name })} onClick={() => start(async () => { await recheckDomainAction(d.id); router.refresh(); })} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist disabled:opacity-50">
                     <RefreshCw size={14} />
                   </button>
-                  <button type="button" disabled={busy} aria-label={t("Remove {domain}", { domain: d.name })} onClick={() => start(async () => { await removeDomainAction(d.id); router.refresh(); })} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist disabled:opacity-50">
+                  <button type="button" disabled={busy} aria-label={t("Remove {domain}", { domain: d.name })} onClick={async () => {
+                    if (await ask(t("Remove {domain}? Its checks stop. You can add it again later.", { domain: d.name }), t("Remove"))) start(async () => { await removeDomainAction(d.id); router.refresh(); });
+                  }} className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-mist disabled:opacity-50">
                     <Trash2 size={14} />
                   </button>
                 </div>

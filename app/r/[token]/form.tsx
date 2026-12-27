@@ -26,7 +26,8 @@ function Stars({ name, value, onChange }: { name: string; value: number; onChang
           <label key={word} onMouseEnter={() => setOver(i + 1)} className="cursor-pointer rounded-lg p-1 has-focus-visible:outline-2 has-focus-visible:outline-blue">
             <input type="radio" name="rating" value={i + 1} checked={value === i + 1} onChange={() => onChange(i + 1)} className="sr-only" />
             <span className="sr-only">{t("{n, plural, one {# star} other {# stars}}, {word}", { n: i + 1, word: t(word) })}</span>
-            <span aria-hidden className={`block text-[34px] leading-none ${i < lit ? "text-[#e8a317]" : "text-line"}`}>★</span>
+            {/* An outline, not only another colour: both must be seen, and told apart, in poor light too. */}
+            <span aria-hidden className={`block text-[34px] leading-none ${i < lit ? "text-[#e8a317]" : "text-muted"}`}>{i < lit ? "★" : "☆"}</span>
           </label>
         ))}
         <span aria-hidden className="ml-2 text-sm text-muted">{lit ? t(SAY[lit - 1]) : ""}</span>

@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { CopyBox, Dialog, field, primary, quiet } from "../forms/forms-client";
 import { removeJanusAction, saveJanusAction } from "../janus/actions";
+import { useConfirm } from "@/components/confirm";
 import { useT } from "@/components/i18n";
 
 /** Where Janus listens when it runs beside Inboxmill. */
@@ -11,6 +12,7 @@ const LOCAL = "http://127.0.0.1:8643";
 
 export function JanusPanel({ url, hasKey, door }: { url: string; hasKey: boolean; door: string }) {
   const t = useT();
+  const ask = useConfirm();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [address, setAddress] = useState(url || LOCAL);
@@ -70,13 +72,14 @@ export function JanusPanel({ url, hasKey, door }: { url: string; hasKey: boolean
                   type="button"
                   className={quiet}
                   disabled={pending}
-                  onClick={() =>
+                  onClick={async () => {
+                    if (!(await ask(t("Disconnect {service}? The saved key is deleted.", { service: "Janus" }), t("Disconnect")))) return;
                     start(async () => {
                       await removeJanusAction();
                       router.refresh();
                       close();
-                    })
-                  }
+                    });
+                  }}
                 >
                   {t("Disconnect")}
                 </button>

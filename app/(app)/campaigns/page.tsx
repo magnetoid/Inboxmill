@@ -6,7 +6,8 @@ import { m } from "@/lib/i18n/translate";
 import { requireUser } from "@/lib/session";
 import { listCampaignPage, type CampaignStatus } from "@/lib/campaigns/service";
 import { listStats } from "@/lib/campaigns/stats";
-import { NewCampaignButton, RowActions } from "./list-client";
+import { NewCampaign } from "@/components/new-campaign";
+import { RowActions } from "./list-client";
 import { titled } from "@/lib/page-title";
 
 const tabs = [
@@ -43,7 +44,7 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
 
   return (
     <>
-      <PageHeader title={t("Campaigns")} lead={t("One-off emails to everyone subscribed or to a saved filter.")} actions={<NewCampaignButton />} />
+      <PageHeader title={t("Campaigns")} lead={t("One-off emails to everyone subscribed or to a saved filter.")} actions={<NewCampaign />} />
 
       <div className="mb-4 flex gap-1 overflow-x-auto" role="tablist">
         {tabs.map((x) => (
@@ -64,7 +65,7 @@ export default async function Campaigns({ searchParams }: { searchParams: Promis
           <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
             <Mail className="text-blue" />
             <p className="font-semibold">{tab.key === "all" ? t("No campaigns yet. Write your first one.") : t("Nothing here yet.")}</p>
-            {tab.key === "all" && <NewCampaignButton />}
+            {tab.key === "all" && <NewCampaign />}
           </div>
         ) : (
           <div className="overflow-x-auto">

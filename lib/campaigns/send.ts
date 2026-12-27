@@ -1,7 +1,7 @@
 import { m } from "@/lib/i18n/translate";
 import { customerLocale, customerT } from "@/lib/i18n/server";
 import { baseUrl } from "@/lib/workspace/context";
-import { and, eq, inArray, isNull, sql, lte } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql, lte } from "drizzle-orm";
 import { db, type Tx } from "@/db";
 import { campaigns, contacts, flows, links, sends, suppressions, topicOptouts } from "@/db/schema";
 import { campaignRecipientsWhere, countCampaignRecipients } from "./audience";
@@ -30,7 +30,7 @@ import { getActiveProvider } from "@/lib/providers";
 import { dropWaiting, enqueue, JOBS } from "@/lib/queue";
 import { emit } from "@/lib/events/emit";
 import { isStopping } from "@/lib/stopping";
-import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, keepPosts, NO_PROVIDER, WAITING, type Campaign } from "./service";
+import { ALREADY_SENT, blocksOfB, FLOW_EMAIL, campaignHtml, getCampaign, keepPosts, NO_PROVIDER, toCampaign, WAITING, type Campaign } from "./service";
 
 const BATCH = 50;
 const MAX_ATTEMPTS = 5;
@@ -103,7 +103,7 @@ async function saidNo(c: Pick<Campaign, "topicId">, contactId: string | null): P
 const isText = (c: Pick<Campaign, "channel">): c is Campaign & { channel: "sms" | "whatsapp" } => c.channel === "sms" || c.channel === "whatsapp";
 
 /** Moves the campaign to "sending" and fixes who gets it, unless that was already fixed at approval. */
-async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen, byOwner = false): Promise<number | null> {
+async function freeze(tx: Tx, c: Campaign, from: From, seen?: Seen, byOwner = false): Promise<number | null> {
   const [claimed] = await tx
     .update(campaigns)
     .set({ status: "sending", startedAt: new Date() })
@@ -113,6 +113,8 @@ async function freeze(tx: Tx, c: Campaign, from: From = OWNER_START, seen?: Seen
   // On schedule, people's own times count from the scheduled moment, so a worker that is late does not move anyone to the next day.
   const start = byOwner ? new Date() : (c.scheduledAt ?? new Date());
   if (c.recipientsFixedAt) {
+    // The owner may have put links in since.
+    await recordLinks(tx, c);
     // The owner may have changed the share held back or the A/B test since. Nothing has gone out yet, so the test group is drawn
     // again from whoever is on the list now.
     await tx.update(sends).set({ variant: null }).where(and(eq(sends.campaignId, c.id), sql`${sends.variant} is not null`));
@@ -140,16 +142,30 @@ async function retime(tx: Tx, c: Campaign, start: Date): Promise<void> {
   );
 }
 
+/** The links of the email as it is now, for click tracking. */
+async function recordLinks(tx: Tx, c: Campaign): Promise<void> {
+  if (isText(c)) return;
+  const other = blocksOfB(c);
+  const urls = [...new Set([...extractLinks(await campaignHtml(c, { blocks: "shared" })), ...(other ? extractLinks(await campaignHtml({ ...c, blocks: other }, { blocks: "shared" })) : [])])];
+  if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
+}
+
+/**
+ * The owner chose other people for a schedule whose list was fixed at approval. The list is made again now, not left for the moment
+ * of sending: it stays the exact people the owner meant, and nobody added afterwards, by an agent perhaps, is included.
+ */
+export async function listAgain(tx: Tx, c: Campaign): Promise<void> {
+  await tx.delete(sends).where(eq(sends.campaignId, c.id));
+  await dropHoldouts(tx, c.id);
+  await fixRecipients(tx, c, c.scheduledAt ?? new Date());
+}
+
 /**
  * Writes the recipient list and the tracked links. After this, nobody new joins the campaign. `start` is when sending begins.
  * `held` of those who matched get nothing, to compare with.
  */
 async function fixRecipients(tx: Tx, c: Campaign, start: Date): Promise<{ matched: number; held: number }> {
-  if (!isText(c)) {
-    const other = blocksOfB(c);
-    const urls = [...new Set([...extractLinks(await campaignHtml(c, { blocks: "shared" })), ...(other ? extractLinks(await campaignHtml({ ...c, blocks: other }, { blocks: "shared" })) : [])])];
-    if (urls.length) await tx.insert(links).values(urls.map((url) => ({ campaignId: c.id, url }))).onConflictDoNothing();
-  }
+  await recordLinks(tx, c);
   const { joins, moment } = await momentFor(timed(c), start);
   const who = await campaignRecipientsWhere(c);
   // A text goes once to each number: the contact added first stands for everyone who shares it.
@@ -386,12 +402,18 @@ export async function runCampaign(id: string, opts: { maxBatches?: number; maxMs
   if (!c) return;
 
   if (c.status === "scheduled") {
-    if (c.scheduledAt && c.scheduledAt.getTime() > Date.now()) return enqueueSend(id, c.scheduledAt);
-    const scheduled = c;
-    if ((await db.transaction((tx) => freeze(tx, scheduled))) === null) return;
-    c = (await getCampaign(id))!;
+    // The owner may cancel, move or change it at this very moment. What counts is the campaign as it is once nobody else can touch it.
+    const later = await db.transaction(async (tx) => {
+      const [row] = await tx.select().from(campaigns).where(eq(campaigns.id, id)).for("update");
+      if (row?.status !== "scheduled") return null;
+      if (row.scheduledAt && row.scheduledAt.getTime() > Date.now()) return row.scheduledAt;
+      await freeze(tx, toCampaign(row), ["scheduled"]);
+      return null;
+    });
+    if (later) return enqueueSend(id, later);
+    c = await getCampaign(id);
   }
-  if (c.status !== "sending") return;
+  if (c?.status !== "sending") return;
   if (testing(c) && !c.abWinner && (await decideIfDue(c))) c = (await getCampaign(id))!;
   if (isText(c)) return textLoop(c, opts, sleep);
 
@@ -490,8 +512,11 @@ async function sendLoop(
     if (warmup?.left === 0) {
       if (!(await anyReady(id))) return finishOrWait(id);
       if (timed(c).sendTime === "once") return enqueueSend(id, warmup.nextDay);
-      // Their hour comes round again tomorrow.
-      await db.update(sends).set({ nextAttemptAt: sql`${sends.nextAttemptAt} + interval '1 day'` }).where(and(eq(sends.campaignId, id), eq(sends.status, "queued"), lte(sends.nextAttemptAt, clock())));
+      // Their hour comes round again tomorrow. Someone sent to again has no hour: they go when the day begins.
+      await db
+        .update(sends)
+        .set({ nextAttemptAt: sql`coalesce(${sends.nextAttemptAt} + interval '1 day', ${warmup.nextDay.toISOString()}::timestamptz)` })
+        .where(and(eq(sends.campaignId, id), eq(sends.status, "queued"), or(isNull(sends.nextAttemptAt), lte(sends.nextAttemptAt, clock()))));
       return finishOrWait(id);
     }
     const rows = await claimBatch(id, warmup?.left);

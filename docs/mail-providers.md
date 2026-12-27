@@ -25,7 +25,7 @@ Choose the service in the same dialog and paste its key:
 
 Inboxmill counts opens and clicks itself, so each service's own tracking is switched off for the emails it sends.
 
-**Bounces and complaints.** The dialog shows an address for the service's webhook settings, with the steps for that service. A hard bounce or a spam complaint puts the address on the suppression list. A soft bounce is only noted. Keep the address to yourself: it is what lets the service report to Inboxmill.
+**Bounces and complaints.** The dialog shows an address for the service's webhook settings, with the steps for that service. A hard bounce or a spam complaint puts the address on the suppression list. A soft bounce is only noted, and so is an email that was turned down because of its sender or its words (Postmark calls this “Blocked” or “SpamNotification”), unless Postmark says that it has stopped sending to the address. Keep the address to yourself: it is what lets the service report to Inboxmill.
 
 When you save, Inboxmill asks the provider whether it accepts the details. They are saved either way; if the check fails, the reason is shown and Settings says **Needs a look**. Press **Send a test email to me** to see if sending works: the first email that goes out clears the note.
 

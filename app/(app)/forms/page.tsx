@@ -28,6 +28,8 @@ export default async function Forms() {
   const [forms, stats, seen, sites, pages] = await Promise.all([listForms(), formStats(), siteSeen(true), listSites(), listPages()]);
   const shop = await getShop();
   const earned = shop ? await formRevenue(forms.map((x) => x.id)) : null;
+  // Nothing here yet: both ways to begin stand together at the top, and each button is on the page once.
+  const bare = !forms.length && !pages.length;
   return (
     <>
       <PageHeader
@@ -36,7 +38,7 @@ export default async function Forms() {
         actions={
           <>
             <InstallButton appUrl={await baseUrl()} seen={{ hosts: seen.hosts, last: seen.last?.toISOString() ?? null }} sites={sites} />
-            <NewFormButton />
+            {forms.length > 0 && <NewFormButton />}
           </>
         }
       />
@@ -44,6 +46,11 @@ export default async function Forms() {
         <Panel>
           <p className="font-semibold">{t("No forms yet.")}</p>
           <p className="mt-1 max-w-[60ch] text-[13.5px] text-muted">{t("Make a form, add one script to your site, and the form appears there. You can change it here at any time without touching the site again.")}</p>
+          {bare && <p className="mt-2 max-w-[60ch] text-[13.5px] text-muted">{t("Or make a landing page: a page of its own for signing up. Inboxmill hosts it and gives you a link to share, so you need no website.")}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <NewFormButton />
+            {bare && <NewPageButton forms={[]} />}
+          </div>
         </Panel>
       ) : (
         <Panel flush>
@@ -82,7 +89,7 @@ export default async function Forms() {
           <p className="border-t border-line px-5 py-3 text-xs text-muted">{t("“Shown” counts only visitors who agreed to cookies, so the real numbers are higher and the rate is approximate.")}</p>
         </Panel>
       )}
-      <section className="mt-10">
+      {!bare && <section className="mt-10">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
           <div>
             <h2 className="font-display text-xl font-semibold">{t("Landing pages")}</h2>
@@ -121,7 +128,7 @@ export default async function Forms() {
             </div>
           </Panel>
         )}
-      </section>
+      </section>}
     </>
   );
 }

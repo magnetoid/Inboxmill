@@ -93,7 +93,7 @@ async function SalesCard({ days }: Props) {
         <p className="text-[13.5px] text-muted">
           {t.rich("Connect your shop in <a>Settings</a> to see what your emails sell.", {
             a: (c) => (
-              <Link href="/settings" className="underline">
+              <Link href="/settings#shop" className="underline">
                 {c}
               </Link>
             ),

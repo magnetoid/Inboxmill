@@ -51,7 +51,7 @@ export function RequestsPanel({ requests }: { requests: RequestView[] }) {
       </ul>
       {open && (
         // A new answer opens the dialog afresh: a second Escape closes it in the browser, whatever onClose says.
-        <Dialog key={warning ?? error ?? ""} label={t("Connection request")} title={t("{kind}: change asked by {key}", { kind: t(open.kind), key: open.keyName })} onClose={close} wide>
+        <Dialog key={warning ?? error ?? ""} label={t("Connection request")} title={t("{kind}: change asked by {key}", { kind: t(open.kind), key: open.keyName })} onClose={close} unsaved={!warning && !!reason.trim()} wide>
           {warning ? (
           <div className="space-y-3">
             <p className="text-[13.5px]">{open.summary}</p>
